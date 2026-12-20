@@ -84,6 +84,71 @@ export function officeLegendKeyToNamePx(keyPx: number, lined: boolean): number {
   return lined ? 2.03 * PT : keyPx / 2 - 0.37 * PT;
 }
 
+/** On a legend given a box of its own whose entries Windows' rule sets: `{ slots, box }`, their places (`officeBoxedLegendSlots`) and that box. */
+export const OFFICE_LEGEND_BOX_SLOTS = "officeLegendBoxSlots";
+/** On a side legend whose names its plan broke for the room an automatic legend has (`withSideLegendRoom`): a legend in a
+ * box of its own has that box's room, and its names are broken for it. */
+export const OFFICE_SIDE_LEGEND_BROKEN = "officeSideLegendBroken";
+/** On a legend of a chart Windows Office drew (`ChartNativeLook.windowsLegendSlots`): its entries in Windows' slots. */
+export const OFFICE_WINDOWS_LEGEND_SLOTS = "officeWindowsLegendSlots";
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function officeBoxedLegendSlots(legend: {
+  names: readonly number[];
+  keyPx: number;
+  keyToNamePx: number;
+  fontPx: number;
+  family: unknown;
+  box: { x: number; y: number; width: number; height: number };
+  chartWidth: number;
+}): { columns: number; slots: ({ x: number; middle: number } | null)[] } | null {
+  const { names, box } = legend;
+  if (!names.length || !(box.width > 0) || !(box.height > 0)) return null;
+  const before = 1.73 * PT + 0.211 * officeLegendLinePx(legend.fontPx, legend.family);
+  const boxes = names.map((name) => before + legend.keyPx + legend.keyToNamePx + name - 1.05 * PT);
+  const widest = Math.max(...boxes);
+  if (widest > box.width) return null;
+  const left = Math.max(0, Math.min(box.x, legend.chartWidth - box.width));
+  const sum = (list: readonly number[]) => list.reduce((total, value) => total + value, 0);
+  const row = (shown: readonly number[], middle: number) => {
+    const gap = (box.width - sum(shown)) / (shown.length + 1);
+    let at = left + gap;
+    return shown.map((width) => {
+      const x = at + before;
+      at += width + gap;
+      return { x, middle };
+    });
+  };
+  if (sum(boxes) <= box.width) return { columns: names.length, slots: row(boxes, box.y + box.height / 2) };
+  const most = Math.max(1, Math.floor(box.width / widest));
+  const columns = Math.ceil(names.length / Math.ceil(names.length / most));
+  const rows = Math.max(1, Math.min(Math.ceil(names.length / columns), Math.floor(box.height / (0.97 * legend.fontPx))));
+  const slots: ({ x: number; middle: number } | null)[] =
+    rows === 1
+      ? row(boxes.slice(0, columns), box.y + box.height / 2)
+      : names.slice(0, rows * columns).map((_, index) => ({
+          x: left + ((index % columns) * box.width) / columns + (box.width / columns - widest) / 2 + before,
+          middle: box.y + (box.height * (Math.floor(index / columns) + 0.5)) / rows,
+        }));
+  while (slots.length < names.length) slots.push(null);
+  return { columns, slots };
+}
+
 /** The pitch (px) of rows of entries, or of entries one under another. */
 export function officeLegendRowPitchPx(fontPx: number, family: unknown): number {
   return officeLegendLinePx(fontPx, family) + 5.8 * PT;

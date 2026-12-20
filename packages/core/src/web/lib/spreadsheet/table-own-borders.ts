@@ -9,9 +9,9 @@ import { normalizeThemeColor, type SpreadsheetThemeColor } from "./theme-colors"
 
 export interface TableOwnEdge {
   style: BorderLineStyle;
-  /** The colour drawn ("#rrggbb"); none where the file's is automatic
-   *  (reading xlsxTableBorderAutoColour, xlsx-rounds R431-X41), drawn as a
-   *  cell's own automatic edge is. */
+  
+
+
   color?: string;
   /** The theme colour the file names, kept for the save. */
   theme?: SpreadsheetThemeColor;
@@ -34,6 +34,8 @@ export interface TableOwnBordersTable {
   headerRow: boolean;
   totalsRow?: boolean;
   ownBorders?: TableOwnBorders;
+   
+  ownBordersByRange?: boolean;
 }
 
 function normalizeEdge(raw: unknown): TableOwnEdge | null {
@@ -194,7 +196,11 @@ export function tableOwnEdgeKeys(tables: readonly TableOwnBordersTable[], limit 
   return [...keys];
 }
 
-/** The tables of a sheet that have own borders. */
+
+
+
+
+
 export function tablesWithOwnBorders(raw: unknown): TableOwnBordersTable[] {
   if (!Array.isArray(raw)) return [];
   const out: TableOwnBordersTable[] = [];
@@ -204,6 +210,7 @@ export function tablesWithOwnBorders(raw: unknown): TableOwnBordersTable[] {
     const ownBorders = normalizeTableOwnBorders(t.ownBorders);
     const range = t.range as TableOwnBordersTable["range"] | undefined;
     if (!ownBorders || !range || ![range.r1, range.c1, range.r2, range.c2].every(Number.isInteger)) continue;
+    if (t.ownBordersByRange === true) continue;
     out.push({ range, headerRow: t.headerRow !== false, totalsRow: t.totalsRow === true, ownBorders });
   }
   return out;

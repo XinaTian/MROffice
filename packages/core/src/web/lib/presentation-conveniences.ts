@@ -36,6 +36,7 @@ import {
   paragraphsFromText,
 } from "./presentation-paragraphs";
 import { keptObjectCopySource, pageCopySource } from "./presentation-object-degraded";
+import { isLockedFor } from "./presentation-text-case";
 import { presentationTextUsesPoints } from "./presentation/text-units-block";
 
 /**
@@ -507,6 +508,10 @@ export function duplicatePresentationSlideAt<
   }
   delete cloneRecord.commentAuthority;
   delete cloneRecord.source;
+  // Bring Forward's steps are on the package objects of the slide copied; the
+  // copy lists its objects in the order they made, and the save refused it
+  
+  delete cloneRecord.nativeShapeOrderTarget;
   if (nativeInsertionReceipt) {
     cloneRecord.source = { nativeSlideInsertion: nativeInsertionReceipt };
     // An in-place Duplicate copies a slide whose notes are empty, and the file's
@@ -738,17 +743,24 @@ export function blockGeometry(block: PresentationBlock): BlockGeometry {
   return out;
 }
 
-/**
- * Return a NEW image block with every visual effect (shadow / frame / corner
- * radius) AND any crop cleared back to the defaults, while KEEPING the image
- * itself: `src`, geometry (left/top/width/height/rotation), `alt`, `caption`,
- * `groupId`, animations, hyperlinks, and any other passthrough field stay
- * untouched. The effect / crop keys are DELETED (not set to a default value), so
- * a reset image serializes byte-for-byte like an image that never had effects —
- * and resetting an already-clean image returns an equal block.
- *
- * Mirrors PowerPoint's "Reset Picture": it strips formatting, NOT the picture.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function resetImagePicture(
   block: PresentationImageBlock,
 ): PresentationImageBlock {
@@ -763,7 +775,12 @@ export function resetImagePicture(
   // Glow, Reflection, Soft Edges, Bevel and 3-D Rotation are formatting
   // changes too: Reset Picture discards them with the rest (they stayed).
   delete next.pictureEffects;
-  delete next.cropRect;
+  delete next.saturation;
+  // Crop to Shape's outline, unless the file locks the picture's shape.
+  if (!isLockedFor(block as { locked?: unknown; source?: unknown }, "changeShape")) {
+    delete next.clipShape;
+    delete next.clipShapeAdjustments;
+  }
   // Reset Picture discards every formatting change, the artistic effect
   // included (PPT-B039). One a file brought in is already drawn into the
   // picture itself, so there is no original to go back to: it stays.
@@ -807,18 +824,25 @@ export function replaceImageSource(
 }
 
 /**
- * True when an image block carries ANY non-default effect or a real crop — i.e.
- * "Reset" would actually change something. Lets the caller disable the Reset
- * affordance when there is nothing to reset (mirrors the crop-reset button's
- * disabled state). Defensive against stale values: any present effect key or a
- * `cropRect` object counts.
+ * True when an image block carries ANY non-default effect — i.e. "Reset" would
+ * actually change something. Lets the caller disable the Reset affordance when
+ * there is nothing to reset. Defensive against stale values: any present effect
+ * key counts; the crop does not, as Reset Picture keeps it.
  */
 export function imageHasResettableFormatting(
   block: PresentationImageBlock,
 ): boolean {
   const record = block as Record<string, unknown>;
-  if (record.cropRect && typeof record.cropRect === "object") return true;
   if (typeof record.pictureStylePreset === "string" && record.pictureStylePreset) return true;
+  if (record.pictureEffects && typeof record.pictureEffects === "object") return true;
+  if (typeof record.saturation === "number" && record.saturation !== 100) return true;
+  if (
+    typeof record.clipShape === "string" &&
+    record.clipShape !== "" &&
+    !isLockedFor(block as { locked?: unknown; source?: unknown }, "changeShape")
+  ) {
+    return true;
+  }
   if (
     typeof record.artisticEffect === "string" &&
     record.artisticEffect !== "" &&

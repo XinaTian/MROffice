@@ -24,6 +24,7 @@
  */
 
 import { normalizeOfficeShapeShadow } from "./office-shape-paint";
+import { normalizeOfficeTextPaint, sameOfficeTextPaint, type OfficeTextPaint } from "./office-text-paint";
 import { nativeSlideSizeLayoutProjection } from "./presentation-slide-size";
 import { ptToPx } from "./office-units";
 import {
@@ -1200,6 +1201,9 @@ const NATIVE_LAYOUT_CARRIED_STYLE_KEYS = [
   // What the layout gives a first-level row beyond the baseline (API readings
   // row 1202): Reset alone puts it back.
   "levelOne",
+  // Which of size, bold and italic the layout states itself (API readings row
+  // 1366): Slide Master's text style does not reach them.
+  "statedText",
 ] as const;
 const NATIVE_LAYOUT_STYLE_KEYS: ReadonlySet<string> = new Set([
   ...NATIVE_LAYOUT_STYLE_FIELDS,
@@ -1241,9 +1245,27 @@ export interface NativeLayoutLevelOne {
   spaceAfter?: number;
   letterSpacing?: number;
   caps?: "small" | "all";
+  /** The WordArt the layout, its master or the master's text style gives the words (API readings row 1256). */
+  textPaint?: OfficeTextPaint;
 }
 
 const NATIVE_LAYOUT_LEVEL_ONE_NUMBERS = ["lineSpacing", "spaceBefore", "spaceAfter", "letterSpacing"] as const;
+
+/** A baseline's WordArt as the page holds one, or null when it is none. */
+function nativeLayoutTextPaint(value: unknown): OfficeTextPaint | null {
+  try {
+    return normalizeOfficeTextPaint(value as Parameters<typeof normalizeOfficeTextPaint>[0]) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** `block` wearing the WordArt its layout gives its words, or none (`levelOne.textPaint`). */
+function wearNativeLayoutTextPaint(block: Record<string, unknown>, layoutStyle: Record<string, unknown>): void {
+  const paint = parseNativeLayoutLevelOne(layoutStyle.levelOne)?.textPaint;
+  if (paint) block.textPaint = paint;
+  else delete block.textPaint;
+}
 
 /** A baseline's `levelOne`, or null when it is not one the import writes. */
 export function parseNativeLayoutLevelOne(value: unknown): NativeLayoutLevelOne | null {
@@ -1282,6 +1304,8 @@ export function parseNativeLayoutLevelOne(value: unknown): NativeLayoutLevelOne 
           Object.entries(item as Record<string, unknown>).every(([name, entry]) => (name === "marL" || name === "indent") && number(entry))
         : key === "caps"
         ? item === "small" || item === "all"
+        : key === "textPaint"
+        ? nativeLayoutTextPaint(item) !== null
         : (NATIVE_LAYOUT_LEVEL_ONE_NUMBERS as readonly string[]).includes(key) && number(item);
     if (!ok) return null;
   }
@@ -1521,6 +1545,10 @@ function nativeLayoutStyle(value: unknown): Record<string, unknown> | null {
     }
     if (key === "themeFontRole") {
       if (item !== "heading" && item !== "body") return null;
+      continue;
+    }
+    if (key === "statedText") {
+      if (!Array.isArray(item) || item.some((name) => name !== "fontSize" && name !== "bold" && name !== "italic")) return null;
       continue;
     }
     if (key === "levelOne") {
@@ -2849,6 +2877,8 @@ export function nativeLayoutInsertionBlocks(
       ).map((key) => [key, placeholder.layoutStyle[key]]),
     );
     const bullet = nativeLayoutInheritedBullet(placeholder, catalogBlocks);
+    const worn: Record<string, unknown> = {};
+    wearNativeLayoutTextPaint(worn, placeholder.layoutStyle);
     blocks.push({
       id: nextId(),
       type: "text",
@@ -2871,6 +2901,7 @@ export function nativeLayoutInsertionBlocks(
         : {}),
       ...(Object.keys(style).length > 0 ? { style } : {}),
       ...directStyle,
+      ...worn,
       // The empty prompt row in the marker it inherits, as the importer
       // writes a reopened slide's empty placeholder: a Two Content body
       
@@ -2934,7 +2965,9 @@ function contentOnlyRuns(value: unknown): TextRun[] | undefined {
     const linkTooltip = run?.style?.linkTooltip;
     const next: TextRun = href
       ? { text: run.text, style: { href, ...(linkTooltip ? { linkTooltip } : {}) } }
-      : { text: run?.text };
+      : run?.style?.keptLink
+        ? { text: run.text, style: { keptLink: run.style.keptLink } }
+        : { text: run?.text };
     if (run?.field) next.field = run.field;
     if (run?.math) next.math = run.math;
     return next;
@@ -3243,6 +3276,13 @@ export function applyNativeLayoutToSlide(
     if (!original.localXfrm) {
       for (const key of NATIVE_LAYOUT_GEOMETRY_KEYS) delete next[key];
       Object.assign(next, baseline.layoutGeometry);
+    }
+    // WordArt the words wear from the layout they leave is the new one's now.
+    if (
+      (next.type === "text" || next.type === "shape") &&
+      sameOfficeTextPaint(next.textPaint, parseNativeLayoutLevelOne(currentBaseline.layoutStyle.levelOne)?.textPaint)
+    ) {
+      wearNativeLayoutTextPaint(next, baseline.layoutStyle);
     }
     if (next.type === "shape" && typeof next.text === "string") {
       // The words' direction is the layout's on a placeholder read as a shape
@@ -3631,6 +3671,7 @@ export function resetNativeSlideToLayout(
         }
       }
       nativeResetTextDetails(next, baseline.layoutStyle);
+      wearNativeLayoutTextPaint(next, baseline.layoutStyle);
       // A shape draws its default fill where it states none; the reset
       // placeholder's is its layout's, none where the layout states none
       // (the save writes an empty `p:spPr`).

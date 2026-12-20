@@ -390,7 +390,11 @@ export function officeDeckChartDataTableLook(
   const cap = widthPx > 0 ? widthPx * POWERPOINT_DATA_TABLE.nameColumnShare : Infinity;
   const inset = POWERPOINT_DATA_TABLE.nameColumnInsetPt * PT_PX;
   const nameColumnPx = Math.max(key + 1, Math.min(key + widest + pad, cap) - inset);
-  const room = Math.max(1, nameColumnPx + inset - key - pad);
+  // The names' room is the widest name, or what the cap leaves of it -- taken as it is, not back out of the column:
+  // (key + widest + pad - inset) + inset - key - pad fell a hair under the widest name in floating point, and that
+  
+  // the plot was pushed above the chart's top, its 90 cut off; Windows sets them on one line).
+  const room = Math.max(1, Math.min(widest, cap - key - pad));
   const nameLines = table.series.map((series) => wrappedLines(series.name, font, room, measure));
   const line = POWERPOINT_DATA_TABLE.rowFactor * fontPx;
   const rowPad = POWERPOINT_DATA_TABLE.rowPadPt * PT_PX;

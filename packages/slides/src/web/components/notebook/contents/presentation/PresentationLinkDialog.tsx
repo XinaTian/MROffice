@@ -41,6 +41,11 @@ export interface PresentationLinkDialogProps {
   onInsert: (text: string, href: string, tooltip: string | undefined) => void;
   onCancel: () => void;
   /**
+   * Remove Link (PowerPoint's Edit Link dialog): offered while the words or
+   * the object carry a link (`href`); takes the link and its ScreenTip off.
+   */
+  onRemove?: () => void;
+  /**
    * A link on a whole object (a shape, a picture) rather than on words: the
    * Text to Display box shows this, read-only, as PowerPoint shows
    * "<<Selection in Document>>", and no display text is required.
@@ -91,6 +96,7 @@ export function PresentationLinkDialog({
   canRename,
   onInsert,
   onCancel,
+  onRemove,
   objectLabel,
   tooltip: initialTooltip,
 }: PresentationLinkDialogProps) {
@@ -168,6 +174,19 @@ export function PresentationLinkDialog({
       }
       testIdPrefix="presentation-link-dialog"
       className={styles.dialog}
+      footerStart={
+        href && onRemove ? (
+          <button
+            type="button"
+            className={officeDialogParts.button}
+            disabled={!writable}
+            data-testid="presentation-link-dialog-remove"
+            onClick={onRemove}
+          >
+            {t("toolbar.linkDialogRemove")}
+          </button>
+        ) : null
+      }
     >
       <div className={styles.textHeader}>
         <label className={styles.textRow}>

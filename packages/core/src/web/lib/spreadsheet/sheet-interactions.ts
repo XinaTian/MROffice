@@ -208,7 +208,7 @@ export function parseNamedLink(raw: unknown): string | null {
   // A name scoped to a sheet is written with the sheet before it, as a
   // formula names one (`#'Annex G'!_ftnref1`, Word's footnote back-links);
   // it comes back whole for findScopedName to read. Refused, it failed the
-  // page schema and the whole workbook opened read-only (xlsx-rounds
+  
   
   const { sheet, ref: name } = splitSheetQualifier(body);
   if (sheet !== undefined && sheet === "") return null;

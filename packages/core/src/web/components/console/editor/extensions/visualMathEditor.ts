@@ -132,12 +132,32 @@ const MATH_CARET_BLINK_CSS = `@keyframes mrai-math-caret-blink { 0%, 49.9% { vis
 
 
 const MATH_BOX_LINE_CSS = `span:has(> .ML__box) { line-height: 1px !important; }`;
+/**
+ * A slide's equation is drawn in Cambria Math's stead, at its widths (native-page-window.css,
+ * `[data-presentation-math]`); opened in place it keeps those faces, script sizes and the pair of delimiters that
+ * takes no space, or it would grow by a tenth and shift under the press.
+ */
+const SLIDE_EQUATION_FIELD_CSS = `.ML__cmr, .ML__small-delim, .ML__mathbf { font-family: "MRAI-Math-Main", KaTeX_Main !important; }
+.ML__mathit, .ML__mathbfit, .lcGreek.ML__mathbf { font-family: "MRAI-Math-Italic", KaTeX_Math !important; }
+.ML__ams, .ML__bb { font-family: "MRAI-Math-AMS", KaTeX_AMS !important; }
+.ML__cal, .ML__script { font-family: "MRAI-Math-Script", KaTeX_Caligraphic !important; }
+.ML__frak { font-family: "MRAI-Math-Fraktur", KaTeX_Fraktur !important; }
+.ML__sans { font-family: "MRAI-Math-Sans", KaTeX_SansSerif !important; }
+.ML__tt { font-family: "MRAI-Math-Mono", KaTeX_Typewriter !important; }
+.ML__mathit[style*="margin-right"] { margin-right: 0.025em !important; }
+.ML__mathit[style*="margin-right"]:has(+ .ML__mathit) { margin-right: 0 !important; }
+[style*="font-size: 70%"] { font-size: 73% !important; }
+[style*="font-size: 50%"] { font-size: 60% !important; }
+[style*="font-size: 71.43%"] { font-size: 82.19% !important; }
+[style*="font-size: 142.86%"] { font-size: 136.99% !important; }
+span[style="display:inline-block;width:0.17em"]:has(+ .ML__left-right), .ML__left-right + span[style="display:inline-block;width:0.17em"] { width: 0 !important; }`;
 function keepMathSelectionPainted(field: HTMLElement): void {
   const shadow = field.shadowRoot;
   if (!shadow || shadow.querySelector(`style[${HELD_MATH_SELECTION_STYLE_ATTRIBUTE}]`)) return;
   const style = field.ownerDocument.createElement("style");
   style.setAttribute(HELD_MATH_SELECTION_STYLE_ATTRIBUTE, "");
-  style.textContent = HELD_MATH_SELECTION_CSS + MATH_DELIMITER_SIZE_CSS + MATH_CARET_BLINK_CSS + MATH_BOX_LINE_CSS;
+  style.textContent = HELD_MATH_SELECTION_CSS + MATH_DELIMITER_SIZE_CSS + MATH_CARET_BLINK_CSS + MATH_BOX_LINE_CSS +
+    (field.closest("[data-presentation-equation-inline-editor]") ? SLIDE_EQUATION_FIELD_CSS : "");
   shadow.appendChild(style);
 }
 const INSERTED_EDITOR_OPEN_DEADLINE_MS = 1_000;
@@ -1188,6 +1208,12 @@ export function createVisualMathEditor(
   // opened after load, held on the editor itself): typed into the field once
   // it takes the focus, so the first key after opening is never lost.
   let typedBeforeMount = "";
+  // The field asked for the focus and not given it yet: MathLive takes the
+  // keyboard a task after focus() (its onFocus timer), and a key in between
+  // reached the editor's own element after what it held was typed -- caught
+  
+  // characters, every run). Typed into the field until it has the focus.
+  let fieldFocusPending: MathfieldElement | null = null;
   let professionalFocusFrame: number | null = null;
   interface DraftSnapshot {
     draft: string;
@@ -2807,6 +2833,7 @@ export function createVisualMathEditor(
       source.focus();
     } else if (focusProfessionalField()) {
       professionalFocusRequested = false;
+      if (mathfield && !mathfield.contains(root.ownerDocument.activeElement)) fieldFocusPending = mathfield;
     } else {
       professionalFocusRequested = true;
       // Hold focus INSIDE the editor until MathLive mounts, so the mount
@@ -2820,6 +2847,21 @@ export function createVisualMathEditor(
   };
   root.addEventListener("keydown", (raw) => {
     const event = raw as KeyboardEvent;
+    const pending = fieldFocusPending;
+    if (pending && (destroyed || mathfield !== pending || layoutMode !== "professional" || pending.contains(root.ownerDocument.activeElement))) {
+      fieldFocusPending = null;
+    } else if (
+      pending &&
+      !professionalFocusRequested &&
+      event.target === root &&
+      !event.isComposing &&
+      !event.ctrlKey && !event.metaKey && !event.altKey &&
+      event.key.length === 1
+    ) {
+      event.preventDefault();
+      typeIntoProfessionalField(pending, event.key);
+      return;
+    }
     if (
       !professionalFocusRequested ||
       layoutMode !== "professional" ||
@@ -2855,16 +2897,19 @@ export function createVisualMathEditor(
         professionalFocusRequested = false;
         const typed = typedBeforeMount;
         typedBeforeMount = "";
-        for (const character of typed) {
-          try {
-            field.executeCommand(["typedText", character]);
-          } catch {
-            field.insert(character);
-          }
-        }
+        for (const character of typed) typeIntoProfessionalField(field, character);
+        if (!field.contains(root.ownerDocument.activeElement)) fieldFocusPending = field;
       }
     });
   };
+
+  function typeIntoProfessionalField(field: MathfieldElement, character: string) {
+    try {
+      field.executeCommand(["typedText", character]);
+    } catch {
+      field.insert(character);
+    }
+  }
 
   const insertPaletteSymbol = (symbol: EquationPaletteSymbol) => {
     if (layoutMode === "linear") insertLatex(symbol.latex);

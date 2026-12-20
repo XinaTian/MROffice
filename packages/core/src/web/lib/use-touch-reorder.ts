@@ -189,6 +189,21 @@ export function touchReorderScrollSpeed(
   return 0;
 }
 
+
+
+
+
+
+
+
+
+
+
+export function touchReorderScrollStep(current: number, speed: number, max: number): number {
+  if (!speed) return current;
+  return Math.min(Math.max(0, max), Math.max(0, current + speed));
+}
+
 function cssEscape(value: string): string {
   return typeof CSS !== "undefined" && typeof CSS.escape === "function"
     ? CSS.escape(value)
@@ -245,6 +260,11 @@ export function attachTouchReorder(
     scroller: HTMLElement;
     startScrollLeft: number;
     startScrollTop: number;
+    /** How far the list could scroll before the lift (touchReorderScrollStep). */
+    maxScrollLeft: number;
+    maxScrollTop: number;
+    /** Puts back what the lift set on the scroller. */
+    restoreScroller: () => void;
     lastX: number;
     lastY: number;
     /** Screen pixels per CSS pixel of the lifted items and of the scroller. */
@@ -375,9 +395,13 @@ export function attachTouchReorder(
       orientation === "vertical"
         ? 0
         : touchReorderScrollSpeed(drag.lastX, box.left, box.right);
-    if (speedX || speedY) {
-      drag.scroller.scrollLeft += speedX;
-      drag.scroller.scrollTop += speedY;
+    const left = drag.scroller.scrollLeft;
+    const top = drag.scroller.scrollTop;
+    const nextLeft = touchReorderScrollStep(left, speedX, drag.maxScrollLeft);
+    const nextTop = touchReorderScrollStep(top, speedY, drag.maxScrollTop);
+    if (nextLeft !== left || nextTop !== top) {
+      drag.scroller.scrollLeft = nextLeft;
+      drag.scroller.scrollTop = nextTop;
       paintLifted();
       paintIndicator();
       drag.frame = requestAnimationFrame(tick);
@@ -394,6 +418,7 @@ export function attachTouchReorder(
       element.style.removeProperty("transition");
       element.removeAttribute("data-touch-reorder-lifted");
     }
+    drag.restoreScroller();
     drag.indicator.remove();
     drag.carry?.remove();
     container.removeAttribute("data-touch-reorder-outside");
@@ -463,12 +488,34 @@ export function attachTouchReorder(
             element.style.setProperty("transition", "transform 60ms linear");
           }
           container.setAttribute("data-touch-reordering", "true");
+          // Read before the lift's transform: an axis the list cannot scroll
+          // stays so while the item is carried (its transform would give it
+          // a range, and a scrollbar where scrollbars take room).
+          const maxScrollLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+          const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          const heldAxes: Array<["overflow-x" | "overflow-y", string, string]> = [];
+          const scrolls = (value: string) => value === "auto" || value === "scroll";
+          if (typeof getComputedStyle === "function") {
+            const computed = getComputedStyle(scroller);
+            if (maxScrollLeft === 0 && scrolls(computed.overflowX)) heldAxes.push(["overflow-x", "hidden", scroller.style.getPropertyValue("overflow-x")]);
+            if (maxScrollTop === 0 && scrolls(computed.overflowY)) heldAxes.push(["overflow-y", "hidden", scroller.style.getPropertyValue("overflow-y")]);
+          }
+          for (const [axis, value] of heldAxes) scroller.style.setProperty(axis, value);
+          const restoreScroller = () => {
+            for (const [axis, , before] of heldAxes) {
+              if (before) scroller.style.setProperty(axis, before);
+              else scroller.style.removeProperty(axis);
+            }
+          };
           drag = {
             ids: moving,
             lifted,
             scroller,
             startScrollLeft: scroller.scrollLeft,
             startScrollTop: scroller.scrollTop,
+            maxScrollLeft,
+            maxScrollTop,
+            restoreScroller,
             lastX: event.clientX,
             lastY: event.clientY,
             liftScale: lifted[0] ? screenScaleOf(lifted[0]) : 1,

@@ -88,22 +88,69 @@ export function spreadsheetCellNodeAt<T extends Element = HTMLInputElement>(
   return root.querySelector<T>(`[data-cell="${key}"]`);
 }
 
-/**
- * A ghost cell's own handlers: a press, click or double click on the bare
- * cell mounts its editor and is handed to the editor's handler as if it had
- * landed there (its target and current target are the editor).
- */
-export function spreadsheetGhostCellHandler<E extends SyntheticEvent<HTMLElement>>(handler: (event: E) => void) {
-  return (event: SyntheticEvent<HTMLTableCellElement>) => {
-    const cell = event.currentTarget;
-    // Only a press on the cell itself; its buttons and markers keep theirs.
-    if (event.target !== cell) return;
-    const key = cell.getAttribute("data-range-cell");
-    const table = cell.closest('table[role="grid"]');
-    const editor = key && table ? spreadsheetCellEditorAt<HTMLElement>(table, key) : null;
-    if (!editor) return;
-    handler(retargetSpreadsheetCellEvent(event, editor) as unknown as E);
-  };
+/** Whether `target` is the grid itself where no cell's element lies: the line round a cell, a bare cell at rest, a mark that
+ *  takes no press of its own, or the table between its cells. Headings, buttons, links and a cell's editor are not. */
+export function spreadsheetGridBareTarget(table: Element, target: EventTarget | null): target is Element {
+  if (!(target instanceof Element) || !table.contains(target)) return false;
+  if (target.closest('th, button, a, input, textarea, select, [role="button"], [data-testid="spreadsheet-cell"]')) return false;
+  if (target.matches("td:not([data-canvas-run]):not([data-canvas-pinned]), tr, tbody, table")) return target.closest("thead") === null;
+  return target.closest('[aria-hidden="true"]') !== null && target.closest("td[data-range-cell]") !== null;
+}
+
+/** The cell shown on top at a point of the grid: its key, and its own box when it has one. */
+function cellShownAt(table: Element, x: number, y: number): { key: string; cell: HTMLTableCellElement | null } | null {
+  const over = typeof document.elementsFromPoint === "function" ? document.elementsFromPoint(x, y) : [];
+  for (const element of over) {
+    const box = element.closest<HTMLTableCellElement>("td, th");
+    if (!box || !table.contains(box)) continue;
+    const key = box.getAttribute("data-range-cell");
+    if (key) return { key, cell: box };
+    // A heading lies over the line it shares with the first cell; a stretch at rest names the cell by its columns.
+    const run = box.localName === "td" ? spreadsheetCanvasRunCellAt(box, x) : null;
+    return run ? { key: run, cell: null } : null;
+  }
+  if (over.length > 0) return null;
+  for (const cell of table.querySelectorAll<HTMLTableCellElement>("td[data-range-cell]")) {
+    const rect = cell.getBoundingClientRect();
+    if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return { key: cell.getAttribute("data-range-cell")!, cell };
+  }
+  return null;
+}
+
+
+
+
+
+
+
+export function spreadsheetCellKeyAtPoint(
+  table: Element,
+  x: number,
+  y: number,
+  target?: EventTarget | null,
+  keep?: (key: string, onTop: boolean, onStart: boolean) => boolean,
+): string | null {
+  const pressed = target instanceof Element ? target.closest<HTMLTableCellElement>("td[data-range-cell]") : null;
+  const at = pressed && table.contains(pressed) ? { key: pressed.getAttribute("data-range-cell")!, cell: pressed } : cellShownAt(table, x, y);
+  // Between two cells (a line wider than either holds): the nearer one before the point.
+  if (!at) return (cellShownAt(table, x, y - 1.5) ?? cellShownAt(table, x - 1.5, y) ?? cellShownAt(table, x - 1.5, y - 1.5))?.key ?? null;
+  if (!at.cell) return at.key;
+  const rect = at.cell.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0)) return at.key;
+  const style = getComputedStyle(at.cell);
+  const rtl = getComputedStyle(table).direction === "rtl";
+  // Screen pixels to one of the cell's own (the workspace's zoom scales the window).
+  const scale = at.cell.offsetHeight > 0 ? rect.height / at.cell.offsetHeight : 1;
+  const half = (width: string) => (Math.max(1, Number.parseFloat(width) || 0) / 2) * scale;
+  const top = half(style.borderTopWidth);
+  const start = half(rtl ? style.borderRightWidth : style.borderLeftWidth);
+  const onTop = y < rect.top + top;
+  const onStart = rtl ? x >= rect.right - start : x < rect.left + start;
+  if ((!onTop && !onStart) || keep?.(at.key, onTop, onStart)) return at.key;
+  const beforeY = onTop ? rect.top - top - scale / 2 : y;
+  const beforeX = !onStart ? x : rtl ? rect.right + start + scale / 2 : rect.left - start - scale / 2;
+  return (cellShownAt(table, beforeX, beforeY)
+    ?? (onTop && onStart ? cellShownAt(table, x, beforeY) ?? cellShownAt(table, beforeX, y) : null))?.key ?? at.key;
 }
 
 /** `event` as if it had landed on `editor` (its target and current target), for a handler written for the editor. */

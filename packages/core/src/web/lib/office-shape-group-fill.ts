@@ -3,31 +3,6 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/**
- * A group's own fill, worn by its `a:grpFill` members: the ONE model the three
- * editors share, and the browser twin of `office_shape_group.py`'s
- * `group_fill_member_paint` (apps/api/app/services/office_shape_group.py).
- *
- * ECMA-376 Part 1 §20.1.8.35 `CT_GroupFillProperties`: a member stating
- * `a:grpFill` takes "the fill properties of the parent group shape". Word
- * draws such a member as the part of its group's fill that lies under its own
- * box (group-fill-probe-word.pdf F1-F4: one red-to-blue sweep across three
- * boxes, one picture stretched across three, one pattern). So the paint stays
- * ON THE GROUP (`groupFill`), the member is marked (`fillFromGroup`), and the
- * member's part is worked out here whenever it is drawn: a move, a resize or
- * a new group fill is drawn at once, never a copy left behind on the member.
- *
- * `groupFill` holds exactly one paint:
- * - `{ gradient }`: a LINEAR gradient in the shared model, over the group's
- *   box. A path gradient, a `tileRect` off the box or a flip has no part one member can
- *   state (a shared renderer gap; the readers refuse those groups).
- * - `{ picture }`: the host's picture fill (`src` plus the shared
- *   `office-picture-fill-options`), STRETCHED over the group's box.
- * - `{ pattern }`: the shared pattern, handed to the member as it is (the
- *   phase Word tiles it at, from the page's origin, is a renderer gap of its
- *   own).
- */
-
 import type { OfficeChartFillPattern } from "./office-chart-shape-paint";
 import type { OfficePictureFillRect } from "./office-picture-fill-options";
 import {

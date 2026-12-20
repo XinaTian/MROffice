@@ -186,7 +186,10 @@ export type PdfNativeTextEditActivationOutcome =
       trigger: HTMLElement;
       selection: PdfNativeListTextSelectionEvidence;
     }>
-  | Readonly<{ status: "transient-refusal" }>
+  /** `passing`: turned down for the moment only, with nothing said to the
+   * reader and nothing kept for the press by the window: the viewer keeps
+   * the press and tries the line again. */
+  | Readonly<{ status: "transient-refusal"; passing?: true }>
   /** `reason`: the one sentence the box shows while it stays closed. */
   | Readonly<{ status: "unsupported"; reason?: string }>
   /** Opened at once on the page as shown (`queued` evidence): it is opened

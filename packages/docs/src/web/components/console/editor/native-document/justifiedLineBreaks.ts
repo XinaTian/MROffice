@@ -88,7 +88,7 @@ function blockFillers(doc: ProseMirrorNode, node: ProseMirrorNode, pos: number, 
     const { at } = entry;
     // A break that ends the paragraph is followed by the paragraph mark's own
     // line, so the line it ends is stretched too (Word 16 for Mac,
-    // probe-jbr/jbr-end.docx: a justified paragraph ending in one w:br sets
+    
     // its last text line 90-522pt, the same line with no break 90-467pt, and
     // an empty line under it; corpus R436-D09's "dirección a investigaciones
     // futuras."). One that starts a line (the paragraph's, or right after

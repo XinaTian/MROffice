@@ -68,7 +68,8 @@ export async function refitManagedNativeTextBoxRecords<Edit extends TextBoxEditL
     const plan = drawing && typeof drawing !== "string" ? drawing.portableLayout : undefined;
     const grown = drawing && typeof drawing !== "string" ? drawing.height : undefined;
     const drawnEdit: Edit | undefined = edit && grown !== undefined
-      ? ({ ...edit, ...pdfTextBoxGrownFrame(edit, grown) } as Edit) : edit;
+      ? ({ ...edit, ...pdfTextBoxGrownFrame(edit, grown, quarterTurned(size)
+        ? { width: size.height, height: size.width } : { width: size.width, height: size.height }) } as Edit) : edit;
     const drawn = drawnEdit && image && (!planned || plan)
       ? buildManagedNativeTextBoxRecord(drawnEdit, image, plan) : null;
     if (!drawn || !managedNativeTextBoxRowPlanFitsPage(drawn, size)) {

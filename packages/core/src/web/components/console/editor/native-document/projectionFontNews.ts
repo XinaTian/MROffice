@@ -15,7 +15,7 @@ export function projectionFontNewsOn(view: EditorView): boolean {
   const win = view.dom.ownerDocument.defaultView as (Window & { __docsProjectionFontNews?: boolean }) | null;
   if (win?.__docsProjectionFontNews === true) return true;
   // The cold first layout reads a late face only where it draws (coldFirstLayout).
-  return win?.__docsProjectionFontNews !== false && coldFirstLayout(win)?.fontNews === true;
+  return win?.__docsProjectionFontNews !== false && coldFirstLayout(win, view.dom as HTMLElement)?.fontNews === true;
 }
 
 /** "all": the whole document; "none": nothing; else the sheets and the

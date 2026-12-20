@@ -465,13 +465,25 @@ export const PDF_PAGE_WINDOW_SCOPED_STYLE = `
   }
 
   .pdf-page-window__annotation-color-custom {
+    align-items: center;
     background: transparent;
     border: 0;
     border-radius: 7px;
     cursor: pointer;
+    display: inline-flex;
     height: 32px;
+    justify-content: center;
+    min-height: 32px;
     padding: 1px;
     width: 38px;
+  }
+
+  .pdf-page-window__annotation-color-custom > span {
+    border: 1px solid rgba(15, 23, 42, 0.2);
+    border-radius: 5px;
+    display: block;
+    height: 24px;
+    width: 30px;
   }
 
   .pdf-page-window__annotation-card-editor-actions {

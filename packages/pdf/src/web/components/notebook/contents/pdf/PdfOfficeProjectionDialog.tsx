@@ -11,6 +11,7 @@ import { useTranslations } from "@mrnote/core/host/next-intl.tsx";
 import { Check } from "@mrnote/core/web/components/office-ribbon/icons/houseIcons.tsx";
 import { OfficeDialogShell } from "@mrnote/core/web/components/office-ribbon/OfficeDialogShell.tsx";
 import { officeDialogParts as parts } from "@mrnote/core/web/components/office-ribbon/officeDialogChrome.tsx";
+import { PdfDialogProgressBar } from "./PdfDialogProgressBar";
 import type { PdfEditableProjectionTarget } from "@mrnote/core/web/lib/page-export.ts";
 
 /** The steps of a conversion as the dialog lists them, in order. */
@@ -61,17 +62,14 @@ export interface PdfOfficeProjectionDialogProps {
 const TARGET_FACTS = {
   document: {
     extension: "DOCX",
-    descriptionKey: "pdf.officeProjection.documentIncluded",
     lossKey: "pdf.officeProjection.documentLoss",
   },
   spreadsheet: {
     extension: "XLSX",
-    descriptionKey: "pdf.officeProjection.spreadsheetIncluded",
     lossKey: "pdf.officeProjection.spreadsheetLoss",
   },
   presentation: {
     extension: "PPTX",
-    descriptionKey: "pdf.officeProjection.presentationIncluded",
     lossKey: "pdf.officeProjection.presentationLoss",
   },
 } as const;
@@ -147,7 +145,7 @@ export default function PdfOfficeProjectionDialog({
       <OfficeDialogShell
         open={open}
         title={t("pdf.officeProjection.title", { extension })}
-        description={t("pdf.officeProjection.progressDescription")}
+        description={null}
         defaultActionLabel={
           view.backgroundReady
             ? t("pdf.officeProjection.continueInBackground")
@@ -255,19 +253,16 @@ export default function PdfOfficeProjectionDialog({
               );
             })}
           </ol>
-          {view.step === "analyze" && pagesKnown && !view.queued ? (
-            <progress
-              className="mt-1 h-2 w-full"
-              max={view.pagesTotal as number}
-              value={pagesDone}
-              aria-label={t("pdf.officeProjection.progressLabel")}
-            />
-          ) : (
-            <progress
-              className="mt-1 h-2 w-full"
-              aria-label={t("pdf.officeProjection.progressLabel")}
-            />
-          )}
+          <PdfDialogProgressBar
+            className="mt-1"
+            percent={
+              view.step === "analyze" && pagesKnown && !view.queued
+                ? (pagesDone / (view.pagesTotal as number)) * 100
+                : null
+            }
+            label={t("pdf.officeProjection.progressLabel")}
+            testId="pdf-office-projection-progress-bar"
+          />
         </div>
       </OfficeDialogShell>
     );
@@ -314,7 +309,7 @@ export default function PdfOfficeProjectionDialog({
     <OfficeDialogShell
       open={open}
       title={t("pdf.officeProjection.title", { extension })}
-      description={t("pdf.officeProjection.description")}
+      description={null}
       defaultActionLabel={t("pdf.officeProjection.apply", { extension })}
       defaultActionDisabled={heldReason !== null}
       cancelActionLabel={t("pdf.officeProjection.cancel")}
@@ -336,21 +331,12 @@ export default function PdfOfficeProjectionDialog({
         </p>
       ) : null}
       <div
-        className={parts.group}
-        data-testid="pdf-office-projection-included"
-      >
-        {t(facts.descriptionKey)}
-      </div>
-      <div
         className={parts.message} data-tone="warning"
         data-testid="pdf-office-projection-loss"
       >
         <strong>{t("pdf.officeProjection.lossHeading")}</strong>
         <p className="mb-0 mt-1">{t(facts.lossKey)}</p>
       </div>
-      <p className={`${parts.hint} m-0`}>
-        {t("pdf.officeProjection.staleHint")}
-      </p>
     </OfficeDialogShell>
   );
 }

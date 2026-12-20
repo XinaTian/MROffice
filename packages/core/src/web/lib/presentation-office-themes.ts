@@ -3,9 +3,11 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import groundSource from "./presentation-office-theme-grounds.json";
 import source from "./presentation-office-themes.json";
 import {
   officeThemeLabel,
+  type OfficeThemeFontCollection,
   type OfficeThemeLabel,
 } from "./office-theme-catalog";
 import { officeTransformedHex } from "./office-color-transform";
@@ -81,6 +83,13 @@ export interface PresentationOfficeThemeVariant {
   readonly colorMap: PresentationOfficeColorMap;
   /** The variant's own fonts: the theme's, but for seven variants of Gallery, Savon and Wood Type. */
   readonly fonts: { readonly major: PresentationOfficeThemeFontCollection; readonly minor: PresentationOfficeThemeFontCollection };
+  /**
+   * The font scheme PowerPoint writes with the variant, as East Asian and complex-script words draw from it: each
+   * collection's Latin, East Asian and complex-script faces and its faces for the Chinese, Japanese and Korean scripts
+   * and the bidi ones (the theme's own `a:fontScheme`). A word whose face the theme gives (`scriptFaceRoles`) follows
+   * it. Absent where the catalog records none.
+   */
+  readonly scriptFonts?: { readonly major: OfficeThemeFontCollection; readonly minor: OfficeThemeFontCollection };
 }
 
 /** The names a colour map resolves (ECMA-376 19.3.1.6 `p:clrMap`): each to one of the twelve slots. */
@@ -146,6 +155,54 @@ export interface PresentationOfficeTheme {
   readonly footerFrames: Readonly<Record<string, readonly PresentationOfficePlaceholderFrame[]>>;
 }
 
+type RawGround = {
+  a: number;
+  s: ReadonlyArray<readonly [number, string, ReadonlyArray<readonly [string, number | null]>]>;
+  p?: PresentationOfficeGround["path"];
+};
+
+/** A gradient ground in the page theme's own words (`theme.backgroundGradient`). */
+export interface PresentationOfficeGround {
+  from: string;
+  to: string;
+  angle: number;
+  stops?: { color: string; position: number }[];
+  path?: { kind: "circle" | "rect" | "shape"; fillToRect?: { l?: number; t?: number; r?: number; b?: number } };
+}
+
+/**
+ * The gradient `variant`'s master paints the slides with, as a deck saved on
+ * the theme reads back; null where the ground is one colour (`background`).
+ * Each stop is a colour slot and its transforms, resolved in the variant's
+ * colours or in `colors` (a Colors pick's). Generated with the server's twin
+ * (`office_variant_ground`) by `apps/api/scripts/generate_office_theme_grounds.py`.
+ */
+export function presentationOfficeVariantGround(
+  themeId: string,
+  variant: PresentationOfficeThemeVariant,
+  colors?: Readonly<Partial<Record<string, string>>> | null,
+): PresentationOfficeGround | null {
+  const themes = groundSource.themes as unknown as Record<string, Record<string, RawGround>>;
+  const raw = Object.prototype.hasOwnProperty.call(themes, themeId) ? themes[themeId]![variant.id] : undefined;
+  if (!raw) return null;
+  const slots: Readonly<Record<string, string | undefined>> = { ...variant.colors, ...(colors ?? {}) };
+  const stops: { color: string; position: number }[] = [];
+  for (const [position, name, mods] of raw.s) {
+    const base = name.startsWith("#") ? name : slots[name];
+    const color = base && (mods.length ? officeTransformedHex(base, mods) : base);
+    if (!color) return null;
+    stops.push({ color: color.toLowerCase(), position });
+  }
+  const first = stops[0]!, last = stops[stops.length - 1]!;
+  return {
+    from: first.color,
+    to: last.color,
+    angle: raw.a,
+    ...(stops.length > 2 || first.position !== 0 || last.position !== 1 ? { stops } : {}),
+    ...(raw.p ? { path: { ...raw.p, ...(raw.p.fillToRect ? { fillToRect: { ...raw.p.fillToRect } } : {}) } } : {}),
+  };
+}
+
 /** `c`: the 12 slot colours, `k`: ground / title / body, as packed hex digits. */
 interface CatalogVariantSource {
   c: string;
@@ -158,6 +215,19 @@ interface CatalogVariantSource {
   o?: Record<string, number[]>;
   /** The variant's fonts (as the theme's `fonts`) where they are not the theme's. */
   f?: [string, string, string, string];
+  /** The variant's script faces (as the theme's `x`) where its fonts are not the theme's. */
+  x?: [CatalogScriptFaces, CatalogScriptFaces];
+}
+
+/**
+ * A font collection's East Asian (`e`) and complex-script (`c`) faces, its faces for the Chinese, Japanese and
+ * Korean scripts (`s`) and the bidi ones (`b`), as PowerPoint's theme states them; empty ones left out.
+ */
+interface CatalogScriptFaces {
+  e?: string;
+  c?: string;
+  s?: Record<string, string>;
+  b?: Record<string, string>;
 }
 
 /**
@@ -171,6 +241,8 @@ interface CatalogThemeSource {
   label: OfficeThemeLabel;
   /** `[major latin, minor latin, major Hans, minor Hans]`. */
   fonts: [string, string, string, string];
+  /** `[major, minor]` script faces of the theme's font scheme. */
+  x?: [CatalogScriptFaces, CatalogScriptFaces];
   frames: CatalogFrameSource[];
   /** Frame indices of each layout of `layoutIds` (base variant). */
   layouts: number[][];
@@ -342,6 +414,7 @@ function freezeVariant(
     footerFrames: Object.freeze(footerFrames),
     colorMap,
     fonts: freezeFonts(raw.f ?? theme.fonts),
+    ...scriptFontsOf(raw.f ?? theme.fonts, raw.f ? raw.x : theme.x),
     colors: Object.freeze(colors),
     background: `#${raw.k.slice(0, 6)}`,
     titleColor: `#${raw.k.slice(6, 12)}`,
@@ -356,6 +429,33 @@ function freezeCollection(
   const scripts: Record<string, string> = {};
   if (hans) scripts.Hans = hans;
   return Object.freeze({ latin, scripts: Object.freeze(scripts) });
+}
+
+function scriptFacesOf(latin: string, raw: CatalogScriptFaces | undefined): OfficeThemeFontCollection | null {
+  if (!raw || typeof raw !== "object") return null;
+  const faces = (value: unknown): Readonly<Record<string, string>> =>
+    Object.freeze(
+      Object.fromEntries(
+        Object.entries(value && typeof value === "object" ? value : {}).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
+        ),
+      ),
+    );
+  return Object.freeze({
+    latin,
+    ea: typeof raw.e === "string" ? raw.e : "",
+    cs: typeof raw.c === "string" ? raw.c : "",
+    scripts: faces(raw.s),
+    bidi: faces(raw.b),
+  });
+}
+
+function scriptFontsOf(
+  [major, minor]: CatalogThemeSource["fonts"],
+  raw: CatalogThemeSource["x"],
+): { scriptFonts?: PresentationOfficeThemeVariant["scriptFonts"] } {
+  const heading = scriptFacesOf(major, raw?.[0]), body = scriptFacesOf(minor, raw?.[1]);
+  return heading && body ? { scriptFonts: Object.freeze({ major: heading, minor: body }) } : {};
 }
 
 function freezeFonts([major, minor, majorHans, minorHans]: CatalogThemeSource["fonts"]): PresentationOfficeThemeVariant["fonts"] {

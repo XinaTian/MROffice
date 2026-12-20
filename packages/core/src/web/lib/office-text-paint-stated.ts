@@ -29,6 +29,10 @@ export type OfficeStatedFill =
        * as a circle, a rectangle or the shape. It has no linear angle.
        */
       path?: { kind: "circle" | "rect" | "shape"; fillToRect?: { l?: number; t?: number; r?: number; b?: number } };
+      /** `flip="none"`, as PowerPoint's gradient pane writes it. */
+      flip?: "none";
+      /** The rectangle the sweep is laid in (`a:tileRect`, insets as `fillToRect`'s); `{}`: the box itself. */
+      tileRect?: { l?: number; t?: number; r?: number; b?: number };
     }
   | {
       kind: "pattern";
@@ -58,6 +62,8 @@ export interface OfficeTextPaintStated {
     compound?: string;
     align?: string;
     dash?: string;
+    /** Arrowheads that draw nothing on words (`a:headEnd` / `a:tailEnd`), as the file writes them. */
+    arrowEnds?: { end: "head" | "tail"; type?: "none"; w?: string; len?: string }[];
     join?: { kind: "round" | "bevel" | "miter"; limit?: number };
     /** A gradient outline is Word's Text Outline > Gradient line. */
     fill?: Extract<OfficeStatedFill, { kind: "none" | "solid" | "gradient" }>;
@@ -181,7 +187,9 @@ const LINE_JOINS = new Set(["round", "bevel", "miter"]);
 function fill(value: unknown, line = false): OfficeStatedFill {
   const raw = record(
     value,
-    ["kind", "color", "stops", "angle", "scaled", "rotateWithShape", "path", "preset", "foreground", "background"],
+    [
+      "kind", "color", "stops", "angle", "scaled", "rotateWithShape", "flip", "tileRect", "path", "preset", "foreground", "background",
+    ],
     ["kind"],
   );
   if (raw.kind === "none") {
@@ -195,7 +203,7 @@ function fill(value: unknown, line = false): OfficeStatedFill {
   if (raw.kind === "gradient") {
     // Stops stay in file order (Word writes a gallery outline's 70% stop
     // before its 0% stop); drawing sorts them.
-    record(raw, ["kind", "stops", "angle", "scaled", "rotateWithShape", "path"], ["stops"]);
+    record(raw, ["kind", "stops", "angle", "scaled", "rotateWithShape", "flip", "tileRect", "path"], ["stops"]);
     if (!Array.isArray(raw.stops) || raw.stops.length < 2 || raw.stops.length > 16) throw Error(ERROR);
     const stops = raw.stops.map((stop) => {
       const s = record(stop, ["position", "color"], ["position", "color"]);
@@ -205,18 +213,24 @@ function fill(value: unknown, line = false): OfficeStatedFill {
     optional(raw, result, "angle", (v) => integer(v, 0, MAX_ANGLE));
     optional(raw, result, "scaled", bool);
     optional(raw, result, "rotateWithShape", bool);
+    const insets = (value: unknown) => {
+      const rect = record(value, ["l", "t", "r", "b"]);
+      const sides: Record<string, number> = {};
+      for (const side of ["l", "t", "r", "b"] as const)
+        if (rect[side] !== undefined) sides[side] = integer(rect[side], -MAX_FOCUS_INSET, MAX_FOCUS_INSET);
+      return sides;
+    };
+    if (raw.flip !== undefined) {
+      if (raw.flip !== "none") throw Error(ERROR);
+      result.flip = "none";
+    }
+    if (raw.tileRect !== undefined) result.tileRect = insets(raw.tileRect);
     if (raw.path !== undefined) {
       if (raw.angle !== undefined || raw.scaled !== undefined) throw Error(ERROR);
       const path = record(raw.path, ["kind", "fillToRect"], ["kind"]);
       if (path.kind !== "circle" && path.kind !== "rect" && path.kind !== "shape") throw Error(ERROR);
       const next: Record<string, unknown> = { kind: path.kind };
-      if (path.fillToRect !== undefined) {
-        const rect = record(path.fillToRect, ["l", "t", "r", "b"]);
-        const sides: Record<string, number> = {};
-        for (const side of ["l", "t", "r", "b"] as const)
-          if (rect[side] !== undefined) sides[side] = integer(rect[side], -MAX_FOCUS_INSET, MAX_FOCUS_INSET);
-        next.fillToRect = sides;
-      }
+      if (path.fillToRect !== undefined) next.fillToRect = insets(path.fillToRect);
       result.path = next;
     }
     return result as OfficeStatedFill;
@@ -257,11 +271,18 @@ function shadow(value: unknown, outer: boolean): OfficeStatedShadow {
   return result as unknown as OfficeStatedShadow;
 }
 
+/**
+ * How far the words' bevel and depth go: Format Text Effects > 3-D Format
+ * takes 0 to 1584 pt of each (the server's `MAX_3D_EMU` / `TEXT_3D_MAX_PX`).
+ */
+export const OFFICE_TEXT_3D_MAX_EMU = 1584 * 12_700;
+export const OFFICE_TEXT_3D_MAX_PX = OFFICE_TEXT_3D_MAX_EMU / 9525;
+
 function bevel(value: unknown) {
   const raw = record(value, ["widthEmu", "heightEmu", "preset"]);
   const result: Record<string, unknown> = {};
-  optional(raw, result, "widthEmu", (v) => integer(v, 0, 9_144_000));
-  optional(raw, result, "heightEmu", (v) => integer(v, 0, 9_144_000));
+  optional(raw, result, "widthEmu", (v) => integer(v, 0, OFFICE_TEXT_3D_MAX_EMU));
+  optional(raw, result, "heightEmu", (v) => integer(v, 0, OFFICE_TEXT_3D_MAX_EMU));
   optional(raw, result, "preset", token);
   return result;
 }
@@ -276,7 +297,7 @@ export function normalizeOfficeTextPaintStated(value: unknown): OfficeTextPaintS
   if (!Object.keys(raw).length) throw Error(ERROR);
   const result: OfficeTextPaintStated = {};
   if ("line" in raw) {
-    const line = record(raw.line, ["widthEmu", "cap", "compound", "align", "dash", "join", "fill"]);
+    const line = record(raw.line, ["widthEmu", "cap", "compound", "align", "dash", "join", "fill", "arrowEnds"]);
     const next: Record<string, unknown> = {};
     optional(line, next, "widthEmu", (v) => integer(v, 0, 20_116_800));
     optional(line, next, "cap", token);
@@ -293,6 +314,18 @@ export function normalizeOfficeTextPaintStated(value: unknown): OfficeTextPaintS
       };
     });
     optional(line, next, "fill", (v) => fill(v, true));
+    // Arrowheads that draw nothing on words, kept to be written back (API readings row 1341).
+    optional(line, next, "arrowEnds", (v) => {
+      if (!Array.isArray(v) || v.length < 1 || v.length > 2) throw Error(ERROR);
+      const ends = v.map((entry) => {
+        const end = record(entry, ["end", "type", "w", "len"], ["end"]);
+        if ((end.end !== "head" && end.end !== "tail") || ("type" in end && end.type !== "none")) throw Error(ERROR);
+        for (const key of ["w", "len"] as const) if (key in end && !["sm", "med", "lg"].includes(String(end[key]))) throw Error(ERROR);
+        return end;
+      });
+      if (!["head", "tail", "head,tail"].includes(ends.map((end) => end.end).join(","))) throw Error(ERROR);
+      return ends;
+    });
     if ((next.fill as OfficeStatedFill | undefined)?.kind === "pattern") throw Error(ERROR);
     result.line = next as OfficeTextPaintStated["line"];
   }
@@ -375,7 +408,7 @@ export function normalizeOfficeTextPaintStated(value: unknown): OfficeTextPaintS
     ]);
     const next: Record<string, unknown> = {};
     optional(shape, next, "zEmu", (v) => integer(v, -50_800_000, 50_800_000));
-    optional(shape, next, "extrusionHeightEmu", (v) => integer(v, 0, 9_144_000));
+    optional(shape, next, "extrusionHeightEmu", (v) => integer(v, 0, OFFICE_TEXT_3D_MAX_EMU));
     optional(shape, next, "contourWidthEmu", (v) => integer(v, 0, 9_144_000));
     optional(shape, next, "material", token);
     optional(shape, next, "bevelTop", bevel);
@@ -397,6 +430,9 @@ export interface OfficeStatedDisplay {
     angle?: number;
     stops: { position: number; color: string }[];
     path?: { kind: string; fillToRect?: { l?: number; t?: number; r?: number; b?: number } };
+    rotWithShape?: boolean;
+    flip?: string;
+    tileRect?: { l?: number; t?: number; r?: number; b?: number };
   };
   fillPattern?: { preset: (typeof OFFICE_CHART_FILL_PATTERNS)[number]; foreground: string; background: string };
   /** With a perspective shadow's transform, as the server's `_shadow_display` states it. */
@@ -521,6 +557,13 @@ export function officeTextPaintDisplayFromStated(
     // A path gradient has no angle (`OfficeShapeGradient.angle`).
     result.fillGradient = f.path ? { stops } : { angle: ((f.angle ?? 0) / 60000 + 90) % 360, stops };
     if (f.path) result.fillGradient.path = f.path.fillToRect ? { kind: f.path.kind, fillToRect: { ...f.path.fillToRect } } : { kind: f.path.kind };
+    if (f.flip !== undefined || f.tileRect) {
+      // PowerPoint's own gradient pane writes them: beside the stops, so an
+      // edit of one keeps them.
+      if (f.rotateWithShape !== undefined) result.fillGradient.rotWithShape = f.rotateWithShape;
+      if (f.flip !== undefined) result.fillGradient.flip = f.flip;
+      if (f.tileRect) result.fillGradient.tileRect = { ...f.tileRect };
+    }
     result.fill = stops[0].color;
   }
   const line = stated.line;

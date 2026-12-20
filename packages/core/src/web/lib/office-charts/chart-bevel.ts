@@ -483,8 +483,10 @@ export function officeChartSectorBevel(
   if (width >= 0.5) {
     const steps = Math.max(1, Math.min(STEPS, Math.round(width)));
     // The outer (and a doughnut's inner) arc, in pieces of about 4 degrees,
-    // each lit by the way its normal faces.
-    const arcs = Math.max(1, Math.min(90, Math.ceil(Math.abs(sweep) / (Math.PI / 45))));
+    // each lit by the way its normal faces -- none shorter than a pixel: a
+    // 12 px marker's 266 pieces made an 81-point scatter 2.8 MB, past the
+    
+    const arcs = Math.max(1, Math.min(90, Math.ceil(Math.abs(sweep) / Math.max(Math.PI / 45, 1 / r))));
     for (let piece = 0; piece < arcs; piece += 1) {
       const a0 = startAngle + (sweep * piece) / arcs;
       const a1 = startAngle + (sweep * (piece + 1)) / arcs;

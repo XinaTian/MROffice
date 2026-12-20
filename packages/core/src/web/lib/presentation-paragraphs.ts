@@ -157,15 +157,15 @@ export interface SlideParagraph {
    * from the page; never authored. A flat body says it on the block.
    */
   nativeKerning?: number;
-  /**
-   * The row's own East Asian line rules (readings row 1009; truth look-fit
-   * hang13): the `lang` / `altLang` its runs that state none inherit, and
-   * `hangingPunct` false, `latinLnBrk` true, `eaLnBrk` false where it
-   * resolves them so. The row's share of `source.nativeEastAsianLines`,
-   * carried with the row as PowerPoint copies a row's `a:pPr` to both halves
-   * of an Enter (office-truth lf13-enter); never authored. A flat body says
-   * it on the block.
-   */
+  
+
+
+
+
+
+
+
+
   nativeEastAsianLines?: ParagraphEastAsianLines;
   /**
    * The row's right indent in EMU (`a:pPr@marR`, else its level's in the
@@ -176,6 +176,15 @@ export interface SlideParagraph {
    * and written back by a download rebuilt from the page; never authored.
    */
   marR?: number;
+  /**
+   * The row's own tab stops (`a:pPr/a:tabLst`, readings row 1260), as the box's
+   * `style.tabStops` are stated, where they are not the box's; an empty list is
+   * none of the box's. Carried with the row -- PowerPoint copies a row's
+   * `a:pPr` to both halves of an Enter -- and written back by a download
+   * rebuilt from the page; the ruler and the Tabs dialog set the box's and take
+   * the rows' own away.
+   */
+  tabStops?: (number | { pos: number; align: string })[];
   /**
    * The row ends at a line break of its paragraph (`a:br`), not at the
    * paragraph's mark: a row a one-paragraph flat body is split into at its
@@ -291,7 +300,8 @@ type CarriedParagraphKey =
   | "endLatinFace"
   | "nativeKerning"
   | "nativeEastAsianLines"
-  | "marR";
+  | "marR"
+  | "tabStops";
 
 /** A row's own formatting the editor carries without drawing or authoring it. */
 export function paragraphCarriedFields(
@@ -309,6 +319,8 @@ export function paragraphCarriedFields(
   // So does its right indent (readings row 1029).
   const marR = normalizeParagraphRightIndent(raw.marR);
   if (marR !== undefined) out.marR = marR;
+  // And its own tab stops (readings row 1260).
+  if (Array.isArray(raw.tabStops)) out.tabStops = raw.tabStops as SlideParagraph["tabStops"];
   // The mark's Latin face goes with the row (readings row 899), as its mark does.
   const endLatinFace = normalizeParagraphEndLatinFace(raw.endLatinFace);
   if (endLatinFace !== undefined) out.endLatinFace = endLatinFace;
@@ -879,6 +891,8 @@ export function isFlatEquivalentParagraphs(
         p.nativeEastAsianLines === undefined &&
         // So is its right indent (readings row 1029): a flat body has none.
         p.marR === undefined &&
+        // And its own tab stops (readings row 1260).
+        p.tabStops === undefined &&
         !paragraphStatesIndent(p),
     )
   );
@@ -1011,15 +1025,17 @@ export function adjustParagraphLevelAt(
    * (`presentationListLevelRestyle`: an imported body's runs re-inherit as
    * PowerPoint's do); null keeps the row where it is, as PowerPoint refuses
    * a move that would pass its largest type size. Absent: formatting stays.
+   * Given the row's index too, as its block's spacing receipts are read by row
+   * (PPTX reading row 1444).
    */
-  restyle?: <P extends SlideParagraph>(paragraph: P, from: number, to: number) => P | null,
+  restyle?: <P extends SlideParagraph>(paragraph: P, from: number, to: number, index: number) => P | null,
 ): SlideParagraph[] {
   const arr = paragraphs as SlideParagraph[];
   if (index < 0 || index >= paragraphs.length || delta === 0) return arr;
   const original = paragraphs[index];
   const nextLevel = clampLevel(original.level + delta);
   if (nextLevel === original.level) return arr;
-  const current = restyle ? restyle(original, original.level, nextLevel) : original;
+  const current = restyle ? restyle(original, original.level, nextLevel, index) : original;
   if (current === null) return arr;
   // A row that states its own `a:pPr@marL` is drawn at that margin, not at
   // its level's, so the level alone would not move it: an imported text box

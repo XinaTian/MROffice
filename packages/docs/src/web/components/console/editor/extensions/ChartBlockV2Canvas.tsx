@@ -13,7 +13,7 @@ import type { ChartBlockAttrsV2 } from "@mrnote/core/web/components/console/edit
 import { registerChartPrintSnapshot } from "@mrnote/core/web/components/console/editor/extensions/chartPrintSnapshot.ts";
 import { presentationChartAreaStyleCss } from "@mrnote/core/web/lib/presentation-chart-area-style.ts";
 import type { ChartNativeLook } from "@mrnote/core/web/lib/office-chart-native-look.ts";
-import { EngineRefusedError } from "@mrnote/core/web/lib/engine-host/client.ts";
+import { EngineRefusedError, EngineUnavailableError } from "@mrnote/core/web/lib/engine-host/client.ts";
 import type { ChartRenderPicture, ChartRenderRequest } from "@mrnote/core/web/lib/engine-host/charts-types.ts";
 import { ChartPictureRefusedError } from "@mrnote/core/web/lib/office-charts/chart-picture-client.ts";
 import { documentChartPictureContent } from "@mrnote/core/web/lib/office-charts/document-chart-picture.ts";
@@ -25,6 +25,10 @@ import { OfficeGlChart } from "@mrnote/core/web/components/office-charts/OfficeG
 export interface ChartBlockV2CanvasLabels {
   loading: string;
   renderError: string;
+  /** The engine did not answer (busy, failed, no connection) and the chart
+   * has no picture yet: what the card says, and its button's word. */
+  unavailable?: string;
+  retry?: string;
   threeDimensionalProjection: string;
   /** The catalogue word for a Pie of Pie's combined slice ("Other"). */
   otherSlice?: string;
@@ -100,7 +104,13 @@ export default function ChartBlockV2Canvas({
   const [shell, setShell] = useState<HTMLDivElement | null>(null);
   const [measured, setMeasured] = useState<number | null>(null);
   const [settling, setSettling] = useState(false);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  // "unavailable": the engine gave no answer and no picture stands in. It is
+  // its own value, not "error": a print takes an "error" chart as drawn (the
+  // refusal is the chart's lasting state and is printed), and one the engine
+  // merely could not get to must fail the print instead ("charts not drawn").
+  const [status, setStatus] = useState<"loading" | "ready" | "error" | "unavailable">("loading");
+  // Each retry asks the engine afresh (the picture element is made anew).
+  const [attempt, setAttempt] = useState(0);
   const [errorMessage, setErrorMessage] = useState("");
   const [renderMode, setRenderMode] = useState<"native" | "projection">("native");
   const [glContent, setGlContent] = useState<string | null>(null);
@@ -177,11 +187,30 @@ export default function ChartBlockV2Canvas({
       if (error instanceof ChartPictureRefusedError || error instanceof EngineRefusedError) {
         setErrorMessage(error instanceof ChartPictureRefusedError ? error.code : error.reason);
         setStatus("error");
+        return;
       }
-      // Offline / busy: the last picture (or the loading state) stays.
+      // Offline / busy / failed: the last picture stays; a chart that has
+      // none yet says so and can be asked for again, instead of standing on
+      
+      if (error instanceof EngineUnavailableError) {
+        setErrorMessage([error.reason, error.status, error.code].filter(Boolean).join(":"));
+        setStatus((current) => (current === "loading" ? "unavailable" : current));
+      }
     },
     [contentKey],
   );
+
+  const retry = useCallback(() => {
+    setErrorMessage("");
+    setStatus("loading");
+    setAttempt((count) => count + 1);
+  }, []);
+  // A connection that comes back asks again by itself.
+  useEffect(() => {
+    if (status !== "unavailable" || typeof window === "undefined") return;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [status, retry]);
 
   // The print path takes the picture as it is drawn (a live 3-D canvas
   // registers its own pixels instead).
@@ -226,6 +255,7 @@ export default function ChartBlockV2Canvas({
       >
         <div data-chart-flat-covered={needsGL && glReady ? "true" : undefined} style={{ height: "100%" }}>
           <OfficeChartPicture
+            key={attempt}
             request={request}
             contentKey={contentKey}
             live={settling}
@@ -298,6 +328,49 @@ export default function ChartBlockV2Canvas({
           }}
         >
           <span>{labels.renderError}</span>
+        </div>
+      ) : null}
+      {status === "unavailable" ? (
+        <div
+          data-testid="chart-block-v2-unavailable"
+          data-chart-error-code={errorMessage || undefined}
+          role="status"
+          contentEditable={false}
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "grid",
+            placeItems: "center",
+            alignContent: "center",
+            gap: 10,
+            padding: 20,
+            color: "#64748b",
+            textAlign: "center",
+          }}
+        >
+          <span>{labels.unavailable ?? labels.renderError}</span>
+          {labels.retry ? (
+            <button
+              type="button"
+              data-testid="chart-block-v2-retry"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation();
+                retry();
+              }}
+              style={{
+                padding: "4px 12px",
+                border: "1px solid #cbd5e1",
+                borderRadius: 6,
+                background: "#fff",
+                color: "#334155",
+                font: "inherit",
+                cursor: "pointer",
+              }}
+            >
+              {labels.retry}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {status === "ready" && renderMode === "projection" ? (

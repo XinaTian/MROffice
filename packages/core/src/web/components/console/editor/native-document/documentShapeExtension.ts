@@ -3,6 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { windowCommandIsFor } from "../../../../lib/editor/window-command-target";
 import { readSmartArtGraphicEffect, smartArtGraphicFormatStyle } from "../../../../lib/spreadsheet/smartart-background";
 import { EMU_PER_PT, EMU_PER_PX, ptToPx } from "../../../../lib/office-units";
 import { textHasEastAsian } from "./noteTextStyle";
@@ -173,6 +174,7 @@ import {
   slotPictureLayout,
   type PreservedSlotPicture,
 } from "../../../../lib/office-smartart/preserved-slot-pictures";
+import { smartArtDisplaySide } from "../../../../lib/office-smartart/slot-media-client";
 import { smartArtTextBoxInsetPercents } from "../../../../lib/office-smartart/text-box";
 import {
   DOCUMENT_SMARTART_LABEL_LINE_HEIGHT,
@@ -655,6 +657,8 @@ export const DOCUMENT_SHAPE_SELECT_MEMBER_EVENT = "mrai:document-shape-select-me
 export interface DocumentShapeSelectMemberDetail {
   readonly position: number;
   readonly memberId: string;
+  /** The editor that asks (its window's document is the one meant: lib/editor/window-command-target). */
+  readonly opener?: Element;
 }
 /**
  * Said (on `window`) whenever an object picked inside a plain group (not a
@@ -737,6 +741,8 @@ export interface DocumentShapeTextEditDetail {
 
 export interface DocumentShapeEditPointsDetail {
   readonly position: number;
+  /** The editor that asks (its window's document is the one meant: lib/editor/window-command-target). */
+  readonly opener?: Element;
 }
 
 /**
@@ -3301,16 +3307,16 @@ function documentShapeTextInsetCss(
   ].join(" ");
 }
 
-/**
- * The turn (degrees clockwise) a shape's words take in the shape's own
- * plane, before any 3-D turn: Rotate All Text 270° is the vertical words'
- * sideways glyphs a further half turn (read bottom-up), and Flip Vertical
- * turns the words a half turn -- Word never mirrors a shape's words: a flipH
- * shape's read as the plain one's, a flipV shape's upside down, turned with
- * the shape's face in 3-D as the plain one's are (text3d-flip-probe-word.pdf:
- * X 40 Y 20 perspective, horizontal and vert270 words, Keep Text Flat on and
- * off). The label is drawn outside the shape's flips, so it takes none.
- */
+
+
+
+
+
+
+
+
+
+
 export function documentShapeTextPlaneTurn(
   attrs: Partial<Pick<DocumentShapeAttrs, "textDirection" | "flipV">>,
 ): number {
@@ -4556,6 +4562,9 @@ function createDocumentShapeNodeView(
   };
   const onEditPointsRequest = (event: Event): void => {
     const detail = (event as CustomEvent<DocumentShapeEditPointsDetail>).detail;
+    // This document's shape alone: another open document may hold one at the
+    // same position (lib/editor/window-command-target).
+    if (!windowCommandIsFor(event, editor.isDestroyed ? null : editor.view.dom)) return;
     if (!detail || detail.position !== getPos() || !editor.isEditable) return;
     if (!documentShapeEditPointsAvailable(attrs())) return;
     editPointsActive = true;
@@ -4565,6 +4574,7 @@ function createDocumentShapeNodeView(
   window.addEventListener(DOCUMENT_SHAPE_EDIT_POINTS_EVENT, onEditPointsRequest);
   const onSelectMemberRequest = (event: Event): void => {
     const detail = (event as CustomEvent<DocumentShapeSelectMemberDetail>).detail;
+    if (!windowCommandIsFor(event, editor.isDestroyed ? null : editor.view.dom)) return;
     if (!detail || detail.position !== getPos() || destroyed) return;
     const members = attrs().groupMembers ?? [];
     if (!members.some((member) => member.memberId === detail.memberId)) return;
@@ -5578,7 +5588,7 @@ function createDocumentShapeNodeView(
         if (!layer) continue;
         // The words' turn in the plane is taken BEFORE the 3-D turn, as
         // Word lays them on the shape's front and turns the front
-        // (text3d-flip-probe-word.pdf: a flipV shape's and a vert270
+        
         // shape's words lean and foreshorten with the shape's face). A
         // WordArt overlay is horizontal: it takes the flip's half turn only.
         const plane = isGroup ? 0 : layer === text ? textPlaneTurn : documentShapeTextPlaneTurn({ flipV: current.flipV });
@@ -5762,7 +5772,11 @@ function createDocumentShapeNodeView(
         ? preservedSmartArtSlotPictures(current.source?.nativeSmartArtView)
         : null;
     const slotMedia = slotPictures && slotPageId
-      ? preservedSmartArtSlotMedia({ pageId: slotPageId, ...slotPictures.address })
+      ? preservedSmartArtSlotMedia({
+          pageId: slotPageId,
+          ...slotPictures.address,
+          displaySide: smartArtDisplaySide({ width: current.widthEmu, height: current.heightEmu }),
+        })
       : null;
     // The diagram's box, which Metallic's one light runs down and 3d6's
     // runs across.

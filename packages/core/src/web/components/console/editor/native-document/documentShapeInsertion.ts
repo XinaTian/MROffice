@@ -4,15 +4,18 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import type { Command } from "@tiptap/core";
-import type { ResolvedPos } from "@tiptap/pm/model";
+import type { Node as ProseMirrorNode, ResolvedPos } from "@tiptap/pm/model";
 import { closeHistory } from "@tiptap/pm/history";
 import { NodeSelection, type Selection } from "@tiptap/pm/state";
 import type { EditorState } from "@tiptap/pm/state";
 import {
   nextDocumentFloatingHeight,
   normalizeDocumentShapeAttrs,
+  normalizeDocumentShapeName,
   type DocumentShapeAttrs,
 } from "../../../../lib/document-shapes";
+import { officeShapeDefinition } from "../../../../lib/office-shape-catalog";
+import { officeDrawingNextNumber, officeShapeNameBase } from "../../../../lib/office-shape-names";
 import {
   documentShapeFreePlace,
   documentShapeOutOfLineAnchor,
@@ -97,6 +100,64 @@ export function documentShapePositionBesideSelection(
     : $from.after();
 }
 
+/** The page's drawings: every one counts towards a new drawing's number. */
+const DRAWING_NODE_TYPES = new Set([
+  "documentShape",
+  "inlineDocumentShape",
+  "image",
+  "inlineImage",
+  "textBox",
+  "chart",
+  "smartArt",
+]);
+
+/** The interface's language, as the page's `<html lang>` names it. */
+function interfaceLocale(): string {
+  return typeof document === "undefined" ? "" : document.documentElement.lang || "";
+}
+
+
+
+
+
+
+
+
+
+export function documentShapeInsertName(
+  doc: ProseMirrorNode,
+  attrs: DocumentShapeAttrs,
+  options: { readonly textBox?: boolean; readonly locale?: string } = {},
+): string | null {
+  if (normalizeDocumentShapeName(attrs.name)) return null;
+  if (attrs.inkTool || attrs.smartArtKind) return null;
+  const names: string[] = [];
+  let count = 0;
+  doc.descendants((node) => {
+    if (!DRAWING_NODE_TYPES.has(node.type.name)) return true;
+    count += 1;
+    const name = (node.attrs as { name?: unknown }).name;
+    if (typeof name === "string") names.push(name);
+    return false;
+  });
+  const definition = officeShapeDefinition(attrs.preset);
+  const end = (value: unknown) => typeof value === "string" && value !== "none";
+  const base = officeShapeNameBase(
+    {
+      drawingPreset: definition.drawingPreset,
+      textBox: options.textBox || attrs.isTextBox,
+      group: Boolean(attrs.groupMembers?.length),
+      freeform: Boolean(attrs.customPath),
+      arrowhead:
+        end(attrs.headEnd) ||
+        end(attrs.tailEnd) ||
+        Boolean(definition.lineStart || definition.lineEnd),
+    },
+    options.locale ?? interfaceLocale(),
+  );
+  return `${base} ${officeDrawingNextNumber(names, [], count)}`;
+}
+
 export function insertDocumentShapeContent(
   attrs: DocumentShapeAttrs,
   options: {
@@ -105,6 +166,8 @@ export function insertDocumentShapeContent(
     /** Its offsets from the column and its paragraph (EMU); without them a
      *  floating shape takes the first free place (`documentShapeFreePlace`). */
     readonly place?: { readonly xEmu: number; readonly yEmu: number };
+    /** Named as Word names a text box (WordArt is one in Word). */
+    readonly nameAsTextBox?: boolean;
   } = {},
 ): Command {
   return ({ tr, commands, dispatch, editor }) => {
@@ -121,7 +184,9 @@ export function insertDocumentShapeContent(
       if (node.type === shapeType) previousShapes.add(node);
     });
     closeHistory(tr);
-    const content = { type: "documentShape", attrs };
+    // Named at insertion, as Word names it; a shape that has a name keeps it.
+    const name = documentShapeInsertName(tr.doc, attrs, { textBox: options.nameAsTextBox });
+    const content = { type: "documentShape", attrs: name ? { ...attrs, name } : attrs };
     const inserted =
       position === null
         ? commands.insertContent(content)

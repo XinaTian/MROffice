@@ -126,6 +126,11 @@ export const OFFICE_AUTOMATIC_DAY_LABELS = "officeAutomaticDayLabels";
 
 export const OFFICE_DATE_AXIS_FIRST = "officeDateAxisFirst";
 
+/** On a Date axis of months or years whose major unit is automatic: its base
+ * unit in months (1 or 12), beside `OFFICE_DATE_AXIS_FIRST`. The host labels
+ * every n-th unit and turns the labels as PowerPoint does. */
+export const OFFICE_AUTOMATIC_MONTH_LABELS = "officeAutomaticMonthLabels";
+
 export interface OfficeChartAxisOptions {
   /** Bounds; absent = automatic. */
   readonly min?: number;

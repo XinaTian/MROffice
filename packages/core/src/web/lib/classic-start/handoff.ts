@@ -122,3 +122,24 @@ export function notebookTourDeferred(notebookId: string): boolean {
     return false;
   }
 }
+
+const QUESTION_KEY = "mrnote.classic.question";
+
+/** /open/start left the visitor's question for this notebook's AI (its words
+ *  and files are in the stash): read once by the notebook's canvas. */
+export function markClassicQuestion(notebookId: string): void {
+  try {
+    storage()?.setItem(QUESTION_KEY, notebookId);
+  } catch {
+    // the question then waits in the stash and expires with it
+  }
+}
+
+export function takeClassicQuestionMark(notebookId: string): boolean {
+  try {
+    if (storage()?.getItem(QUESTION_KEY) !== notebookId) return false;
+  } catch {
+    return false;
+  }
+  return take(QUESTION_KEY) === notebookId;
+}

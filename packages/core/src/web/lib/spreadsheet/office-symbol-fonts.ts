@@ -32,6 +32,11 @@ function hex(code: number): string {
   return code.toString(16).toUpperCase().padStart(2, "0");
 }
 
+/** The character `code` (U+F020-F0FF) of symbol font `family` stands for; the code itself where the table has none. */
+export function officePrivateSymbol(family: string, code: string): string {
+  return table.faces[keyOf(family)]?.[hex(codeOf(code))] ?? code;
+}
+
 /** `text` set in symbol font `family` as the characters its codes stand for,
  * or undefined: a family the table does not map, or text the substitute
  * draws itself (the API's office_symbol_text). */

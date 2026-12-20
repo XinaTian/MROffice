@@ -168,3 +168,11 @@ export function powerPointLineBreakOpportunities(
   }
   return out;
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves. A run breaks at every space.
+
+/** The language whose marks a run holds past a space: none in the frozen engine. */
+export function powerPointSpaceHoldLanguage(_lang: unknown, _altLang: unknown): PowerPointLineLanguage | null {
+  return null;
+}

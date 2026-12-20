@@ -117,17 +117,17 @@ export function newWorksheetFor(
   };
 }
 
-/**
- * Rename sheet `index` (every rename entry lands here). The name is taken as
- * given, a space at either end kept: Excel keeps " Lead", "Trail " and the
- * references naming them (evidence/xprobe-sheetname-space; xlsx-rounds
- * R308-X13 E17 lost " Cost of Retirement accounts"'s leading space). An
- * unchanged name is null. A name Excel refuses (blank, over 31
- * characters, \ / ? * : [ ], an apostrophe at either end, "History", or
- * another sheet's name in any case) is the problem. The rename follows every
- * sheet's references to the OLD name (formulas, names, validation sources,
- * charts, PivotTable timelines), the renamed sheet's own included.
- */
+
+
+
+
+
+
+
+
+
+
+
 export function renamedSheetWorkbook<S extends WorkbookButtonSheet>(
   workbook: readonly S[],
   index: number,

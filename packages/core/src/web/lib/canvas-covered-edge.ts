@@ -10,18 +10,39 @@ let coveredLeft = 0;
  * beside it while it is open. The canvas is covered as far as the furthest. */
 const reaches = new Map<string, number>();
 
-/** The sidebar's reach from the window's left edge, in screen pixels; null when it goes. */
+/** How the piece that covers goes to its new reach: what gives it room goes the same way, so the two edges go as one. */
+export interface CanvasCoveredMotion {
+  readonly duration: number;
+  readonly easing: string;
+}
+let coveredMotion: CanvasCoveredMotion | null = null;
+
+/**
+ * The sidebar's reach from the window's left edge, in screen pixels; null when it goes. `motion` is how the piece
+ * itself moves there, when it says so with the change (read by who hears the event, canvasCoveredMotion).
+ *
+ * A reach within half a pixel of the one told is the same reach: the sidebar says where it will rest as it starts
+ * to move and measures itself there when it has (NotebookSidebar), and a measure a fraction off what was said must
+ * not be heard as a second move (the slide the first one started is dropped for it).
+ */
 export function publishCanvasCoveredLeft(
   px: number | null,
   source: "sidebar" | "drawer" | "inbox" = "sidebar",
+  motion: CanvasCoveredMotion | null = null,
 ): void {
   if (typeof document === "undefined") return;
   if (px === null) reaches.delete(source);
   else reaches.set(source, Math.max(0, px));
   const next = Math.max(0, ...reaches.values());
-  if (next === coveredLeft) return;
+  if (Math.abs(next - coveredLeft) < 0.5) return;
   coveredLeft = next;
+  coveredMotion = motion;
   window.dispatchEvent(new Event(CANVAS_COVERED_CHANGED_EVENT));
+}
+
+/** How the piece whose reach changed last is moving there; null when it did not say (its hearer's own time and ease). */
+export function canvasCoveredMotion(): CanvasCoveredMotion | null {
+  return coveredMotion;
 }
 
 /**

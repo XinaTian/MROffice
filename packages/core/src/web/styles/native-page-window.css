@@ -10738,7 +10738,78 @@
    committing grew it back. The box measurement (equationBoxMeasure) draws the
    same atom, so a refitted box follows. */
 [data-presentation-math] .katex {
+  font-family: "MRAI-Math-Main", KaTeX_Main, "Times New Roman", serif;
   font-size: 1em;
+}
+
+/* PowerPoint sets an equation in Cambria Math: KaTeX's letters and signs in
+   the faces that hold them at its advances (office-math-faces.css), each
+   before KaTeX's own face, and a script at 73 and 60 % of the size where
+   KaTeX sets 70 and 50 (17.5 and 14.4 pt of 24 in Windows' PDFs). */
+[data-presentation-math] .katex :is(.mathnormal, .boldsymbol) {
+  font-family: "MRAI-Math-Italic", KaTeX_Math;
+}
+[data-presentation-math] .katex :is(.mathit, .mathbf, .mainrm, .textrm) {
+  font-family: "MRAI-Math-Main", KaTeX_Main;
+}
+[data-presentation-math] .katex :is(.amsrm, .mathbb, .textbb) {
+  font-family: "MRAI-Math-AMS", KaTeX_AMS;
+}
+[data-presentation-math] .katex :is(.mathcal, .mathscr, .textscr) {
+  font-family: "MRAI-Math-Script", KaTeX_Caligraphic, KaTeX_Script;
+}
+[data-presentation-math] .katex :is(.mathfrak, .textfrak, .mathboldfrak, .textboldfrak) {
+  font-family: "MRAI-Math-Fraktur", KaTeX_Fraktur;
+}
+[data-presentation-math] .katex :is(.mathsf, .textsf, .mathboldsf, .textboldsf, .mathitsf, .mathsfit, .textitsf) {
+  font-family: "MRAI-Math-Sans", KaTeX_SansSerif;
+}
+[data-presentation-math] .katex :is(.mathtt, .texttt) {
+  font-family: "MRAI-Math-Mono", KaTeX_Typewriter;
+}
+/* A fraction's bar is Cambria Math's 133 units of 2048. */
+[data-presentation-math] .katex .mfrac .frac-line {
+  border-bottom-width: 0.065em !important;
+}
+[data-presentation-math] .katex :is(.sizing, .fontsize-ensurer).reset-size6.size3 {
+  font-size: 0.73em;
+}
+[data-presentation-math] .katex :is(.sizing, .fontsize-ensurer).reset-size6.size1 {
+  font-size: 0.6em;
+}
+[data-presentation-math] .katex :is(.sizing, .fontsize-ensurer).reset-size3.size1 {
+  font-size: 0.8219em;
+}
+[data-presentation-math] .katex :is(.sizing, .fontsize-ensurer).reset-size3.size6 {
+  font-size: 1.3699em;
+}
+[data-presentation-math] .katex :is(.sizing, .fontsize-ensurer).reset-size1.size3 {
+  font-size: 1.2167em;
+}
+[data-presentation-math] .katex :is(.sizing, .fontsize-ensurer).reset-size1.size6 {
+  font-size: 1.6667em;
+}
+
+/* An atom that states its own line box (`equationAtomLineCss`): KaTeX's line
+   height adds none of its own to it. */
+[data-presentation-math][data-equation-line-box] .katex {
+  line-height: 0;
+}
+
+/* Inside KaTeX's stacks the cells keep theirs: WebKit finds their baseline by it. */
+[data-presentation-math][data-equation-line-box] .katex .vlist-t {
+  line-height: 1.2;
+}
+
+/* The equation's ordinary words, drawn in their own text face; its letters and digits stay the math face's. */
+[data-presentation-math][data-equation-words-font] .katex .text {
+  font-family: var(--presentation-equation-words-font);
+}
+
+/* A display equation of a table cell fills its line; the highlight of its run
+   lies behind what the equation draws, as PowerPoint paints it. */
+[data-presentation-math][data-equation-highlight] .katex-html > .base {
+  background-color: var(--presentation-equation-highlight);
 }
 
 /* The selected block's chrome, portalled over every block (PresentationWindow,

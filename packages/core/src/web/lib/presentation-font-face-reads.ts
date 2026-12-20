@@ -14,8 +14,8 @@ import { pageDocumentJsonEquals } from "./page-save-acknowledgement";
 import { normalizeOfficeFontFace, type OfficeFontFace, type OfficeFontRole } from "../components/office-ribbon/officeFontFace";
 import { ensureOfficeFontFaces, officeFontRegistrationGeneration, officeFontSubstitution, presentationKernedTwinFamily, withOfficeFontSubstitutes } from "./office-fonts/substitutes";
 import substituteTable from "./office-fonts/substitutes.generated.json";
-import { POWERPOINT_WINDOWS_FACES, windowsOfficeFace, windowsOfficeMeasured } from "./office-fonts/windows-office-faces";
-import { withPowerPointScriptFallbacks } from "./office-fonts/powerpoint-script-fallbacks";
+import { POWERPOINT_WINDOWS_FACES, powerPointEastAsianMissingFace, windowsOfficeFace, windowsOfficeMeasured } from "./office-fonts/windows-office-faces";
+import { withPowerPointScriptFallbacks, withPowerPointSymbolFallbacks } from "./office-fonts/powerpoint-script-fallbacks";
 import { withHangulEmFaces, withHangulFallback } from "./office-fonts/hangul-em";
 
 export type PresentationFontRequirement = {
@@ -263,6 +263,11 @@ function powerPointLacksUnmeasured(name: string): boolean {
 
 
 function powerPointWindowsName(name: string): string | undefined {
+  // Of the Office faces' names with "Regular" behind them PowerPoint for Windows knows every one but this: Calibri
+  
+  if (/^verdana regular$/i.test(name)) return missingFaceStack("Calibri");
+  const eastAsian = officeFontSubstitution(name) ? undefined : powerPointEastAsianMissingFace(name);
+  if (eastAsian) return `"${eastAsian}"`;
   const drawn = windowsOfficeFace(name, POWERPOINT_WINDOWS_FACES);
   if (drawn) return drawn.by === "fallback" ? missingFaceStack(drawn.face) : `"${drawn.face}"`;
   return powerPointLacksUnmeasured(name) ? missingFaceStack("Calibri") : undefined;
@@ -306,6 +311,8 @@ function buildPresentationFontFamily(family: string, aliases: PresentationFontAl
   // Windows draws its missing Latin, Greek and Cyrillic letters in (Calibri,
   // Cambria: powerpoint-script-fallbacks.ts), ahead of the open stand-in
   
+  // Then the symbols none of them has in the face PowerPoint for Windows
+  // draws them in (Arial, Times New Roman).
   // Then each Korean Office family's Hangul at its own full em right in front
   // of it, as Docs stacks it (hangul-em.ts): PowerPoint for Windows draws
   
@@ -315,7 +322,7 @@ function buildPresentationFontFamily(family: string, aliases: PresentationFontAl
   // in Malgun Gothic's, a full em, ahead of the script fallbacks
   // (withHangulFallback; tp-kofont).
   return withHangulFallback(
-    withHangulEmFaces(withScriptFallbacks(withPowerPointScriptFallbacks(withOfficeFontSubstitutes(withPowerPointMissingFace(mapped, changed ? mapped : family, aliases))))),
+    withHangulEmFaces(withScriptFallbacks(withPowerPointSymbolFallbacks(withPowerPointScriptFallbacks(withOfficeFontSubstitutes(withPowerPointMissingFace(mapped, changed ? mapped : family, aliases)))))),
     ensureOfficeFontFaces,
   );
 }

@@ -76,8 +76,8 @@ export function withAutoFilterRowsShown<S extends FilterButtonSheet>(
   if (!range) return sheet;
   const inData = (row: number) => row > range.r1 && row <= range.r2;
   // A collapsed outline group hides its rows by the same flag: the rows of it
-  // the filter covers follow the filter (Excel 16 for Mac, xlsx-rounds
-  // evidence/xprobe-filtermanual: rows 6:7 in a collapsed group, row 7 kept by
+  
+  
   // the filter shows; R256-X05 E11, 14 rows of a collapsed level-2 group the
   // filter kept stayed hidden). The group is expanded, and its rows the range
   // does not cover (its header among them) stay hidden, by hand.
@@ -206,7 +206,7 @@ export function autoFilterToggledSheet<S extends FilterButtonSheet>(
     return "overlapsTable";
   }
   // Filter on, no criterion yet, leaves the rows hidden by hand under its
-  // range hidden: Windows Excel 16 (office-truth autofilter_toggle, xlsx-rounds
+  
   
   
   // filtering, then shows them, as above). Excel 16 for Mac showed them

@@ -37,9 +37,13 @@ import { officeDashUnits } from "./office-stroke-dash";
 import { officeFaceIsEastAsian } from "./office-fonts/office-east-asian-faces";
 import { fontScriptClusters } from "../components/office-ribbon/officeFontScriptSlots";
 import {
+  normalizeRunScriptFaceRoles,
   normalizeRunScriptFaces,
   presentationRunsInDisplayFaces,
+  runScriptFaceRolesEqual,
   runScriptFacesEqual,
+  scriptFaceRolesKept,
+  type RunScriptFaceRoles,
   type RunScriptFaces,
 } from "./presentation-run-script-faces";
 
@@ -179,6 +183,13 @@ export interface RunStyle {
    */
   scriptFaces?: RunScriptFaces;
   /**
+   * Which of `scriptFaces` the theme gives the run (PPTX reading row 1346): the slot's heading or body face, or the
+   * face the theme lists for the run's language, the file naming none. A new theme gives the run its own face for
+   * the slot (`presentation-native-theme-follow`), as `themeFontRole` does the Latin face; a face set on the slot by
+   * name takes its role away (`applyStylePatch`). Kept only beside the slot's face.
+   */
+  scriptFaceRoles?: RunScriptFaceRoles;
+  /**
    * Which of its list level's formatting the run's FILE leaves to the level
    * (PPTX reading row 518): those keys follow Increase / Decrease List Level
    * to the new level's values, the others stay the run's own
@@ -277,6 +288,13 @@ export interface RunStyle {
    * kept only beside an `href`.
    */
   linkColor?: "text";
+  /**
+   * The file's run holds a link the page cannot follow (a file beside the
+   * deck, another show, a macro, no address): drawn as a link, in the theme's
+   * Hyperlink colour or (`own`) the run's, and never opened. A mark of the
+   * page; the link stays the file's (readings row 1248). Never beside an `href`.
+   */
+  keptLink?: "theme" | "own";
 }
 
 /**
@@ -306,6 +324,8 @@ export interface RunField {
 export interface RunMath {
   latex: string;
   display?: boolean;
+  /** The face the equation's ordinary words (`\\text`) are drawn in where it is a text face: PowerPoint draws its math letters alone in the math face. */
+  wordsFont?: string;
 }
 
 /** The page's bound on one equation's LaTeX (the server's `UniversalRun`). */
@@ -833,6 +853,8 @@ export function normalizeRunStyle(
     if (record.themeFontRole === "heading" || record.themeFontRole === "body") style.themeFontRole = record.themeFontRole;
     const scriptFaces = normalizeRunScriptFaces(record.scriptFaces);
     if (scriptFaces) style.scriptFaces = scriptFaces;
+    const scriptFaceRoles = normalizeRunScriptFaceRoles(record.scriptFaceRoles, scriptFaces);
+    if (scriptFaceRoles) style.scriptFaceRoles = scriptFaceRoles;
   }
   if (
     typeof record.symbolFont === "string" && record.symbolFont.trim() && record.symbolFont.length <= 64 &&
@@ -885,6 +907,7 @@ export function normalizeRunStyle(
   const linkTooltip = href ? normalizeLinkTooltip(record.linkTooltip) : undefined;
   if (linkTooltip) style.linkTooltip = linkTooltip;
   if (href && record.linkColor === "text") style.linkColor = "text";
+  if (!href && (record.keptLink === "theme" || record.keptLink === "own")) style.keptLink = record.keptLink;
   // A marker about the other keys: kept only beside formatting of its own.
   const inheritedKeys = Object.keys(style).length > 0 ? normalizeInheritedKeys(record.inheritedKeys) : undefined;
   if (inheritedKeys) style.inheritedKeys = inheritedKeys;
@@ -917,6 +940,7 @@ export function runStyleEquals(a: RunStyle | undefined, b: RunStyle | undefined)
     (left.fontFamily ?? undefined) === (right.fontFamily ?? undefined) &&
     (left.themeFontRole ?? undefined) === (right.themeFontRole ?? undefined) &&
     runScriptFacesEqual(left.scriptFaces, right.scriptFaces) &&
+    runScriptFaceRolesEqual(left.scriptFaceRoles, right.scriptFaceRoles) &&
     (left.symbolFont ?? undefined) === (right.symbolFont ?? undefined) &&
     (left.textOutline ?? undefined) === (right.textOutline ?? undefined) &&
     (left.textOutlineWidthPt ?? undefined) === (right.textOutlineWidthPt ?? undefined) &&
@@ -931,6 +955,7 @@ export function runStyleEquals(a: RunStyle | undefined, b: RunStyle | undefined)
     (left.href ?? undefined) === (right.href ?? undefined) &&
     (left.linkTooltip ?? undefined) === (right.linkTooltip ?? undefined) &&
     (left.linkColor ?? undefined) === (right.linkColor ?? undefined) &&
+    (left.keptLink ?? undefined) === (right.keptLink ?? undefined) &&
     (left.letterSpacing ?? undefined) === (right.letterSpacing ?? undefined) &&
     (left.inheritedKeys ?? []).join() === (right.inheritedKeys ?? []).join() &&
     !!left.colorFromList === !!right.colorFromList &&
@@ -1188,7 +1213,8 @@ export function normalizeRunMath(value: unknown, text: string): RunMath | undefi
   const record = value as Record<string, unknown>;
   const latex = typeof record.latex === "string" ? record.latex : "";
   if (!latex.trim() || latex.length > MAX_RUN_MATH_LATEX_LENGTH) return undefined;
-  return record.display === true ? { latex, display: true } : { latex };
+  const wordsFont = typeof record.wordsFont === "string" ? record.wordsFont.trim().slice(0, 200) : "";
+  return { latex, ...(record.display === true ? { display: true } : {}), ...(wordsFont ? { wordsFont } : {}) };
 }
 
 /**
@@ -1251,9 +1277,23 @@ export function applyRunFormat(
 ): TextRun[] {
   const base = mergeRuns(runs, options);
   const total = textFromRuns(base).length;
-  const from = Math.min(Math.max(Math.round(start), 0), total);
-  const to = Math.min(Math.max(Math.round(end), 0), total);
+  let from = Math.min(Math.max(Math.round(start), 0), total);
+  let to = Math.min(Math.max(Math.round(end), 0), total);
   if (from >= to) return base.length ? base : [];
+  // An equation or a field is formatted whole: a format given to some of its characters (a command naming a word of
+  // it) cut it in two, and neither half was the equation any more -- its structure was gone from the page and the box
+  
+  // stands inside one (`math-atom`), and PowerPoint selects a field whole.
+  let place = 0;
+  const [asked, askedEnd] = [from, to];
+  for (const run of base) {
+    const runStart = place;
+    place += run.text.length;
+    if (runIsAtomic(run) && runStart < askedEnd && place > asked) {
+      from = Math.min(from, runStart);
+      to = Math.max(to, place);
+    }
+  }
   const out: TextRun[] = [];
   let cursor = 0;
   for (const run of base) {
@@ -1274,9 +1314,8 @@ export function applyRunFormat(
     const keepStyle = (): RunStyle | undefined =>
       run.style ? { ...run.style } : undefined;
     // Re-formatting a field does NOT end it: PowerPoint keeps the `a:fld` and
-    // changes only its `a:rPr`. The marker therefore rides along with the piece
-    // that is still the WHOLE run; a selection that cuts the run in two leaves
-    // neither piece able to claim the field, and both lose it.
+    // changes only its `a:rPr`. The marker therefore rides along with the piece,
+    // which is the WHOLE run (the range was widened to it above).
     const withField = (piece: TextRun, text: string): TextRun => {
       if (runIsAtomic(run) && text.length === run.text.length) {
         Object.assign(piece, atomicMarkers(run));
@@ -1288,11 +1327,8 @@ export function applyRunFormat(
       out.push(withField(s ? { text: before, style: s } : { text: before }, before));
     }
     if (covered) {
-      const nextStyle = applyStylePatch(
-        run.style,
-        typeof patch === "function" ? patch(run.style) : patch,
-        options,
-      );
+      const asked = typeof patch === "function" ? patch(run.style) : patch;
+      const nextStyle = applyStylePatch(run.style, runCarriesMath(run) ? equationFormatOf(asked) : asked, options);
       out.push(
         withField(
           nextStyle ? { text: covered, style: nextStyle } : { text: covered },
@@ -1328,6 +1364,22 @@ function firstStyleInRange(
 
 /** The keys of a run style that name its face. */
 const FACE_KEYS = ["fontFamily", "themeFontRole"] as const;
+
+/** `patch` naming no face. */
+function withoutFaces(patch: Partial<RunStyle>): Partial<RunStyle> {
+  const rest = { ...patch };
+  for (const key of FACE_KEYS) delete (rest as Record<string, unknown>)[key];
+  return rest;
+}
+
+
+
+
+
+
+function equationFormatOf(patch: Partial<RunStyle>): Partial<RunStyle> {
+  return typeof patch.fontFamily === "string" && /\bmath$/i.test(patch.fontFamily.trim()) ? patch : withoutFaces(patch);
+}
 
 
 
@@ -1392,11 +1444,7 @@ export function applyFontBoxRunFormat(
   for (const key of FACE_KEYS) {
     if (Object.hasOwn(stated, key)) (face as Record<string, unknown>)[key] = stated[key];
   }
-  const withoutFace = (made: Partial<RunStyle>): Partial<RunStyle> => {
-    const rest = { ...made };
-    for (const key of FACE_KEYS) delete (rest as Record<string, unknown>)[key];
-    return rest;
-  };
+  const withoutFace = withoutFaces;
   const rest = typeof patch === "function" ? (style: RunStyle | undefined) => withoutFace(patch(style)) : withoutFace(patch);
   let out = typeof rest === "function" || Object.keys(rest).length
     ? applyRunFormat(runs, start, end, rest, options)
@@ -1679,6 +1727,17 @@ export function applyStylePatch(
     typeof patch.fontFamily === "string" && base?.scriptFaces?.ea && officeFaceIsEastAsian(patch.fontFamily)
   ) {
     next.scriptFaces = { ...base.scriptFaces, ea: patch.fontFamily };
+  }
+  // A slot whose face the patch changed is the person's own from now on (reading row 1346): it no longer follows
+  // the theme, as PowerPoint writes the face on the run. One it left as it was keeps its role.
+  if (!Object.hasOwn(patch, "scriptFaceRoles") && (next.scriptFaceRoles || base?.scriptFaceRoles)) {
+    const roles = scriptFaceRolesKept(
+      base?.scriptFaceRoles,
+      base?.scriptFaces,
+      normalizeRunScriptFaces(next.scriptFaces),
+    );
+    if (roles) next.scriptFaceRoles = roles;
+    else delete next.scriptFaceRoles;
   }
   // A level key the patch CHANGES is the run's own from now on (PowerPoint
   // writes it on the run, and so does the save), unless the patch says which

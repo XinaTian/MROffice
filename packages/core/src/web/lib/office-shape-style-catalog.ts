@@ -121,6 +121,9 @@ export interface OfficeShapeStyleRecipe {
   /** The solid fill's Transparency, a whole percentage (the Semitransparent
    * presets' `a:alpha val="50000"`); absent is opaque. */
   readonly fillTransparency?: number;
+  /** The same style in plain black and white, as it was painted before its Light 1 and Dark 1 were the theme's: an object styled so
+   * still wears it. Absent where the theme's are black and white. */
+  readonly plain?: OfficeShapeStyleRecipe;
 }
 
 /**
@@ -147,12 +150,16 @@ export function officeShapeStyleRecipeSlots(recipe: OfficeShapeStyleRecipe): {
   return { fill: column, stroke: column };
 }
 
-/** Seven slot identities are preserved even when a theme repeats a colour. */
+/** Seven slot identities are preserved even when a theme repeats a colour. The styles' Light 1 and Dark 1 -- the words, a Colored
+ * Outline's fill, a Colored Fill's line, the first column -- are the theme's where the host states them, else white and black. */
 export function officeShapeStyleRecipes(
   accents: readonly string[],
+  grounds: { readonly lt1?: string; readonly dk1?: string } = {},
 ): readonly OfficeShapeStyleRecipe[] {
+  const light = normalizeHexColor(grounds.lt1) ?? "#ffffff";
+  const dark = normalizeHexColor(grounds.dk1) ?? "#000000";
   const columns = [
-    "#000000",
+    dark,
     ...Array.from(
       { length: 6 },
       (_, index) =>
@@ -166,10 +173,10 @@ export function officeShapeStyleRecipes(
       if (row === "outline")
         return {
           ...base,
-          fill: "#ffffff",
+          fill: light,
           stroke: color,
           strokeWidth: 2,
-          textColor: "#000000",
+          textColor: dark,
         };
       if (row === "outlined-fill")
         return {
@@ -177,15 +184,15 @@ export function officeShapeStyleRecipes(
           fill: color,
           stroke: transformed(color, COLORED_FILL_LINE),
           strokeWidth: 2,
-          textColor: "#ffffff",
+          textColor: light,
         };
       if (row === "solid")
         return {
           ...base,
           fill: color,
-          stroke: "#ffffff",
+          stroke: light,
           strokeWidth: 8 / 3,
-          textColor: "#ffffff",
+          textColor: light,
         };
       const isSubtle = row === "light-gradient";
       const stops = (isSubtle ? SUBTLE_STOPS : MODERATE_STOPS).map((transforms) =>
@@ -202,7 +209,7 @@ export function officeShapeStyleRecipes(
         gradientAngle: 180,
         stroke: row === "shadow" ? "none" : color,
         strokeWidth: row === "shadow" ? 0 : ptToPx(1),
-        textColor: isSubtle ? "#000000" : "#ffffff",
+        textColor: isSubtle ? dark : light,
         shadow: row === "shadow",
         ...(row === "shadow"
           ? {

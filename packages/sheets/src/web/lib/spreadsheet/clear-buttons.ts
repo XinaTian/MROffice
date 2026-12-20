@@ -184,7 +184,7 @@ export function clearedSheetForRange<S extends ClearButtonSheet>(
   };
   // Remove Hyperlinks and Clear Hyperlinks delete every link that meets the
   // selection: one the sheet holds over a large area goes whole (Windows
-  // Excel, xlsx-rounds probe/n35-p948/a pa1, pa6, pa9).
+  
   // Clear All and Clear Contents (the Delete key) on cells inside such a
   // link delete it whole too, and one the selection holds whole; one reaching
   // past the selection stays. Clear Formats leaves it (pb6, pb7, pb8, pb11;
@@ -205,7 +205,7 @@ export function clearedSheetForRange<S extends ClearButtonSheet>(
         : new Set<number>();
   // The links the file states over a merged area's covered cells go with the
   // area's when Remove Hyperlinks or Clear Hyperlinks meets it (Windows
-  // Excel, xlsx-rounds XC-208 B, n43/link: A4:C4 with only B4 linked, A6:C6
+  
   // with A6 and C6). Kept on the merge, an unmerge and the save brought them
   
   const coveredLinksCleared =

@@ -46,6 +46,7 @@
 
 import { SOURCE_XF_STYLE_KEY } from "./style-source-xf";
 import { recordFontDrawn } from "@mrnote/core/web/lib/spreadsheet/cell-record-font.ts";
+import { entryStyleOverDefaultLook } from "@mrnote/core/web/lib/spreadsheet/default-look.ts";
 import {
   columnToLetters,
   formatCellValue,
@@ -96,6 +97,13 @@ export type FindLookIn = "formulas" | "values" | "notes" | "comments";
 export type FindSearchOrder = "rows" | "columns";
 
 export interface FindReplaceOptions {
+  /**
+   * The sheet's default format as a look (`defaultStyle`, xf 0): a replaced
+   * entry that gives a cell of that look a style (the apostrophe flag, an
+   * implied number format) lays it over the look, as Excel's new format is
+   * xf 0 plus the change (default-look `entryStyleOverDefaultLook`).
+   */
+  defaultStyle?: object;
   /** Match case exactly. Default false (case-insensitive). */
   caseSensitive?: boolean;
   /** The whole cell text must equal the query (Excel "Match entire cell"). */
@@ -211,20 +219,34 @@ export function findCanMatch(query: string, options: FindReplaceOptions): boolea
   return query !== "" || options.format !== undefined;
 }
 
-/** The cell with the Replace format laid over its own (XLS-A103). */
+
+
+
+
+
+
+
+
+
 function withReplaceFormat(
   cell: FindReplaceCell,
   format: FindCellFormat | undefined,
+  defaultStyle?: object,
 ): FindReplaceCell {
   if (!format) return cell;
-  const style: Record<string, unknown> = { ...(cell.style ?? {}) };
+  const own = cell.style ?? {};
+  const style: Record<string, unknown> = { ...own };
   for (const [key, value] of Object.entries(format)) {
     if (key === "quotePrefix" || key === FIND_FORMAT_PARTIAL) continue;
     if (formatValueKey(value) === "") delete style[key];
     else style[key] = value;
   }
   const next: FindReplaceCell = { ...cell };
-  if (Object.keys(style).length > 0) next.style = style as FindReplaceCell["style"];
+  const laid =
+    format[FIND_FORMAT_PARTIAL] === true
+      ? (entryStyleOverDefaultLook(defaultStyle, own, style) ?? style)
+      : style;
+  if (Object.keys(laid).length > 0) next.style = laid as FindReplaceCell["style"];
   else delete next.style;
   return next;
 }
@@ -667,7 +689,7 @@ export function replaceAll(
     // An empty "Find what" with a Find format (XLS-A103): the contents stay
     // and only the Replace format, if any, is laid on.
     if (query === "") {
-      const formatted = withReplaceFormat(cell, options.replaceFormat);
+      const formatted = withReplaceFormat(cell, options.replaceFormat, options.defaultStyle);
       if (JSON.stringify(formatted) === JSON.stringify(cell)) continue;
       next[key] = formatted;
       count += 1;
@@ -698,9 +720,10 @@ export function replaceAll(
         updated === source
           ? cell
           : mode === "formulas"
-            ? applyEntryRewrite(cell, marked ? `'${updated}` : updated, locale)
+            ? applyEntryRewrite(cell, marked ? `'${updated}` : updated, locale, options.defaultStyle)
             : applyFormulaRewrite(cell, updated),
         options.replaceFormat,
+        options.defaultStyle,
       );
       count += 1;
       continue;
@@ -715,7 +738,7 @@ export function replaceAll(
       ? replacement
       : replaceOccurrences(original, query, replacement, options);
     if (updated === original && !options.replaceFormat) continue;
-    next[key] = withReplaceFormat({ ...cell, value: updated }, options.replaceFormat);
+    next[key] = withReplaceFormat({ ...cell, value: updated }, options.replaceFormat, options.defaultStyle);
     count += 1;
   }
 
@@ -752,11 +775,14 @@ function applyEntryRewrite(
   cell: FindReplaceCell,
   updated: string,
   locale: string,
+  defaultStyle?: object,
 ): FindReplaceCell {
   const style = { ...(cell.style ?? {}) };
   delete style.quotePrefix;
   const withStyle = (next: FindReplaceCell): FindReplaceCell => {
-    if (Object.keys(style).length > 0) next.style = style;
+    // A cell of xf 0's look keeps the look under what the entry adds.
+    const entered = entryStyleOverDefaultLook(defaultStyle, cell.style, style);
+    if (entered && Object.keys(entered).length > 0) next.style = entered;
     else delete next.style;
     if (next.value !== cell.value) {
       delete next.runs;
@@ -879,6 +905,8 @@ export function replaceAllInWorkbook(
   query: string,
   replacement: string,
   options: FindReplaceOptions = {},
+  // Each sheet's own `defaultStyle` (parallel to `sheets`), where the caller has them.
+  defaultStyles?: ReadonlyArray<object | undefined>,
 ): ReplaceAllInWorkbookResult {
   if (!findCanMatch(query, options)) {
     return {
@@ -890,8 +918,11 @@ export function replaceAllInWorkbook(
   const nextSheets: FindReplaceCellMap[] = [];
   const countsBySheet: number[] = [];
   let count = 0;
-  for (const cells of sheets) {
-    const result = replaceAll(cells, query, replacement, options);
+  for (let index = 0; index < sheets.length; index += 1) {
+    const cells = sheets[index];
+    if (!cells) continue;
+    const look = defaultStyles?.[index];
+    const result = replaceAll(cells, query, replacement, look ? { ...options, defaultStyle: look } : options);
     // Preserve the original reference when nothing changed (stable identity).
     nextSheets.push(result.count > 0 ? result.cells : cells);
     countsBySheet.push(result.count);

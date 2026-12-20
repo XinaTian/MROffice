@@ -52,6 +52,7 @@ import {
   type PresentationDateFieldLocale,
 } from "@mrnote/core/web/lib/presentation-header-footer.ts";
 import { presentationFooterFieldZIndex } from "@mrnote/core/web/lib/presentation-paint-order.ts";
+import { POWERPOINT_UNSIZED_TEXT_PT } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import { flippedTextTransform } from "@mrnote/core/web/lib/presentation-shape-text-rect.ts";
 import type { SlideModel } from "@mrnote/core/web/lib/presentation/deck-model.ts";
 
@@ -305,15 +306,24 @@ function bandFieldBox(
     unknown
   >;
   const inset = (key: string, fallback: number) => (finiteNumber(insets[key]) ?? fallback) / slideWidth;
-  const runs = Array.isArray(block.runs) ? block.runs : [];
+  const paragraphs = Array.isArray(block.paragraphs) ? block.paragraphs : [];
+  // A layout's card may hold its words' look on its paragraphs' runs alone
+  
+  const runs = [
+    ...(Array.isArray(block.runs) ? block.runs : []),
+    ...paragraphs.flatMap((paragraph) => {
+      const own = paragraph && typeof paragraph === "object" ? (paragraph as { runs?: unknown }).runs : undefined;
+      return Array.isArray(own) ? own : [];
+    }),
+  ];
   const firstRun = runs.find((run) => run && typeof run === "object") as { style?: Record<string, unknown> } | undefined;
   const runStyle = firstRun?.style && typeof firstRun.style === "object" ? firstRun.style : {};
-  const fontSizePt = finiteNumber(runStyle.fontSize);
+  // No size stated anywhere is Office's 18 pt.
+  const fontSizePt = finiteNumber(runStyle.fontSize) ?? (firstRun ? POWERPOINT_UNSIZED_TEXT_PT : undefined);
   const rotation = finiteNumber(block.rotation);
   const textWidthEmu = width - (finiteNumber(insets.left) ?? 91_440) - (finiteNumber(insets.right) ?? 91_440);
   const source = block.source && typeof block.source === "object" ? (block.source as Record<string, unknown>) : {};
   const kerning = source.nativeKerning;
-  const paragraphs = Array.isArray(block.paragraphs) ? block.paragraphs : [];
   const lastParagraph = paragraphs[paragraphs.length - 1] as { endLatinFace?: unknown } | undefined;
   const statedFace = block.endLatinFace ?? lastParagraph?.endLatinFace;
   const endLatinFace = typeof statedFace === "string" && statedFace.trim() ? statedFace.trim() : undefined;

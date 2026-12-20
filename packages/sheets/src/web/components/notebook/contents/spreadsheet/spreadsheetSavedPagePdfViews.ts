@@ -12,6 +12,7 @@ import { normalizeSheets } from "./spreadsheetNormalizeSheets";
 import { type RuleAnswers } from "./spreadsheetHiddenRows";
 import { type PageItem } from "@mrnote/core/web/lib/notebook-sdk.ts";
 import { type EngineValue } from "@mrnote/core/web/lib/spreadsheet/formula-engine.ts";
+import { pageCountsGdiDigits } from "@mrnote/core/web/lib/spreadsheet/grid-sizing.ts";
 import { type PivotRange, type PivotMatrix } from "@mrnote/core/web/lib/spreadsheet/pivot.ts";
 import { type PivotChartReport, type PivotOutputLabels } from "@mrnote/core/web/lib/spreadsheet/pivot-output.ts";
 import { type SheetModel } from "./spreadsheetSheetModel";
@@ -94,7 +95,8 @@ export function spreadsheetSavedPagePdfViews({
       }
       const content = savedPage.content_json as Record<string, unknown>;
       savedSheets = normalizeSheets(content);
-      const values = await spreadsheetPdfExportValues(content, Boolean(capturedSession?.sortState), { labels: pivotOutputLabelsRef.current, collapsed: pivotCollapsedRef.current });
+      const values = await spreadsheetPdfExportValues(content, Boolean(capturedSession?.sortState), { labels: pivotOutputLabelsRef.current, collapsed: pivotCollapsedRef.current,
+        gdiDigits: pageCountsGdiDigits(savedPage.xlsx_page_readings) });
       ruleAnswers = values?.rules ?? null;
       return createSpreadsheetPdfExportView(
         content,

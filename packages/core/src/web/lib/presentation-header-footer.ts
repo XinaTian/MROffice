@@ -822,6 +822,16 @@ export function slidesWithOwnBandFooterText<S extends { id: string; blocks?: rea
       const row: Record<string, unknown> = { ...(firstRow ?? {}) };
       delete row.endFontSize;
       written.paragraphs = [{ ...row, text, ...(rowRuns.length || style ? { runs: [run] } : {}) }];
+      if (rows.length > 1) {
+        // The box's receipts that say something of each row say it of the one left; with an entry for the rows that
+        
+        for (const key of ["nativeBullet", "nativeListLevels"] as const) {
+          const entries = written[key];
+          if (!Array.isArray(entries)) continue;
+          if (entries[0] === null || entries[0] === undefined) delete written[key];
+          else written[key] = [entries[0]];
+        }
+      }
     }
     if (Array.isArray(block.runs)) written.runs = [run];
     changed = true;

@@ -4,6 +4,13 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { isLayoutGraphicOnSlide } from "@mrnote/core/web/lib/presentation-master.ts";
+import {
+  EQUATION_FIND_BOUNDARY,
+  documentEquationFindText,
+  documentEquationShownText,
+  type MathRunAlphabet,
+} from "@mrnote/docs/web/components/console/editor/native-document/equationFindText.ts";
+import { slideDrawnAsSlide } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
 import { mathTextReplaced } from "@mrnote/core/web/lib/office-math-text-replace.ts";
 import { runCarriesMath, runIsAtomic, type TextRun } from "@mrnote/core/web/lib/presentation-runs.ts";
 import { flatRunsFromParagraphs } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
@@ -209,6 +216,84 @@ function runsText(runs: readonly RunLike[]): string {
   return runs.map((run) => (typeof run.text === "string" ? run.text : "")).join("");
 }
 
+/**
+ * An equation run's characters as PowerPoint's Find reads them (truth probe
+ * rr114-ppt-eq-find, PowerPoint 16.0.20527, the rule Word's Find has too):
+ * the characters the equation draws -- a default-style letter is math
+ * italic (𝐷𝑜𝑠𝑒), a bold run's 𝐃𝐨𝐬𝐞, a script run's ℱ𝒶𝒷; an upright
+ * (`\mathrm`), normal-text (`\text`) run, digits and operators as stored --
+ * so "Dose" is found in Dose=15 only where it is drawn upright, and 𝐷𝑜𝑠𝑒 is.
+ * The Docs editor's reading of the same LaTeX (`documentEquationShownText`),
+ * its structures' boundaries kept so no match runs across a fraction's bar.
+ * `origin[k]`: the offset in the run's text of shown unit `k` (and its end);
+ * `alphabets[i]`: the alphabet the run's character `i` is drawn in. Null when
+ * the run's text is not its LaTeX's characters (read as stored then).
+ */
+function equationShownView(
+  run: RunLike,
+): { text: string; origin: number[]; alphabets: MathRunAlphabet[] } | null {
+  if (!runCarriesMath(run as unknown as TextRun)) return null;
+  const latex = String((run as { math?: { latex?: unknown } }).math?.latex);
+  const runText = typeof run.text === "string" ? run.text : "";
+  const findText = documentEquationFindText(latex);
+  if (findText.split(EQUATION_FIND_BOUNDARY).join("") !== runText) return null;
+  const read = documentEquationShownText(latex);
+  // The find text's offsets in the run's text: its boundaries are no characters of the run.
+  const toRun: number[] = [];
+  const alphabets: MathRunAlphabet[] = [];
+  let at = 0;
+  for (let index = 0; index < findText.length; index += 1) {
+    toRun.push(at);
+    if (findText[index] !== EQUATION_FIND_BOUNDARY) {
+      alphabets.push(read.alphabets[index] ?? "asStored");
+      at += 1;
+    }
+  }
+  toRun.push(at);
+  return { text: read.text, origin: read.stored.map((offset) => toRun[offset] ?? at), alphabets };
+}
+
+/**
+ * A line of runs as Find reads it: plain runs as they are, each equation run
+ * as it draws (`equationShownView`); `origin[k]` is the offset in the runs'
+ * text of unit `k` of `text` (and its end), so a match is reported, and
+ * replaced, where it is stored.
+ */
+function runsFindView(runs: readonly RunLike[]): { text: string; origin: number[] } | null {
+  if (!runs.some((run) => runCarriesMath(run as unknown as TextRun))) return null;
+  let text = "";
+  const origin: number[] = [];
+  let offset = 0;
+  for (const run of runs) {
+    const stored = typeof run.text === "string" ? run.text : "";
+    const view = equationShownView(run);
+    if (view) {
+      text += view.text;
+      for (let unit = 0; unit < view.text.length; unit += 1) origin.push(offset + view.origin[unit]);
+    } else {
+      text += stored;
+      for (let unit = 0; unit < stored.length; unit += 1) origin.push(offset + unit);
+    }
+    offset += stored.length;
+  }
+  origin.push(offset);
+  return { text, origin };
+}
+
+/** The matches of `query` in `runs`, read as `runsFindView` reads them, at their offsets in the runs' text. */
+function runsMatchRanges(runs: readonly RunLike[], query: string, options?: FindOptions): MatchRange[] {
+  const view = runsFindView(runs);
+  if (!view) return literalMatchRanges(runsText(runs), query, options);
+  const ranges: MatchRange[] = [];
+  for (const range of literalMatchRanges(view.text, query, options)) {
+    const start = view.origin[range.start];
+    const end = view.origin[range.end];
+    // A match that is not whole characters of the runs (half of a boundary) is none.
+    if (end > start) ranges.push({ start, end });
+  }
+  return ranges;
+}
+
 
 
 
@@ -247,7 +332,13 @@ function equationRangeReplaced<T extends RunLike>(
     if (offset <= start) continue;
     const latex = run.math?.latex;
     if (runStart > start || end > offset || typeof latex !== "string" || !runCarriesMath(run as unknown as TextRun)) return null;
-    const edited = mathTextReplaced(String(run.text), latex, start - runStart, end - runStart, replacement);
+    // PowerPoint writes what Replace puts in an equation upright (an `m:sty p`
+    // run, rr114-ppt-eq-find): where the run draws its letters in an alphabet
+    // (math italic by default), the replacement is \mathrm{...}.
+    const alphabet = equationShownView(run)?.alphabets[start - runStart] ?? "asStored";
+    const edited = mathTextReplaced(String(run.text), latex, start - runStart, end - runStart, replacement, {
+      upright: alphabet !== "asStored",
+    });
     if (!edited) return null;
     const next = [...runs];
     next[index] = { ...run, text: edited.text, math: { ...run.math, latex: edited.latex } } as T;
@@ -265,7 +356,7 @@ function atomicMatchesInRuns(
   replacement?: string,
 ): number {
   if (!runs.some((run) => runIsAtomic(run as unknown as TextRun))) return 0;
-  return literalMatchRanges(runsText(runs), query, options).filter(
+  return runsMatchRanges(runs, query, options).filter(
     (range) =>
       rangeTouchesAtomicRun(runs, range.start, range.end) &&
       (replacement === undefined || equationRangeReplaced(runs, range.start, range.end, replacement) === null),
@@ -302,11 +393,7 @@ export function replaceInRuns<T extends RunLike>(
   replacement: string,
   options?: FindOptions,
 ): T[] {
-  return replaceRangesInRuns(
-    runs,
-    literalMatchRanges(runsText(runs), query, options),
-    replacement,
-  );
+  return replaceRangesInRuns(runs, runsMatchRanges(runs, query, options), replacement);
 }
 
 /** Count matches across a runs array, reading its continuous text. */
@@ -315,7 +402,7 @@ export function countInRuns(
   query: string,
   options?: FindOptions,
 ): number {
-  return literalMatchRanges(runsText(runs), query, options).length;
+  return runsMatchRanges(runs, query, options).length;
 }
 
 /* ------------------------------------------------------------------------- *
@@ -459,6 +546,28 @@ function mirroredTitleBlockIndex(slide: AnyRecord): number {
   });
 }
 
+
+
+
+
+
+
+
+function slideNameIsItsOwnText(slide: AnyRecord): boolean {
+  return (
+    mirroredTitleBlockIndex(slide) < 0 &&
+    !slideDrawnAsSlide(slide as unknown as Parameters<typeof slideDrawnAsSlide>[0])
+  );
+}
+
+/** Whether a line of the block's text is the slide's name (a slide without a title is named by its first words). */
+function namesTheSlide(block: AnyRecord, title: string): boolean {
+  const words = asArray(block.rows).length
+    ? asArray(block.rows).flatMap((row) => asArray(row).map((cell) => asString((cell as AnyRecord)?.text)))
+    : [textBlockPlainText(block)];
+  return title !== "" && words.some((text) => text.split("\n").some((line) => line.trim() === title.trim()));
+}
+
 /**
  * Count total matches of `query` across every searchable text field of one
  * block. Covers a text block's flat `text` (preferring its `runs` when present
@@ -522,7 +631,7 @@ export function countMatchesInDeck(
   if (!query) return 0;
   let total = 0;
   for (const slide of slides) {
-    if (mirroredTitleBlockIndex(slide) < 0) {
+    if (slideNameIsItsOwnText(slide)) {
       total += countMatches(asString(slide.title), query, options);
     }
     for (const block of asArray(slide.blocks)) {
@@ -590,8 +699,9 @@ function appendStringMatches(
   options: FindOptions | undefined,
   structural: Omit<PresentationFindMatch, "key" | "start" | "end">,
   textOffset?: number,
+  runs?: readonly RunLike[],
 ): void {
-  for (const range of literalMatchRanges(text, query, options)) {
+  for (const range of runs ? runsMatchRanges(runs, query, options) : literalMatchRanges(text, query, options)) {
     const match: Omit<PresentationFindMatch, "key"> = {
       ...structural,
       ...range,
@@ -619,7 +729,7 @@ function visitSearchableTexts(
 ): void {
   slides.forEach((slide, slideIndex) => {
     const slideId = asString(slide.id) || `slide-${slideIndex}`;
-    if (mirroredTitleBlockIndex(slide) < 0) {
+    if (slideNameIsItsOwnText(slide)) {
       visit(
         asString(slide.title),
         { slideId, slideIndex, field: "slide-title" },
@@ -709,8 +819,8 @@ export function findMatchesInDeck(
 ): PresentationFindMatch[] {
   if (!query) return [];
   const matches: PresentationFindMatch[] = [];
-  visitSearchableTexts(slides, (text, structural, textOffset) =>
-    appendStringMatches(matches, text, query, options, structural, textOffset),
+  visitSearchableTexts(slides, (text, structural, textOffset, runs) =>
+    appendStringMatches(matches, text, query, options, structural, textOffset, runs),
   );
   return matches;
 }
@@ -886,13 +996,12 @@ function replaceMatchInRunsRecord(
 ): AnyRecord | null {
   const runs = asArray(record.runs) as RunLike[];
   const text = runs.length > 0 ? runsText(runs) : asString(record.text);
-  const nextText = replaceAuthenticatedSlice(
-    text,
-    match,
-    query,
-    replacement,
-    options,
-  );
+  const nextText = runsFindView(runs)
+    ? // An equation is read as it draws: the match must be one Find reads there now.
+      runsMatchRanges(runs, query, options).some((range) => range.start === match.start && range.end === match.end)
+      ? `${text.slice(0, match.start)}${replacement}${text.slice(match.end)}`
+      : null
+    : replaceAuthenticatedSlice(text, match, query, replacement, options);
   if (nextText === null || nextText === text) return null;
   if (runs.length === 0) return { ...record, text: nextText };
   if (rangeTouchesAtomicRun(runs, match.start, match.end)) {
@@ -1054,10 +1163,15 @@ export function replaceMatchInDeck<S extends AnyRecord>(
   const nextBlocks = [...blocks];
   nextBlocks[match.blockIndex ?? -1] = nextBlock;
   const nextSlides = [...slides];
+  const before = asArray(slide.blocks)[match.blockIndex ?? -1] as AnyRecord | undefined;
   const renamed =
     mirroredTitleBlockIndex(slide) === match.blockIndex
       ? { title: textBlockPlainText(nextBlock) }
-      : {};
+      : // Named by its only line, which changed: the name follows it.
+        before && !asArray(before.rows).length && textBlockPlainText(before).trim() === asString(slide.title).trim() &&
+          slideDrawnAsSlide(slide as unknown as Parameters<typeof slideDrawnAsSlide>[0])
+        ? { title: textBlockPlainText(nextBlock) }
+        : {};
   nextSlides[match.slideIndex] = { ...slide, blocks: nextBlocks, ...renamed } as S;
   return { slides: nextSlides, replaced: true };
 }
@@ -1194,8 +1308,9 @@ export function replaceAllInDeck<S extends AnyRecord>(
   const nextSlides = slides.map((slide) => {
     let slideChanged = false;
     const mirrored = mirroredTitleBlockIndex(slide);
-    const titleMatches =
-      mirrored < 0 ? countMatches(asString(slide.title), query, options) : 0;
+    const titleMatches = slideNameIsItsOwnText(slide)
+      ? countMatches(asString(slide.title), query, options)
+      : 0;
     const nextTitle =
       titleMatches > 0
         ? replaceAllInString(asString(slide.title), query, replacement, options)
@@ -1219,7 +1334,14 @@ export function replaceAllInDeck<S extends AnyRecord>(
     if (!slideChanged) return slide;
     const next: AnyRecord = { ...slide, blocks: nextBlocks };
     if (mirrored >= 0) next.title = textBlockPlainText(nextBlocks[mirrored] as AnyRecord);
-    else if (typeof slide.title === "string") next.title = nextTitle;
+    else if (titleMatches > 0) next.title = nextTitle;
+    else if (
+      asArray(slide.blocks).some(
+        (block, index) => block !== nextBlocks[index] && namesTheSlide(block as AnyRecord, asString(slide.title)),
+      )
+    )
+      // Named by words that were replaced: the name follows them.
+      next.title = replaceAllInString(asString(slide.title), query, replacement, options);
     return next as S;
   });
   return { slides: nextSlides, replaced, lockedSkipped, equationSkipped };

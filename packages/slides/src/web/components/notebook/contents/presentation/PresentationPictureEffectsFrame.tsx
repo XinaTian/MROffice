@@ -23,10 +23,13 @@ const EMU_PER_PX = 9525;
 export function PresentationPictureEffectsFrame({
   block,
   fillParent,
+  castByDrawing,
   children,
 }: {
   block: { readonly pictureEffects?: unknown; readonly width?: number; readonly height?: number };
   fillParent?: boolean;
+  /** `children` is a still picture: its scaled shadow is its own silhouette (`OfficePictureEffectsFrame`). */
+  castByDrawing?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -42,6 +45,7 @@ export function PresentationPictureEffectsFrame({
       shadowBlurDeviation={POWERPOINT_SHADOW_BLUR_DEVIATION}
       // Scaled about its alignment point even when evenly (probe lf13-shscale).
       evenScaleShadowUnder
+      castByDrawing={castByDrawing}
     >
       {children}
     </OfficePictureEffectsFrame>

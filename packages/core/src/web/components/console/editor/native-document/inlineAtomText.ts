@@ -5,6 +5,8 @@
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
+import { latexLinearText } from "../../../../lib/math/latex-linear-text";
+
 import {
   DOCUMENT_FIELD_NODE_NAME,
   resolveDocumentFieldDisplay,
@@ -22,6 +24,29 @@ export function inlineAtomDisplayText(node: ProseMirrorNode): string | null {
     return resolveDocumentFieldDisplay(node.attrs);
   }
   return null;
+}
+
+/**
+ * The words an inline atom of a heading gives a line of text that lists the
+ * heading (a table of contents' row): a field's result, a cross-reference's
+ * words, a phonetic guide's base, an equation in a line (the server reads an
+ * imported row's equation with the same words). `null` for one Word leaves
+ * out of a row -- a footnote or endnote mark -- or that holds no words.
+ */
+export function inlineAtomListedText(name: string, attrs: Record<string, unknown> | null | undefined): string | null {
+  const words = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+  switch (name) {
+    case DOCUMENT_FIELD_NODE_NAME:
+      return resolveDocumentFieldDisplay(attrs);
+    case "inlineMath":
+      return latexLinearText(attrs?.latex);
+    case "crossRef":
+      return words(attrs?.label);
+    case "ruby":
+      return words(attrs?.base);
+    default:
+      return null;
+  }
 }
 
 /**
@@ -74,10 +99,11 @@ export function isTextBearingInlineAtom(node: ProseMirrorNode): boolean {
 
 /** A text block's text as shown: its text plus the results of its fields.
  * `skipMark` leaves out the text that wears that mark (a table of contents
- * leaves hidden text out of its rows). */
+ * leaves hidden text out of its rows). `listed`: the words a line that lists
+ * the block shows (`inlineAtomListedText`). */
 export function textblockDisplayText(
   block: ProseMirrorNode,
-  options: { readonly skipMark?: string; readonly lineBreak?: string } = {},
+  options: { readonly skipMark?: string; readonly lineBreak?: string; readonly listed?: boolean } = {},
 ): string {
   let out = "";
   block.descendants((child) => {
@@ -93,7 +119,7 @@ export function textblockDisplayText(
       return false;
     }
     if (child.isLeaf) {
-      out += inlineAtomDisplayText(child) ?? "";
+      out += (options.listed ? inlineAtomListedText(child.type.name, child.attrs) : inlineAtomDisplayText(child)) ?? "";
       return false;
     }
     return true;

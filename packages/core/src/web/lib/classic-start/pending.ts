@@ -12,6 +12,7 @@
  */
 
 import {
+  classicItemKey,
   readClassicStart,
   updateClassicItem,
   type ClassicGuestEdits,
@@ -24,7 +25,9 @@ const APPLY_KEY = (pageId: string) => `mrnote.classic.apply:${pageId}`;
 
 export function markClassicEditsPending(pageId: string): void {
   try {
-    window.sessionStorage.setItem(APPLY_KEY(pageId), "1");
+    // localStorage: a page placed beside others may first be opened in a
+    // later tab, and its edits wait for it as long as the stash keeps them
+    window.localStorage.setItem(APPLY_KEY(pageId), "1");
   } catch {
     // the edits then wait in the notice instead
   }
@@ -33,8 +36,8 @@ export function markClassicEditsPending(pageId: string): void {
 /** Read once by the page's editor window when it opens. */
 export function takeClassicEditsPending(pageId: string): boolean {
   try {
-    if (window.sessionStorage.getItem(APPLY_KEY(pageId)) !== "1") return false;
-    window.sessionStorage.removeItem(APPLY_KEY(pageId));
+    if (window.localStorage.getItem(APPLY_KEY(pageId)) !== "1") return false;
+    window.localStorage.removeItem(APPLY_KEY(pageId));
     return true;
   } catch {
     return false;
@@ -63,7 +66,7 @@ export function classicPendingEditsFor(pageId: string): ClassicPendingEdits {
       const item = await itemFor(pageId);
       if (!item?.placed) return;
       const placed = item.placed;
-      await updateClassicItem(item.type, (current) =>
+      await updateClassicItem(classicItemKey(item), (current) =>
         outcome === "applied"
           ? null
           : { ...current, kept: { notebookId: placed.notebookId, pageId, reason: outcome } },

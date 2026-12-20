@@ -16,12 +16,14 @@
  * nothing is laid out (a hidden surface, or no layout engine at all).
  */
 
+import { runStyleCss } from "../../../../lib/presentation/text-layout-css";
 import { createPresentationMathAtomElement } from "@mrnote/core/web/components/notebook/contents/presentation/PresentationMathRun.tsx";
 
 export function measurePresentationEquation(
   surface: HTMLElement | null,
   latex: string,
   fontSizePx: number,
+  wordsFont?: string,
 ): { width: number; height: number } | null {
   if (!surface || !latex.trim()) return null;
   const document = surface.ownerDocument;
@@ -37,9 +39,13 @@ export function measurePresentationEquation(
     pointerEvents: "none",
     whiteSpace: "nowrap",
     fontSize: `${Math.max(1, fontSizePx)}px`,
-    lineHeight: "normal",
+    // A line of words, as the box's own rows are.
+    lineHeight: "1.2",
   });
-  probe.appendChild(createPresentationMathAtomElement(document, { text: latex, latex, display: true, runIndex: 0 }));
+  probe.appendChild(createPresentationMathAtomElement(document, {
+    text: latex, latex, display: true, runIndex: 0, slideLine: true,
+    wordsFont: wordsFont ? (runStyleCss({ fontFamily: wordsFont }).fontFamily as string | undefined) : undefined,
+  }));
   surface.appendChild(probe);
   try {
     const width = probe.offsetWidth;

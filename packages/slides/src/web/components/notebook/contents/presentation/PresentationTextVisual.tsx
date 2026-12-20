@@ -15,8 +15,12 @@
  */
 
 import { PresentationPrintHeadingContext, PresentationPrintSemanticsContext } from "../../../../lib/presentation/print-semantics";
+import { textBlockTextRectFractions } from "@mrnote/core/web/lib/presentation-shape-text-rect.ts";
 import { OfficeTextWarpMarker } from "@mrnote/core/web/components/office-text-warp/OfficeTextWarpMarker.tsx";
+import type { OfficeShapeGradient } from "@mrnote/core/web/lib/office-shape-paint.ts";
 import type { TextWarpShadow } from "@mrnote/core/web/lib/office-text-warp-render.ts";
+import { PresentationTextBevelDefs } from "./PresentationTextBevelDefs";
+import { OfficeTextReflectionCopyMarker, textPaintsOf } from "@mrnote/core/web/components/office-text-warp/OfficeTextReflectionCopyMarker.tsx";
 import { OfficeTextShadowCopyMarker } from "@mrnote/core/web/components/office-text-warp/OfficeTextShadowCopyMarker.tsx";
 import {
   nativeBaselineRequest,
@@ -45,6 +49,7 @@ import { usePowerPointLineFit } from "./usePowerPointLineFit";
 import {
   layoutPresentationTabs,
   normalizePresentationTabStops,
+  ownPresentationTabStops,
   PresentationMeasuredTabsContext,
 } from "../../../../lib/presentation-tab-stops";
 import {
@@ -54,10 +59,10 @@ import {
 } from "@mrnote/core/web/lib/presentation-font-faces.ts";
 import { normalizeNativeBulletReceipt, paragraphStatesIndent } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
 import { type TextRun, normalizeDisplayRuns, runsFromText } from "@mrnote/core/web/lib/presentation-point-runs.ts";
-import { readAnchorCenter } from "@mrnote/core/web/lib/presentation-vertical-anchor.ts";
+import { readAnchorCenter, readVerticalAnchor } from "@mrnote/core/web/lib/presentation-vertical-anchor.ts";
 import { measuredOfficeAnchorCenterShift, officeAnchorCenterLineExtents, officeAnchorCenterShift } from "@mrnote/core/web/lib/office-text-layout.ts";
 import { EMU_PER_PT, PX_PER_PT } from "@mrnote/core/web/lib/office-units.ts";
-import { normalizeColumnCount, textColumnsCss, textColumnsRowDirection } from "@mrnote/core/web/lib/presentation-text-columns.ts";
+import { blockTextColumnsCss, normalizeColumnCount, textColumnsRowDirection } from "@mrnote/core/web/lib/presentation-text-columns.ts";
 import { blockClaimsNativeGroup, geometryNumber, isImportedPptxBlock } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
 import {
   autofitModeForBlock,
@@ -72,7 +77,7 @@ import { blockIsTitle, type DeckTheme } from "@mrnote/core/web/lib/presentation-
 import { smartArtLabelSizeIsPx, type OfficeSmartArtTextStyle } from "@mrnote/core/web/lib/office-smartart/model.ts";
 import { EAST_ASIAN, smartArtEastAsianLinePitch } from "@mrnote/core/web/lib/office-smartart/ms-engine/text.ts";
 import { UNSIZED_BODY_TEXT_PX, UNSIZED_TITLE_TEXT_PX } from "@mrnote/core/web/lib/presentation-unsized-text.ts";
-import { placeholderInheritedKerningPt, placeholderInheritedParagraphs, withPlaceholderInheritedTextShadow, withPlaceholderInheritedTitleSpacing } from "../../../../lib/presentation-office-body-ladder";
+import { placeholderInheritedKerningPt, placeholderInheritedParagraphs, withPlaceholderInheritedTextShadow, withPlaceholderInheritedTitleSpacing, withUnfilledBoxTextShadow } from "../../../../lib/presentation-office-body-ladder";
 import type { SlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
 import type {
   PresentationBlock,
@@ -82,6 +87,7 @@ import { asRecord } from "@mrnote/core/web/lib/presentation/deck-model.ts";
 import {
   textBlockWraps,
   textBlockStyleCss,
+  importedPptxTextAreaHeightEmu,
   importedPptxTextAreaWidthEmu,
   shapeTextPaintCss,
   AUTOFIT_EMU_PER_PX,
@@ -97,6 +103,7 @@ import {
   IMPORTED_PPTX_NORMAL_LINE_HEIGHT,
   type PresentationFontSizeUnit,
   presentationTextPaintOwnsShadow,
+  presentationWarpedWordsShadow,
 } from "../../../../lib/presentation/text-layout-css";
 import { PresentationAutofitScaleContext, PresentationRunsText } from "./PresentationRunsText";
 import {
@@ -106,11 +113,13 @@ import {
 } from "../../../../lib/presentation/block-play";
 import { PresentationParagraphList } from "./PresentationParagraphList";
 import { PresentationFontAliasesContext } from "./usePresentationFontFaces";
+import { drawnSpacingBox } from "../../../../lib/presentation-spacing-percent";
 import { planPresentationParagraphRows } from "./presentationParagraphRows";
 import { useMeasuredLeadingVersion } from "@mrnote/core/web/lib/presentation/measured-leading.ts";
 import {
   PRESENTATION_TEXT_ENGINE_ATTRIBUTE,
   PresentationEngineTextBody,
+  type PresentationEngineColumns,
   presentationEngineLineStarts,
   usePresentationEngineBody,
 } from "./PresentationEngineTextBody";
@@ -225,11 +234,14 @@ export function presentationTextVisualLayout(
   const nativeFont = nativeSmartArtFontProjection(block as PresentationTextBlock, fontAliases,
     typeof document === "undefined" ? undefined : document);
   // A title placeholder of an Office theme layout at the line spacing its layout gives it (K9).
-  const textBlock = withPlaceholderInheritedTextShadow(
-    withPlaceholderInheritedTitleSpacing(nativeFont.block, slide as { layout?: unknown; blocks?: readonly unknown[] } | undefined, theme),
-    // A picture placeholder holding words: its layout's shadow on them (K9p).
-    slide as { layout?: unknown; blocks?: readonly unknown[] } | undefined,
-    theme,
+  // An unfilled box's own shadow falls from its words.
+  const textBlock = withUnfilledBoxTextShadow(
+    withPlaceholderInheritedTextShadow(
+      withPlaceholderInheritedTitleSpacing(nativeFont.block, slide as { layout?: unknown; blocks?: readonly unknown[] } | undefined, theme),
+      // A picture placeholder holding words: its layout's shadow on them (K9p).
+      slide as { layout?: unknown; blocks?: readonly unknown[] } | undefined,
+      theme,
+    ),
   );
   const fontSizeUnit: PresentationFontSizeUnit = presentationTextUsesPoints(block)
     ? "point"
@@ -282,13 +294,10 @@ export function presentationTextVisualLayout(
     { slide, masters, theme, fontAliases },
   );
   // A SmartArt label's WordArt (SmartArt Format, PPT-A010).
-  const textStyle = { ...withAutofitFontSize(baseStyle, fit, fontSizeUnit), ...shapeTextPaintCss(block) };
+  const wordArtCss = shapeTextPaintCss(block, { fontSize: baseStyle.fontSize, fontScale: fit.fontScale });
+  const textStyle = { ...withAutofitFontSize(baseStyle, fit, fontSizeUnit), ...wordArtCss };
   const paragraphTextStyles = splitParagraphListTextStyle(textStyle);
-  const columnsCss = textColumnsCss(
-    textBlock.columnCount,
-    (textBlock.source as { nativeTextColumns?: unknown } | undefined)?.nativeTextColumns,
-    (textBlock as { columnSpacing?: unknown }).columnSpacing,
-  );
+  const columnsCss = blockTextColumnsCss(textBlock);
   const flatRunLineBoxStyle = importedPptxRunLineBoxCss(
     flatRuns,
     fontSizeUnit,
@@ -325,6 +334,7 @@ export function presentationTextVisualLayout(
     paragraphs,
     flatRuns,
     textStyle,
+    wordArtCss,
     // The same fit the block style carries, for the RUN sizes inside it: the
     // scale has to reach wherever a run's own absolute size becomes CSS, which
     // `textStyle` cannot say (§40.3).
@@ -397,7 +407,7 @@ export function PresentationTextVisualContents({
   }, [layout.packagedSmartArtFont, block.id]);
   const fontPolicyReady = layout.packagedSmartArtFont ? packagedFontReady : layout.fontPolicyReady;
   // WordArt on the text box (PPT-A059): the shared paint on every row.
-  const textPaintCss = shapeTextPaintCss(block);
+  const textPaintCss = layout.wordArtCss;
   const paintedParagraphStyle = textPaintCss
     ? { ...paragraphTextStyles.paragraphStyle, ...textPaintCss }
     : paragraphTextStyles.paragraphStyle;
@@ -484,7 +494,12 @@ export function PresentationTextVisualContents({
     const host = firstRowRef.current?.parentElement;
     if (!measuredTabs || !host) return;
     const run = () =>
-      layoutPresentationTabs(host, tabStops, (block.style as { defaultTabPx?: number } | undefined)?.defaultTabPx);
+      layoutPresentationTabs(
+        host,
+        tabStops,
+        (block.style as { defaultTabPx?: number } | undefined)?.defaultTabPx,
+        block.paragraphs?.map((row) => ownPresentationTabStops((row as { tabStops?: unknown }).tabStops)),
+      );
     run();
     const doc = host.ownerDocument;
     if (doc.fonts?.status === "loading") void doc.fonts.ready.then(run);
@@ -499,7 +514,7 @@ export function PresentationTextVisualContents({
   // A box of Right-to-Left paragraphs (`dir` on the block, a box of one
   // direction): its rows' base direction, as the slide show draws it
   // (PresentationBlockView). The canvas drew them left to right: "A1:2017 -
-  // <Hebrew>" with its Latin label on the left (look-fit
+  
   // truth-probes/lookfit-rtl-align-probe.pptx, PowerPoint: on the right).
   // The box's own alignment (`style.align`, drawn on its container): a
   
@@ -562,9 +577,25 @@ export function PresentationTextVisualContents({
       bodyFontFamily: bodyRowFace,
       bodyFontSize: bodyRowSize,
       bodyFontWeight: bodyRowWeight,
+      spacingBox: drawnSpacingBox(block),
     });
   })();
   const engineWidthEmu = importedPptxTextAreaWidthEmu(block);
+  // A body in columns: its lines run a column wide and stand in its columns as PowerPoint fills them. Centred words
+  // (`anchorCtr`) and words that do not wrap keep the browser's columns.
+  const engineColumns = ((): PresentationEngineColumns | null => {
+    const count = layout.columnsCss.columnCount;
+    const heightEmu = importedPptxTextAreaHeightEmu(block);
+    if (typeof count !== "number" || count <= 1 || heightEmu === null || anchorCenter || !textBlockWraps(block)) return null;
+    const anchored = readVerticalAnchor(block.style);
+    return {
+      count,
+      gapPx: Number.parseFloat(String(layout.columnsCss.columnGap)) || 0,
+      heightPx: heightEmu / AUTOFIT_EMU_PER_PX,
+      rightToLeft: layout.columnsCss.direction === "rtl",
+      anchor: anchored === "middle" ? 0.5 : anchored === "bottom" ? 1 : 0,
+    };
+  })();
   // A body the browser would stand at a PowerPoint baseline it was measured
   // at (`layout.nativeBaseline`: Calibri 20 pt, Arial 39 pt, ...) is the
   // engine's too: the engine stands every line at PowerPoint's baseline
@@ -594,10 +625,11 @@ export function PresentationTextVisualContents({
     // label under row 352): a page imported before keeps the browser's
     // drawing, as it looked when it was stored.
     asRecord(block.source)?.nativeKerning !== undefined &&
-    !(typeof layout.columnsCss.columnCount === "number" && layout.columnsCss.columnCount > 1);
+    (engineColumns !== null || !(typeof layout.columnsCss.columnCount === "number" && layout.columnsCss.columnCount > 1));
   const engine = usePresentationEngineBody({
     enabled: engineCandidate,
     rows: engineRows,
+    columns: engineColumns,
     bodyStyle: layout.textStyle,
     fontSizeUnit,
     fontAliases,
@@ -685,17 +717,27 @@ export function PresentationTextVisualContents({
         wrap={textBlockWraps(block)}
         colorOverride={colorOverride}
       >
-      <PresentationTextPaintScope painted={textPaintCss !== null}>
+      {/* A picture the file fills the words with (readings row 1265) leaves a word the colour it states. */}
+      <PresentationTextPaintScope painted={textPaintCss !== null && Boolean((block as { textPaint?: unknown }).textPaint)}>
+      {/* Text Effects > Bevel and Shadow > Inner: the filter its words are drawn through. */}
+      <PresentationTextBevelDefs css={textPaintCss} />
       {/* WordArt Transform: the box's words drawn bent (shared painter). */}
       <OfficeTextWarpMarker
         warp={(block as { textWarp?: unknown }).textWarp}
-        shadow={(block as { textPaint?: { shadow?: TextWarpShadow } }).textPaint?.shadow ?? null}
-        noWrap={!textBlockWraps(block)}
+        shadow={presentationWarpedWordsShadow(block)}
+        fillGradient={(block as { textPaint?: { fillGradient?: OfficeShapeGradient } }).textPaint?.fillGradient ?? null}
+        frameRect={textBlockTextRectFractions(block.source)}
       />
       {/* Text Effects > Shadow > Perspective on straight words (shared copy). */}
       <OfficeTextShadowCopyMarker
+        eachLine
         warp={(block as { textWarp?: unknown }).textWarp}
         shadow={(block as { textPaint?: { shadow?: TextWarpShadow } }).textPaint?.shadow ?? null}
+      />
+      {/* Text Effects > Reflection, a line at a time. */}
+      <OfficeTextReflectionCopyMarker
+        warp={(block as { textWarp?: unknown }).textWarp}
+        paints={textPaintsOf(block)}
       />
       {buildParagraphs && (paragraphPlay || blockSpacesParagraphs || needsStructuredParagraphRender(buildParagraphs)) ? (
     <PresentationParagraphList
@@ -721,8 +763,10 @@ export function PresentationTextVisualContents({
       bodyFontFamily={bodyRowFace}
       bodyFontSize={bodyRowSize}
       bodyFontWeight={bodyRowWeight}
+      spacingBox={drawnSpacingBox(block)}
       wrap={textBlockWraps(block)}
       rowDirection={rowDirection}
+      inColumns={typeof layout.columnsCss.columnCount === "number"}
       slideIds={slideIds}
       onNavigateToSlide={onNavigateToSlide}
     />

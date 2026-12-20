@@ -120,6 +120,10 @@ export interface ChartTextLook {
   letterSpacing?: number;
   /** All Caps or Small Caps, the words kept as typed (`chart-letter-spacing`). */
   caps?: "all" | "small";
+  /** The underline (the model's name for it, `OfficeChartTextUnderline`), its own colour if it has one, and the strikethrough. */
+  underline?: string;
+  underlineColor?: string;
+  strike?: "single" | "double";
 }
 
 /** A chart text the editor draws (`textLayer`), in the picture's own px. */

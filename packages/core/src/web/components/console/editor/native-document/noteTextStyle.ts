@@ -26,7 +26,7 @@ import {
   normalizeFontFamily,
   normalizeFontSize,
 } from "../extensions/TextStyling";
-import { wordDocumentFontLineMetrics, wordDocumentWindowsLineEm } from "./wordFontMetrics";
+import { wordDocumentFontLineMetrics, wordDocumentWindowsLineEm, wordFontIsEastAsian } from "./wordFontMetrics";
 import type { FootnoteParagraphFormat } from "./footnotes";
 import { NOTE_PARAGRAPH_LINE_ATTR, noteRowLineToParagraphs } from "./noteRichText";
 
@@ -338,7 +338,33 @@ export function wordSingleLineRatio(
   weight?: number,
   italic?: boolean,
 ): number | null {
-  return singleLineRatio(doc, renderStack(family), eastAsian, weight, italic);
+  return singleLineRatio(doc, renderStack(family), eastAsian || latinSetInEastAsianFace(family), weight, italic);
+}
+
+/** `window.__docsLatinEastAsianFaceLineOff = true` (A/B): Latin text set in
+ * an East Asian face takes the face's Latin box again, the older reading. */
+function latinEastAsianFaceLineOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsLatinEastAsianFaceLineOff?: boolean }).__docsLatinEastAsianFaceLineOff === true;
+}
+
+/**
+ * Whether the face text is set in (the family's first face; a page's own
+ * metric clone in front of it stands for the face after it) is one Word takes
+ * as East Asian. Word sets a line in such a face on the face's East Asian
+ * single line whatever the text: Latin letters and digits too, and an empty
+ * paragraph whose mark is in it (Windows Word, probes winmetrics wm1-wm5 and
+ * cjk13 "mark": Malgun Gothic 1.7295 em, 19.03 pt at 11 pt). The body's
+ * automatic line (documentAutoLineSpacing) reads it so already; the bands and
+ * note rows took the Latin box: corpus R284-D30's footer, a page number and an
+ * empty paragraph in 맑은 고딕 11 pt, stood 14.63 pt a line, Word's 19.0, so
+ * the page number sat 5 pt low and every page's body ran 5 pt longer than
+ * Word's (page 6 took a line Word sets on page 7).
+ */
+function latinSetInEastAsianFace(family: string): boolean {
+  if (latinEastAsianFaceLineOff()) return false;
+  const tokens = family.split(",").map(unquoted).filter(Boolean);
+  const face = tokens[0]?.startsWith("MRAI-Metric-") ? tokens[1] : tokens[0];
+  return face !== undefined && wordFontIsEastAsian(face);
 }
 
 /** `window.__docsBandStyleLineOff = true` asks the older reading (a bold or

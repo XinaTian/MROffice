@@ -45,6 +45,7 @@ import {
   presentationOfficeTheme,
   presentationOfficeThemeHansFace,
   presentationOfficeThemeVariant,
+  presentationOfficeVariantGround,
   type PresentationOfficeVariantId,
 } from "./presentation-office-themes";
 import { normalizeBgGradient } from "./presentation-slide-bg";
@@ -181,6 +182,11 @@ export interface DeckThemeTokenSnapshot {
   titleItalic?: boolean;
   bodyItalic?: boolean;
 }
+
+
+
+
+export const NATIVE_DECK_THEMES_MAX = 512;
 
 /** Immutable authority stamped by PPTX import for original-package patchback. */
 export interface NativeDeckThemeSource {
@@ -1760,7 +1766,7 @@ function normalizeNativeThemeSource(
   if (
     Number.isInteger(record.themeCount) &&
     Number(record.themeCount) >= 1 &&
-    Number(record.themeCount) <= 64
+    Number(record.themeCount) <= NATIVE_DECK_THEMES_MAX
   ) {
     result.themeCount = Number(record.themeCount);
   }
@@ -1804,7 +1810,7 @@ function normalizeNativeThemeSource(
       .trim()
       .toLowerCase();
   }
-  if (Array.isArray(record.themeParts) && record.themeParts.length >= 2 && record.themeParts.length <= 64) {
+  if (Array.isArray(record.themeParts) && record.themeParts.length >= 2 && record.themeParts.length <= NATIVE_DECK_THEMES_MAX) {
     const parts = record.themeParts.flatMap((entry: unknown) => {
       const item = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
       const part = typeof item?.part === "string" ? item.part : "";
@@ -2353,8 +2359,13 @@ export function resolveOfficeThemeDesign(
   const minorHans = presentationOfficeThemeHansFace(variant.fonts.minor);
   if (majorHans) fontScheme.majorHans = majorHans;
   if (minorHans) fontScheme.minorHans = minorHans;
+  const ground = presentationOfficeVariantGround(themeId, variant);
   return {
     background: variant.background,
+    // The gradient the master paints, as the saved file reads back: the flat
+    
+    
+    ...(ground ? { backgroundGradient: ground } : {}),
     titleColor: variant.titleColor,
     bodyTextColor: variant.bodyColor,
     accentColors: [
@@ -2371,13 +2382,18 @@ export function resolveOfficeThemeDesign(
   };
 }
 
-/**
- * The colour an Office theme itself gives its titles, on a band of its own
- * layouts (Dividend, Frame: white; Ion Boardroom: Background 2), under
- * ``variantId`` -- when ``current`` is a deck of that very theme whose titles
- * are in it: another variant keeps the layouts, the band with them. Else
- * undefined: on another deck's layouts the catalog's canvas colour reads.
- */
+
+
+
+
+
+
+
+
+
+
+
+
 function ownOfficeTitleInk(
   current: DeckTheme | undefined,
   themeId: string,
@@ -2389,6 +2405,11 @@ function ownOfficeTitleInk(
   const before = presentationOfficeThemeVariant(themeId, identity.variantId);
   const after = presentationOfficeThemeVariant(themeId, variantId);
   if (!before || !after || ink === before.titleColor) return undefined;
+  const own = identity.source?.colorSlots;
+  if (variantId === identity.variantId && own) {
+    const worn = current?.colorSlots ?? own;
+    if (PRESENTATION_THEME_COLOR_SLOTS.every((slot) => normalizeThemeColor(worn[slot]) === normalizeThemeColor(own[slot]))) return ink;
+  }
   const frame = presentationOfficeLayoutFrames(themeId, before.id, "title-content")?.find(
     (item) => item.role === "title" && presentationOfficeFrameTextColor(item, before) === ink,
   );
@@ -2420,6 +2441,12 @@ export function applyOfficeThemeSelection(
       ...(source ? { source } : {}),
     },
   });
+}
+
+/** Whether two gradient grounds draw the same. */
+function sameGround(left: unknown, right: unknown): boolean {
+  const one = normalizeBgGradient(left);
+  return !!one && JSON.stringify(one) === JSON.stringify(normalizeBgGradient(right));
 }
 
 const COLOR_SCHEME_GROUND_SLOTS: readonly PresentationThemeColorSlot[] = [
@@ -2484,8 +2511,17 @@ export function applyThemeColorSchemeSelection(
       : fileMap?.bg1;
   const groundSlot = fileGround ?? slotOf(variant?.background, darkGround ? "dk1" : "lt1");
   const textSlot: PresentationThemeColorSlot = fileMap?.tx1 ?? (darkGround ? "lt1" : "dk1");
+  // The variant's own gradient is drawn from the colours, so it takes the new
+  // ones; a ground the person gave the master stays.
+  const ownGround =
+    variant && identity && current.backgroundGradient
+      ? [current.colorSlots, undefined].some(
+          (colors) => sameGround(presentationOfficeVariantGround(identity.themeId, variant, colors), current.backgroundGradient),
+        )
+      : false;
   const next: DeckTheme = {
     ...current,
+    ...(ownGround ? { backgroundGradient: presentationOfficeVariantGround(identity!.themeId, variant!, slots) } : {}),
     background: slots[groundSlot],
     titleColor: slots[slotOf(variant?.titleColor, textSlot)],
     bodyTextColor: slots[variant ? slotOf(variant.bodyColor, textSlot) : (fileMap?.tx1 ?? "dk2")],
@@ -2674,9 +2710,11 @@ export function applyThemeVariantSelection(
     const rest: DeckTheme = { ...current };
     delete rest.colorMap;
     delete rest.fontSchemeId;
+    for (const key of CATALOG_BACKGROUND_FIELDS) delete rest[key];
     return normalizeTheme({
       ...rest,
       background: variant.background,
+      backgroundGradient: variant.backgroundGradient,
       titleColor: ownOfficeTitleInk(current, current.identity.themeId, variantId) ?? variant.titleColor,
       bodyTextColor: variant.bodyTextColor,
       accentColors: variant.accentColors,
@@ -2728,7 +2766,14 @@ export function materializeCatalogThemeIdentity(
     const design = isOfficeThemeVariantId(identity.variantId)
       ? resolveOfficeThemeDesign(identity.themeId, identity.variantId)
       : undefined;
-    return design ? normalizeTheme({ ...design, ...normalized }) : normalized;
+    if (!design) return normalized;
+    // A ground the theme states is one whole choice: the variant's gradient
+    // is not laid over a colour the deck was stored with, or was given.
+    const filled: DeckTheme = { ...design };
+    if (CATALOG_BACKGROUND_FIELDS.some((key) => normalized![key] !== undefined)) {
+      for (const key of CATALOG_BACKGROUND_FIELDS) delete filled[key];
+    }
+    return normalizeTheme({ ...filled, ...normalized });
   }
   if (identity?.selectionKind !== "catalog") return normalized;
   const design = resolveCatalogThemeDesign(

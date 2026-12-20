@@ -329,7 +329,7 @@ export const spreadsheetCellSchema = z
     // The cell's own link is listed in the file after a link the sheet holds
     // over a large area that covers it (`hyperlinkAreas`): the place follows,
     // edits and copies the area's, the first over it (reading 950,
-    // xlsxHyperlinkUnderArea; Windows Excel, xlsx-rounds probe/n35-p948).
+    
     hyperlinkUnderArea: z.literal(true).optional(),
     // The link over several cells beneath this cell's own (the file lists the
     // cell's first): a sort that takes the cell's own away leaves this one on
@@ -1523,7 +1523,7 @@ export const spreadsheetPivotNativePartSchema = z
   .strict();
 
 // A native report's cache has a field per source column, and a sheet has
-// 16,384 of them: a cache over 671 fields (xlsx-rounds R159-X06) failed the
+
 // schema, and the whole workbook opened read-only for a report that is only
 // preserved. What the editor can change is the reader's own limit, its blocker.
 const SPREADSHEET_PIVOT_NATIVE_MAX_FIELDS = 16_384;
@@ -1899,7 +1899,11 @@ export const spreadsheetSheetPivotSchema = z
               })
               .passthrough(),
           )
-          .max(64),
+          // Excel allows 256 data fields in a PivotTable report (Microsoft
+          // "Excel specifications and limits"). At 64 a file's report of 80
+          // value fields failed the schema and the whole workbook opened
+          
+          .max(256),
         // Calculated fields (Excel "Calculated Field"): user-defined formula
         // fields a value field may reference via `calcRef`. OPTIONAL + additive
         // (absent on existing sheets). Each is a unique name + an arithmetic
@@ -2489,7 +2493,7 @@ export const spreadsheetSheetSchema = z
       )
       .max(MAX_GRID_COLUMN_SIZE_OVERRIDES)
       .optional(),
-    // Reading 998 (xlsx-rounds R474-X20): which hidden rows the file writes
+    
     // 0 points high (ht="0"), a subset of manuallyHiddenRows. A filter that
     // shows its rows (a criterion met, Clear, Filter off) leaves them hidden,
     // as Windows Excel 16 does (lib/spreadsheet/filter-buttons).
@@ -2847,7 +2851,7 @@ export const spreadsheetSheetSchema = z
           .passthrough(),
       )
       // MAX_VALIDATION_RULES (data-validation.ts): one a rectangle, as the
-      // import splits a rule's sqref (xlsx-rounds R422-X46: 1,024 of one rule).
+      
       .max(10_000)
       .optional(),
     // Conditional formatting (Excel/WPS parity): per-range rules that restyle
@@ -3901,7 +3905,7 @@ export const spreadsheetPageContentSchema = z
     // Mirrors the API's MAX_SPREADSHEET_WORKBOOK_SHEETS_TOTAL (the envelope's
     // maxSheetsTotal) so a workbook the server accepts is never rejected
     // client-side: a workbook imported with more sheets than a page adds sheets
-    // up to (maxSheets, 200) keeps them all (xlsx-rounds R283-X12, 260 sheets).
+    
     sheets: z.array(spreadsheetSheetSchema).min(1).max(spreadsheetPageEnvelope.maxSheetsTotal),
     // A save's own mark, never stored (the API takes it off): the window that
     // built it still held a sheet as its placeholder (deferred-sheets), so the
@@ -4164,6 +4168,8 @@ export const presentationRunsSchemaWithin = (maxTextLength: number) => z
           .object({
             latex: z.string().min(1).max(65_536),
             display: z.boolean().optional(),
+            // The face of its ordinary words (`m:nor`), where they are not drawn in the math face.
+            wordsFont: z.string().trim().min(1).max(200).optional(),
           })
           .strict()
           .optional(),
@@ -4723,10 +4729,11 @@ export const presentationShapeBlockSchema = z.preprocess(presentationShapeBlockA
     // outermost first (presentation-crop-group `blockGroupPath`).
     groupPath: z.array(presentationGroupIdSchema).min(1).max(7).optional(),
     // `a:grpFill` worn as the part of the group's own gradient, picture or
-    // pattern under the block (`presentation-group-fill`).
+    // pattern under the block (`presentation-group-fill`); depth 0 is the
+    // slide, whose background the block shows (`presentation-background-fill`).
     fillFromGroup: z.literal(true).optional(),
     groupFill: z.record(z.string(), z.unknown()).optional(),
-    groupFillDepth: z.number().int().min(1).max(8).optional(),
+    groupFillDepth: z.number().int().min(0).max(8).optional(),
   })
   .passthrough()
   .superRefine((block, ctx) => {
@@ -4910,11 +4917,12 @@ export const presentationShapeBlockSchema = z.preprocess(presentationShapeBlockA
     if (storedCustomPath) {
       // Named, not written out: checked once the loader writes it out.
     } else if (shape === "custom-geometry") {
-      if (!customPath || !presentationCustomGeometryPathAdmitted(customPath)) {
+      const openFilled = (block as { openPathFilled?: unknown }).openPathFilled === true;
+      if (!customPath || !presentationCustomGeometryPathAdmitted(customPath, openFilled)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message:
-            "Custom geometry requires a closed, Bezier-backed or multi-figure custom path",
+            "Custom geometry requires a closed, Bezier-backed, multi-figure or painted open custom path",
         });
       }
     } else if (shape === "ink") {

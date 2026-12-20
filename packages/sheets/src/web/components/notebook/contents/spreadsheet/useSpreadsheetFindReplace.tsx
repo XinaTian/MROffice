@@ -635,7 +635,8 @@ export function useSpreadsheetFindReplace({
         { [match.key]: targetSheet.cells[match.key] },
         findQuery,
         replaceValue,
-        findReplaceOptions,
+        
+        { ...findReplaceOptions, defaultStyle: (targetSheet as { defaultStyle?: object }).defaultStyle },
       );
       if (single.count === 0) return;
       const updatedCell = single.cells[match.key];
@@ -682,7 +683,7 @@ export function useSpreadsheetFindReplace({
       { [targetKey]: sheet.cells[targetKey] },
       findQuery,
       replaceValue,
-      findReplaceOptions,
+      { ...findReplaceOptions, defaultStyle: (sheet as { defaultStyle?: object }).defaultStyle },
     );
     if (single.count === 0) return;
     const updatedCell = single.cells[targetKey];
@@ -776,6 +777,7 @@ export function useSpreadsheetFindReplace({
         findQuery,
         replaceValue,
         findReplaceOptions,
+        sheets.map((s) => (s as { defaultStyle?: object }).defaultStyle),
       );
       if (result.count === 0) return;
       // A replaced table header renames its column on every sheet, as the
@@ -844,7 +846,7 @@ export function useSpreadsheetFindReplace({
       sheet.cells,
       findQuery,
       replaceValue,
-      findReplaceOptions,
+      { ...findReplaceOptions, defaultStyle: (sheet as { defaultStyle?: object }).defaultStyle },
     );
     if (result.count === 0) return;
     // Through the header path: a replaced table header renames its column

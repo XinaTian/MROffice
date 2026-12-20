@@ -2187,16 +2187,21 @@ html[data-docs-picture-extra-above] .note-editor-content .node-inlineChart {
 }
 /* An import's editable first pages stay shown while they settle: the author
    types in them at once (pageLedgerExtension pagesHiddenForInitialSettle; the
-   layer is marked only with importEditableFirstPagesEnabled). */
+   layer is marked only with importEditableFirstPagesEnabled). Not their
+   footnotes ([data-editor-notes-wait] below). */
 .local-file-preview-layer[data-first-pages-editable] .note-editor-content:not(.sheet-band-story)[data-pagination-initial-settling="true"]:not([data-pagination-settle-shown]) > *,
 .local-file-preview-layer[data-first-pages-editable] .note-editor-content-columns[data-editor-initial-settling="true"]:not([data-editor-settle-shown]) > .sheet-band-overlay,
 .local-file-preview-layer[data-first-pages-editable] .note-editor-content-columns[data-editor-initial-settling="true"]:not([data-editor-settle-shown]) > .sheet-paper-underlay,
-.local-file-preview-layer[data-first-pages-editable] .note-editor-content-columns[data-editor-initial-settling="true"]:not([data-editor-settle-shown]) > .sheet-footnote-overlay,
 .local-file-preview-layer[data-first-pages-editable] .note-editor-content-columns[data-editor-initial-settling="true"]:not([data-editor-settle-shown]) > .sheet-band-edit-layer {
   visibility: visible;
 }
 .local-file-preview-layer[data-first-pages-editable] .note-editor-content:not(.sheet-band-story)[data-pagination-initial-settling="true"]::before {
   display: none;
+}
+/* The page footnotes come with the first page that stands
+   (holdNotesUntilFirstPageStands). */
+.note-editor-content-columns[data-editor-notes-wait] > .sheet-footnote-overlay {
+  visibility: hidden;
 }
 .note-editor-content:not(.sheet-band-story)[data-pagination-initial-settling="true"]::before {
   content: "";
@@ -6882,7 +6887,16 @@ br[data-docx-break-run-marks] {
    position: relative) yields only to `!important`: a zero-size inline-block
    still holds a line up by itself. */
 .ProseMirror :is(p, h1, h2, h3, h4, h5, h6)[data-math-alone][data-math-alone][data-math-alone]
-  > :is(img.ProseMirror-separator, .mrnote-formatting-mark--pilcrow, .mrnote-formatting-mark--cellEnd) {
+  > :is(.mrnote-formatting-mark--pilcrow, .mrnote-formatting-mark--cellEnd),
+/* The separator stands inside the marks the equation ends with (its size, bold,
+   colour, font, a link, a tracked insertion, a comment: a span each, one in
+   the other), however many: ProseMirror puts it after the atom, in the
+   innermost. Read as the paragraph's own child only, it was missed for every
+   equation whose run states a size, and those stood a line taller than Word's
+   still: R535-D12, a "=" alone in its cell 40.9 px, Word's row 31.8, some
+   670 rows of the file. Not one of a paragraph or an editor inside this one. */
+.ProseMirror :is(p, h1, h2, h3, h4, h5, h6)[data-math-alone][data-math-alone][data-math-alone]
+  img.ProseMirror-separator:not([data-math-alone] :is(p, table, .ProseMirror) img) {
   position: absolute !important;
   top: auto;
 }
@@ -7004,6 +7018,27 @@ br[data-docx-break-run-marks] {
   margin-block: calc(-1 * max(0px, var(--doc-grid-pitch, 0px) * 1000 - var(--word-math-grid-past-one) * 1000));
   height: calc(var(--word-math-ascent) + var(--word-math-descent));
   vertical-align: baseline;
+}
+/* What a Multiple adds to the line the formula raises (documentAutoLineSpacing
+   mathLineExtra, `--picture-line-extra` on its view): Word sets the line at
+   the tallest ascent and the deepest descent of what it holds plus (m - 1)
+   single lines, all of it below (probe k79-mathline-multiple: the numerator
+   and the words as far from the line before at 1.15 and 2 lines as at 1).
+   Half of it on either side of the formula's box, as the words' own line
+   holds the half-leading CSS puts on either side of theirs (the line shift
+   paints both up): the line is the taller of the two on each side plus the
+   extra, and a formula no taller than the words leaves their line as it was.
+   On Word's box (one piece), or on each piece of a formula KaTeX may break
+   (`data-word-math-lines`: every line it takes is such a line). */
+.inline-math-wrapper:not([data-math-display]) > .inline-math-preview:is([data-word-math-box], [data-word-math-lines]):not([data-math-display]):not([data-ole-math-box]) {
+  --math-line-extra-half: calc(var(--picture-line-extra, 0px) / 2);
+}
+.inline-math-wrapper:not([data-math-display]) > .inline-math-preview[data-word-math-box]:not([data-math-display]):not([data-ole-math-box]) {
+  margin-top: calc(var(--math-line-extra-half) - max(0px, var(--doc-grid-pitch, 0px) * 1000 - var(--word-math-grid-past-one) * 1000));
+  margin-bottom: calc(var(--math-line-extra-half) - max(0px, var(--doc-grid-pitch, 0px) * 1000 - var(--word-math-grid-past-one) * 1000));
+}
+.inline-math-wrapper:not([data-math-display]) > .inline-math-preview[data-word-math-lines]:not([data-math-display]):not([data-ole-math-box]) .katex .base {
+  margin-block: var(--math-line-extra-half);
 }
 
 /* An Equation 3.x / MathType object read as math (docx reading 479): Word's

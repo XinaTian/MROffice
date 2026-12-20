@@ -361,24 +361,3 @@ export function PdfSurfaceRibbonFieldRow({
     </label>
   );
 }
-
-/** A column that holds inline inputs (a swatch row, a slider, a number
- * field) at the height of one large command. */
-export function PdfSurfaceRibbonInputs({
-  children,
-  className,
-  testId,
-}: {
-  children: ReactNode;
-  className?: string;
-  testId?: string;
-}) {
-  return (
-    <div
-      className={`${styles.inputs}${className ? ` ${className}` : ""}`}
-      data-testid={testId}
-    >
-      {children}
-    </div>
-  );
-}

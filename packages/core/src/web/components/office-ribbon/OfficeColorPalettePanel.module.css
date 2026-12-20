@@ -25,6 +25,34 @@
   --palette-focus: var(--office-dialog-accent);
 }
 
+/* In a ribbon menu (the Shape Fill and Shape Outline menus, a pen's, a
+   comment tool's) the palette is part of that menu: its section names are
+   the menu's group labels (11px, 600, the muted ink) and its No Fill and
+   More Colors rows the menu's rows (12.5px), not a popover's larger type
+   beside them. One rule for every editor's menu that holds a palette. */
+:global(.docs-cupertino-menu) .panel {
+  --palette-heading-size: 11px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+:global(.docs-cupertino-menu) .panel .heading {
+  color: #626b69;
+  line-height: 16px;
+  padding: 4px 2px;
+}
+
+:global(:is([data-theme-mode="dark"], [data-theme-mode="high-contrast"]) .docs-cupertino-menu) .panel .heading {
+  color: #a1a1a8;
+}
+
+:global(.docs-cupertino-menu) .panel .actionRow.actionRow.actionRow,
+:global(.docs-cupertino-menu) .panel .moreColors.moreColors.moreColors {
+  font-size: 12.5px;
+  font-weight: 400;
+  min-height: 28px;
+}
+
 /* No Fill / Automatic / More Colors are rows of the palette, like Office's.
    Inside a native window the blanket `button` rule (native-page-window.css:
    a bordered, rounded, 36px pill with hover and pressed fills) outranks one

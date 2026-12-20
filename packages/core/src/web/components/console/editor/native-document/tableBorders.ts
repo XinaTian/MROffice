@@ -282,6 +282,41 @@ export function tableCellSpacingFrameCss(value: unknown): string[] {
   return css;
 }
 
+/** `window.__docsSpacedUnframedEdgeOff = true` (A/B): a spaced Word table's
+ * edges without a table border keep the editor's 1px default frame again. */
+function spacedUnframedEdgeOff(): boolean {
+  return (globalThis as { __docsSpacedUnframedEdgeOff?: boolean }).__docsSpacedUnframedEdgeOff === true;
+}
+
+/**
+ * The edges of a Word table with cell spacing that have no table border:
+ * nothing is drawn there and nothing is taken from the table's width
+ * (ISO/IEC 29500-1 17.4.38/39: with no `w:tblBorders` in the style hierarchy
+ * a table has no table borders; with cell spacing the table border, when
+ * there is one, is drawn apart from the cells). The editor's stylesheet
+ * gives every table a 1px frame, which a separated (spaced) table drew and
+ * took from its columns: corpus R284-D30, a borderless nested AutoFit table
+ * with 15-twip spacing filling its 440pt cell, stood 0.75pt right of Word's
+ * and its middle column 1.5pt narrower, and "…in a wide range of
+ * occupations." (Word: one line ending 0.1pt short of the cell) wrapped;
+ * the page ran one line short from there on. A Word table states its
+ * borders (`tableBorders`) or none at all (`borderless`); a table with
+ * neither (made in the editor) keeps the frame. Returns CSS declarations for
+ * the <table> element, to follow tableCellSpacingFrameCss.
+ */
+export function tableCellSpacingUnframedEdgesCss(tableBorders: unknown, borderless: unknown): string[] {
+  if (spacedUnframedEdgeOff()) return [];
+  const borders = normalizeDocumentTableBorders(tableBorders, "table");
+  if (!borders && borderless !== true) return [];
+  const css: string[] = [];
+  for (const edge of ["top", "right", "bottom", "left"] as const) {
+    const line = borders?.[edge];
+    if (line && cssLineStyle(line.style) !== "none") continue;
+    css.push(`border-${edge}-width:0px`);
+  }
+  return css;
+}
+
 function borderEdgeCss(
   edge: PhysicalCellEdge,
   line: DocumentTableBorderLine,

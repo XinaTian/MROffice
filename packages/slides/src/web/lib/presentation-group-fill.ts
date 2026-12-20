@@ -24,6 +24,7 @@
 
 import { officeGroupPictureFillRect, officeLinearGradientSlice } from "@mrnote/core/web/lib/office-shape-group-fill.ts";
 import type { OfficeShapeGradient } from "@mrnote/core/web/lib/office-shape-paint.ts";
+import { presentationBlockBackgroundPaint, type PresentationGround } from "./presentation-background-fill";
 
 type BlockRecord = Readonly<Record<string, unknown>>;
 
@@ -100,10 +101,19 @@ export function presentationBlockGroupFillPaint<B extends BlockRecord>(
   return { fillImage: { ...rest, ...(Object.keys(insets).length ? { fillRect: insets } : {}) } };
 }
 
-/** `block` as drawn: wearing its part of its group's fill (a copy), else itself. */
-export function presentationBlockWithGroupPaint<B extends object>(block: B, blocks: readonly object[]): B {
+/**
+ * `block` as drawn: wearing its part of its group's fill, or of the background
+ * behind it (a copy), else itself. `ground`: the slide the block stands on.
+ */
+export function presentationBlockWithGroupPaint<B extends object>(
+  block: B,
+  blocks: readonly object[],
+  ground: PresentationGround,
+): B {
   const record = block as BlockRecord;
   const paint =
-    record.fillFromGroup === true ? presentationBlockGroupFillPaint(record, blocks as readonly BlockRecord[]) : null;
+    record.fillFromGroup !== true ? null
+      : record.groupFillDepth === 0 ? presentationBlockBackgroundPaint(record, ground)
+        : presentationBlockGroupFillPaint(record, blocks as readonly BlockRecord[]);
   return paint ? ({ ...block, ...paint } as B) : block;
 }

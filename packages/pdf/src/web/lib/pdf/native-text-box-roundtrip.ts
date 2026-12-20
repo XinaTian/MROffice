@@ -6,7 +6,8 @@
 import { DEFAULT_NEW_BOX_FONT_SIZE } from "@mrnote/core/web/lib/pdf/text-box-create.ts";
 import { fontClassFromFamily, type TextBoxEditLike } from "./text-box-flatten";
 import { effectiveTextBoxKind } from "@mrnote/core/web/lib/pdf/text-box-kind.ts";
-import { sanitizePdfTextBoxEditGeometry } from "@mrnote/core/web/lib/pdf/text-box-rect.ts";
+import { fitPdfTextBoxRectOnPage, pdfTextBoxIsTurned, sanitizePdfTextBoxEditGeometry, turnedPdfTextBoxFrame, type PdfTextBoxRect } from "@mrnote/core/web/lib/pdf/text-box-rect.ts";
+import { normalizeBoxAngle, turnedBoxReshaped, turnedBoxRoom } from "@mrnote/core/web/lib/pdf/rotated-box.ts";
 import { sanitizeInsertedPageId } from "@mrnote/core/web/lib/pdf/inserted-page-identity.ts";
 import { pdfFreeTextRectangleDifferencesV2Enabled } from "./pdf-flags";
 import { MAX_PDF_SOURCE_TEXT_BOX_TOKEN_CHARS, pdfSourceTextBoxCoversInk, pdfSourceTextBoxInkCoverRect, readPdfSourceTextBoxBinding, type PdfSourceTextBoxBinding } from "./source-text-box";
@@ -38,9 +39,22 @@ import {
 
 /** A frame grown to `height` (page fractions) to hold its rows: down from
  * where it is while the page has room, moved up just enough to stay on the
- * page when it would pass the foot of it. */
-export function pdfTextBoxGrownFrame(edit: Readonly<{ y?: unknown }>, height: number): { height: number; y?: number } {
+ * page when it would pass the foot of it. A turned box (`page`: its size as
+ * shown) grows so in its own axes, its first row kept where it stands. */
+export function pdfTextBoxGrownFrame(
+  edit: Readonly<{ x?: unknown; y?: unknown; width?: unknown; height?: unknown; angle?: unknown }>,
+  height: number,
+  page?: Readonly<{ width: number; height: number }> | null,
+): { height: number; x?: number; y?: number } {
   const y = Number(edit.y);
+  const angle = normalizeBoxAngle(Number(edit.angle ?? 0));
+  const start = { x: Number(edit.x), y, width: Number(edit.width), height: Number(edit.height) };
+  if (page && angle !== 0 && Object.values(start).every(Number.isFinite)) {
+    const room = turnedBoxRoom(start, angle, page.width, page.height);
+    const grown = turnedBoxReshaped(start, { ...start, height,
+      y: y + height <= room.bottom ? y : Math.min(y, Math.max(room.top, room.bottom - height)) }, angle, page.width, page.height);
+    return { height, x: grown.x, y: grown.y };
+  }
   if (!Number.isFinite(y) || y + height <= 1) return { height };
   return { height, y: Math.max(0, 1 - height) };
 }
@@ -234,6 +248,14 @@ export interface ManagedNativeTextBoxReconcileResult {
   duplicateIds: string[];
   /** Boxes whose frame grew down to hold their rows (page fractions). */
   grownHeights?: ReadonlyMap<string, number>;
+  /** Boxes whose frame had no place on the page as it stood (past the
+   * page's edge altogether) and were written in the frame given here, on
+   * the page: the box takes it, as it takes a grown height. */
+  fittedFrames?: ReadonlyMap<string, PdfTextBoxRect>;
+  /** Boxes the reader made, with words, that this write has no record for
+   * (a format the writer has no place for, a frame that is none): they are
+   * in no write, and the caller says so -- never left out with nothing said. */
+  unwrittenIds: string[];
 }
 
 function isValidPage(value: unknown): value is number {
@@ -455,13 +477,19 @@ function normalizedGeometryTokens(value: {
     .join(",");
 }
 
-function parseGeometry(token: string): {
+function parseGeometry(token: string, turned = false): {
   x: number;
   y: number;
   width: number;
   height: number;
 } | null {
   const values = token.split(",").map(Number);
+  // A turned box's upright frame may reach past the page; it is whole.
+  if (turned) {
+    const [x, y, width, height] = values;
+    const frame = values.length === 4 ? turnedPdfTextBoxFrame({ x, y, width, height }) : null;
+    if (frame) return frame;
+  }
   if (
     values.length !== 4 ||
     values.some(
@@ -742,6 +770,36 @@ export function managedNativeTextBoxRowPlanFitsPage(
     near(plan.fontSize, record.fontSize * shownHeight);
 }
 
+/**
+ * The frame a box is written in when its own has no place on the page: a
+ * box the reader made, not deleted, that the writer would take but for a
+ * frame past the page's edge altogether (sanitizePdfTextBoxRect has none
+ * for it). `fit` is the caller's reading of the page (a turned box by its
+ * own axes); without it, or where its frame is refused too, the frame is
+ * moved onto the page whole (fitPdfTextBoxRectOnPage). Null for a box that
+ * is written as it stands, and for one no frame would make writable.
+ */
+export function managedNativeTextBoxFrameFittedOnPage(
+  edit: TextBoxEditLike,
+  fit?: (edit: TextBoxEditLike) => Readonly<PdfTextBoxRect> | null,
+): PdfTextBoxRect | null {
+  if (edit.created !== true || edit.deleted === true || sanitizePdfTextBoxEditGeometry(edit)) return null;
+  const candidates = [fit?.(edit) ?? null, fitPdfTextBoxRectOnPage(edit)];
+  for (const candidate of candidates) {
+    const frame = candidate ? fitPdfTextBoxRectOnPage(candidate) : null;
+    if (frame && textBoxPropertiesFromEdit({ ...edit, ...frame }) !== null) return frame;
+  }
+  return null;
+}
+
+/** A box the reader made, with words, that is not deleted: one a write of
+ * the page's boxes must either carry or name. */
+function isAuthoredTextBoxWithWords(edit: TextBoxEditLike): boolean {
+  if (edit.created !== true || edit.deleted === true || isNativePdfFreeTextRecord(edit)) return false;
+  const words = effectiveTextBoxKind(edit) === "formula" ? edit.latex : edit.text;
+  return typeof words === "string" && words.trim().length > 0;
+}
+
 export async function reconcileManagedNativeTextBoxRecords(
   previous: readonly ManagedNativeTextBoxRecord[],
   edits: readonly TextBoxEditLike[],
@@ -752,16 +810,35 @@ export async function reconcileManagedNativeTextBoxRecords(
      * page is now (managedNativeTextBoxRowPlanFitsPage): a record that is
      * not is drawn again though its box reads the same. */
     recordFits?: (record: ManagedNativeTextBoxAnnotation) => boolean;
+    /** The frame of a box that stands past its page's edge altogether, on
+     * the page as the caller reads it (a turned box by its own axes:
+     * fitTurnedBoxOnPage). Without it the frame is moved onto the page. */
+    fitFrame?: (edit: TextBoxEditLike) => Readonly<PdfTextBoxRect> | null;
+    /** The size of a box's page as shown: a turned box grows by it. */
+    pageShown?: (edit: TextBoxEditLike) => Readonly<{ width: number; height: number }> | null;
   } = {},
 ): Promise<ManagedNativeTextBoxReconcileResult> {
   const appearanceFailureIds: string[] = [];
   const duplicateIds: string[] = [];
   const grownHeights = new Map<string, number>();
+  const fittedFrames = new Map<string, PdfTextBoxRect>();
+  const unwrittenIds: string[] = [];
   const seenEditIds = new Set<string>();
   const eligible: TextBoxEditLike[] = [];
-  for (const edit of edits) {
-    const id = typeof edit.id === "string" ? edit.id : "";
-    if (!id || !isManagedNativeTextBoxEditEligible(edit)) continue;
+  for (const given of edits) {
+    const id = typeof given.id === "string" ? given.id : "";
+    if (!id) continue;
+    // A box whose frame alone keeps it out of the write (it stands past the
+    // page's edge) is written on the page: left out, its words were in no
+    
+    const fitted = managedNativeTextBoxFrameFittedOnPage(given, options.fitFrame);
+    const edit = fitted ? { ...given, ...fitted } : given;
+    if (!isManagedNativeTextBoxEditEligible(edit)) {
+      // ...and one no frame makes writable is named to the caller.
+      if (isAuthoredTextBoxWithWords(given) && !unwrittenIds.includes(id)) unwrittenIds.push(id);
+      continue;
+    }
+    if (fitted && !seenEditIds.has(id)) fittedFrames.set(id, fitted);
     if (seenEditIds.has(id)) {
       duplicateIds.push(id);
       continue;
@@ -785,7 +862,7 @@ export async function reconcileManagedNativeTextBoxRecords(
       ? appearance.height : undefined;
     if (grown !== undefined) grownHeights.set(id, grown);
     const record = appearance
-      ? buildManagedNativeTextBoxRecord(grown !== undefined ? { ...edit, ...pdfTextBoxGrownFrame(edit, grown) } : edit,
+      ? buildManagedNativeTextBoxRecord(grown !== undefined ? { ...edit, ...pdfTextBoxGrownFrame(edit, grown, options.pageShown?.(edit)) } : edit,
           typeof appearance === "string" ? appearance : appearance.image,
           typeof appearance === "string" ? undefined : appearance.portableLayout)
       : null;
@@ -816,6 +893,8 @@ export async function reconcileManagedNativeTextBoxRecords(
     appearanceFailureIds,
     duplicateIds,
     ...(grownHeights.size ? { grownHeights } : {}),
+    ...(fittedFrames.size ? { fittedFrames } : {}),
+    unwrittenIds,
   };
 }
 
@@ -1434,7 +1513,7 @@ export function parseManagedNativeTextBoxDirective(
   // as four more numbers after its own (PDF 0107).
   const geometryTokens = match[geometryIndex].split(",");
   const covered = v3Match && options.allowCover === true && geometryTokens.length === 8;
-  const geometry = parseGeometry(covered ? geometryTokens.slice(0, 4).join(",") : match[geometryIndex]);
+  const geometry = parseGeometry(covered ? geometryTokens.slice(0, 4).join(",") : match[geometryIndex], pdfTextBoxIsTurned(angle));
   const cover = covered ? parseGeometry(geometryTokens.slice(4).join(",")) : null;
   if (covered && !cover) return null;
   const runs = runsMatch && text ? decodePdfTextBoxRunsField(runsMatch[1], text) : null;

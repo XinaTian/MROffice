@@ -145,11 +145,11 @@ export function clearRangeContents<T extends BlockClearCell>(
       delete (cleared as Record<string, unknown>).stringValue;
       // A legacy array formula goes whole with its formula (part of one is
       // refused before this runs): left on the blank, the page still held an
-      // array there that the save did not write (xlsx-rounds R480-X22 WALK2).
+      
       delete (cleared as Record<string, unknown>).arrayRef;
       // The cell's link goes with its contents, as under Clear All: Windows
       // Excel's Clear Contents (the Delete key) deletes the hyperlink of a
-      // cleared cell and keeps it under Clear Formats (xlsx-rounds
+      
       // probe/n35-p948/a pd3, pd4, pd5; CRITERIA XC-202). The link's blue and
       // underline are the cell's format and stay.
       const hadLink = (existing as Record<string, unknown>).hyperlink !== undefined;
@@ -161,11 +161,11 @@ export function clearRangeContents<T extends BlockClearCell>(
       delete (cleared as Record<string, unknown>).picture;
       delete (cleared as Record<string, unknown>).display;
       delete (cleared as Record<string, unknown>).chartValueCache;
-      // The file's last value of the cleared formula goes with it (xlsx-rounds
+      
       // R459-X07 WALK1: cleared Google Sheets DUMMYFUNCTION cells kept it).
       delete (cleared as Record<string, unknown>).keptResult;
       delete (cleared as Record<string, unknown>).keptArray;
-      // The rich text's runs are its text: they go with it (xlsx-rounds R308-X10
+      
       // WALK1: Clear Contents on A3:A4 left both texts' runs on the blanks).
       delete (cleared as Record<string, unknown>).runs;
       const drawn = withRecordFontIfPlain(cleared as { runs?: unknown; style?: unknown });

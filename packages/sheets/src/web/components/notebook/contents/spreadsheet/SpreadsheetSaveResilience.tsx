@@ -35,6 +35,7 @@ import ImportRepairDialog from "@mrnote/core/web/components/notebook/contents/Im
 import WindowNotice from "@mrnote/core/web/components/notebook/WindowNotice.tsx";
 import noticeStyles from "@mrnote/core/web/components/notebook/DocumentIssueNotice.module.css";
 import styles from "@mrnote/core/web/components/notebook/WindowNotice.module.css";
+import sheetNoticeStyles from "./SpreadsheetSaveResilience.module.css";
 import { useRegisterWindowSaveActions } from "@mrnote/core/web/components/notebook/WindowCloseGuard.tsx";
 import { toast } from "@mrnote/core/web/hooks/use-toast.ts";
 import type { PageDocumentDraft, PageSaveStatus } from "@mrnote/core/web/hooks/useAutosavedPageDocument.ts";
@@ -45,7 +46,9 @@ import {
   registerUnsavedWorkHold,
 } from "@mrnote/core/web/lib/api.ts";
 import {
+  AUTORECOVER_WRITE_DELAY_MS,
   autoRecoverPrincipal,
+  autoRecoverTabId,
   clearCurrentAutoRecover,
   deleteAutoRecoverCopy,
   flushAutoRecoverWrites,
@@ -62,6 +65,8 @@ import { openReauthWindow, reauthLoginUrl, watchSessionRestore } from "@mrnote/c
 import { saveWorkbookCopyToNotebook } from "../../../../lib/spreadsheet/save-copy-to-notebook";
 import { downloadUnsavedWorkbookCopy, safeWorkbookFileName } from "../../../../lib/spreadsheet/unsaved-copy";
 import type { TiledSheets } from "../../../../lib/spreadsheet/tiled-sheets";
+import { columnName } from "../../../../lib/spreadsheet/tiled-workbook";
+import { cellDraftCopyOutcome, cellDraftOwed, cellsPutBack, createHeldEntryCopies, dismissCellDraftOffer, HELD_ENTRIES_KEPT_PREFIX, heldEntryHasCopy, isSpreadsheetCellDraftCopy, keepHeldEntriesNow, queueCellDraftOffer, readHeldEntriesKept, runOffKeyPath, type SpreadsheetCellDraftCopy, type SpreadsheetCellDraftOutcome } from "../../../../lib/spreadsheet/cell-draft-copy";
 import { importRepairHeadlineIn, readImportRepairs } from "@mrnote/core/web/lib/import-repairs.ts";
 import type { PageExportLastGoodCopy } from "@mrnote/core/web/lib/page-export.ts";
 import { pageInterfaceLocale } from "@mrnote/core/web/lib/i18n/content-locale.ts";
@@ -147,6 +152,11 @@ export function describeSpreadsheetSaveFailure(input: {
     materializer_source_conflict: { key: "remoteChanged", transient: false },
     // Another member typing on in the rows a sort writes (tiled-sheets SORT_RANGE_REFUSALS): retried.
     workbook_sort_range_written: { key: "sortRangeBusy", transient: true },
+    // A large workbook's sheet not read yet (its import's first part read the
+    // sheet it opens on): the cells stay in the window, sent again by
+    // themselves, and land when the whole read is in (the switch to it saves
+    // what the window holds).
+    workbook_still_loading: { key: "stillLoading", transient: true },
   };
   if (code && byCode[code]) return byCode[code];
   if (code && code.endsWith("_too_large")) return { key: "tooLarge", transient: false };
@@ -221,6 +231,9 @@ export interface SpreadsheetSaveResilienceOptions {
   readCurrentContent: () => Promise<Record<string, unknown> | null>;
   /** Show this body in the window and queue it as an ordinary edit. */
   applyRecoveredContent: (content: Record<string, unknown>, extra: Record<string, unknown> | undefined) => void;
+  
+
+  cellDraft?: () => SpreadsheetCellDraftCopy | null;
   t: Translate;
 }
 
@@ -253,17 +266,22 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
   // A tiled workbook's save of its edits on its way: the copy waits for it.
   const tiledSaving = useCallback(() => optionsRef.current.tiled()?.saving === true, []);
   const buildEntry = useCallback(() => {
-    const content = lastContentRef.current;
+    const page = optionsRef.current.autosave.page;
+    let cellDraft: SpreadsheetCellDraftCopy | null = null;
+    try { cellDraft = optionsRef.current.cellDraft?.() ?? null; } catch { cellDraft = null; }
+    // An entry typed on a page with nothing else unsaved: the copy is that
+    
+    const content = lastContentRef.current ??
+      (cellDraft && page?.content_json ? page.content_json as Record<string, unknown> : null);
     if (!content) return null;
     const tiledEdits = optionsRef.current.tiled()?.pendingSnapshot() ?? null;
     // What was typed, by the cell, against the page it was typed on: kept on a
     // page another window has saved since, only these cells go in, not the whole
     // copy over the other window's work.
-    const page = optionsRef.current.autosave.page;
     const base = unsavedBaseRef.current ??
       (page?.content_json ? { content: page.content_json, version: page.content_version ?? 0 } : null);
     const cellEdits = base ? workbookClosingEdits(base.content, content, base.version) : null;
-    const extra = { ...(tiledEdits ? { tiledEdits } : {}), ...(cellEdits ? { cellEdits } : {}) };
+    const extra = { ...(tiledEdits ? { tiledEdits } : {}), ...(cellEdits ? { cellEdits } : {}), ...(cellDraft ? { cellDraft } : {}) };
     return {
       payload: {
         content,
@@ -310,6 +328,50 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
     if (!reading) return;
     void reading.then(() => noteAutoRecoverChange(pageId, buildEntry, tiledSaving));
   }, [buildEntry, enabled, pageId, tiledSaving]);
+  
+  // keystroke, never in it (runOffKeyPath); the copy's write itself waits
+  // AUTORECOVER_WRITE_DELAY_MS. An entry ended with nothing else unsaved
+  // leaves no copy.
+  const noteCellDraftNow = useCallback(() => {
+    if (!enabled || !pageId) return;
+    let open: SpreadsheetCellDraftCopy | null = null;
+    try { open = optionsRef.current.cellDraft?.() ?? null; } catch { open = null; }
+    if (!open && !lastContentRef.current && statusRef.current.saveStatus === "saved" && !statusRef.current.isDirty) {
+      clearCurrentAutoRecover(pageId);
+      return;
+    }
+    noteContent(null);
+  }, [enabled, noteContent, pageId]);
+  const noteCellDraft = useCallback(() => runOffKeyPath(noteCellDraftNow), [noteCellDraftNow]);
+  
+  // several entries owed at once took each other's place.
+  const [cellDraftOffers, setCellDraftOffers] = useState<Array<{
+    slot: string;
+    outcome: Exclude<SpreadsheetCellDraftOutcome, { kind: "saved" }>;
+     
+    lineEditRefused?: boolean;
+    
+
+    currentUnread?: boolean;
+  }>>([]);
+  const cellDraftOffer = cellDraftOffers[0] ?? null;
+  type CellDraftOffer = (typeof cellDraftOffers)[number];
+  const offerCellDraft = useCallback((offer: CellDraftOffer) => {
+    setCellDraftOffers((queue) => queueCellDraftOffer(queue, offer));
+  }, []);
+  /** The offer of `draft` is answered (null: the one shown); the next shows. */
+  const setCellDraftOffer = useCallback((answered: SpreadsheetCellDraftCopy | null) => {
+    setCellDraftOffers((queue) => (answered ? dismissCellDraftOffer(queue, answered) : queue.slice(1)));
+  }, []);
+  // Cells this browser's copy put back on opening (the server did not have
+  
+  const [cellsPutBackNotice, setCellsPutBackNotice] = useState<string[] | null>(null);
+  // The page as the server gave it when this window opened, before anything
+  // this browser kept was put back into it.
+  const openedPageRef = useRef<{ pageId: string; content: unknown } | null>(null);
+  if (enabled && autosave.page && !autosave.isCachedPreview && openedPageRef.current?.pageId !== pageId) {
+    openedPageRef.current = { pageId, content: autosave.page.content_json };
+  }
   const noteDraft = useCallback((draft: PageDocumentDraft | undefined, roomBefore?: Record<string, unknown> | null) => {
     if (draft?.content_json && typeof draft.content_json === "object") {
       noteContent(draft.content_json as Record<string, unknown>, roomBefore);
@@ -348,7 +410,40 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
     if (!reading) return;
     let cancelled = false;
     void (async () => {
-      const copies = await reading;
+      let copies = await reading;
+      
+      // keepHeldEntriesNow) is made a copy of its own first, unless the tab
+      // lived to write one, and is then offered as any other.
+      const principal = autoRecoverPrincipal();
+      const page = optionsRef.current.autosave.page;
+      const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+      if (principal && page?.content_json) {
+        let adopted = false;
+        // A closing tab that went on writing copies as its page went (each
+        // copy written is struck from its record) leaves the copies listed
+        // above short of what the record no longer names: with a record
+        // read at all, the copies are listed again.
+        let sawRecord = false;
+        for (const record of readHeldEntriesKept(storage, `${HELD_ENTRIES_KEPT_PREFIX}${principal}|${pageId}|`)) {
+          // This tab's own record is its live hold's, not a closed tab's.
+          if (record.name.endsWith(`|${autoRecoverTabId()}`)) continue;
+          sawRecord = true;
+          let all = true;
+          for (const draft of record.drafts) {
+            if (heldEntryHasCopy(draft, copies.map((copy) => copy.payload.extra?.cellDraft))) continue;
+            const slot = await setAsideAutoRecoverCopy(pageId, {
+              payload: { content: page.content_json as Record<string, unknown>, title: optionsRef.current.title, extra: { cellDraft: draft } },
+              baseContentVersion: page.content_version ?? 0,
+              reason: "unsaved",
+            }).catch(() => null);
+            if (slot) adopted = true;
+            else all = false;
+          }
+          if (all) keepHeldEntriesNow(storage, record.name, []);
+        }
+        if (cancelled) return;
+        if (adopted || sawRecord) copies = await listAutoRecoverCopies(pageId).catch(() => copies);
+      }
       // No copy kept: nothing to compare, and reading the workbook to compare
       // with would build its whole content and start its calculation in the
       
@@ -368,6 +463,9 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
       if (cancelled) return;
       let offered: AutoRecoverCopy[] = [];
       let differs = false;
+      let draftOffers: Array<{ slot: string; outcome: Exclude<SpreadsheetCellDraftOutcome, { kind: "saved" }> }> = [];
+      let putBack: string[] = [];
+      const opened = openedPageRef.current?.pageId === pageId ? openedPageRef.current.content : null;
       // A window that closed while its rooms prepared sent these edits to be saved:
       // this one follows that save soon. Only what is still different then is offered.
       for (;;) {
@@ -383,10 +481,24 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
         const shown = current ? workbookContentFingerprint(current) : null;
         offered = [];
         differs = false;
+        draftOffers = [];
+        putBack = [];
         for (const copy of copies) {
           const wasCurrent = isCurrentAutoRecoverSlot(copy.slot);
           const hasTiledEdits = Boolean(copy.payload.extra?.tiledEdits);
+          
+          // the page has it now: offered back, or both shown to choose from.
+          const keptDraft = copy.payload.extra?.cellDraft;
+          const outcome = current && isSpreadsheetCellDraftCopy(keptDraft) ? cellDraftCopyOutcome(keptDraft, current) : null;
+          // Any entry the page does not hold as typed is shown before its copy
+          // can go: a cell the page as read does not have (its sheet not in
+          // the body, a tiled sheet's cells not read yet) is offered back, not
+          
+          const draftOpen = cellDraftOwed(outcome);
+          if (cellDraftOwed(outcome)) draftOffers.push({ slot: copy.slot, outcome });
           const same = shown !== null && !hasTiledEdits && workbookContentFingerprint(copy.payload.content) === shown;
+          if (same && !draftOpen) putBack.push(...cellsPutBack(copy.payload.extra, opened, current));
+          if (same && draftOpen) continue;
           if (same) {
             void deleteAutoRecoverCopy(pageId, copy.slot);
             continue;
@@ -402,10 +514,15 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
       }
       recoveryCheckedRef.current = true;
       setRecoveryChecked(true);
-      if (offered.length) setRecovery({ copies: offered, autoOpen: differs, nonce: 0 });
+      // In the corner, as Excel's Document Recovery pane is beside the workbook:
+      // held as a dialog it made the window inert under the other reports
+      
+      if (offered.length) setRecovery({ copies: offered, autoOpen: differs, nonce: 0, passive: true });
+      for (const offer of draftOffers) offerCellDraft(offer);
+      if (putBack.length) setCellsPutBackNotice([...new Set(putBack)]);
     })();
     return () => { cancelled = true; };
-  }, [pageId, ready]);
+  }, [offerCellDraft, pageId, ready]);
 
   // The rooms' own replay (edits a closed tab queued for them) can land after
   // the first comparison: while copies are offered, they are compared again
@@ -427,13 +544,23 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
         }
         if (!current || cancelled) continue;
         const shown = workbookContentFingerprint(current);
+        const opened = openedPageRef.current?.pageId === pageId ? openedPageRef.current.content : null;
         setRecovery((state) => {
           if (!state) return state;
+          const putBack: string[] = [];
           const kept = state.copies.filter((copy) => {
             const same = !copy.payload.extra?.tiledEdits && workbookContentFingerprint(copy.payload.content) === shown;
-            if (same) void deleteAutoRecoverCopy(pageId, copy.slot);
+            if (same) {
+              void deleteAutoRecoverCopy(pageId, copy.slot);
+              // Came back by itself (the rooms' replay of what this browser
+              
+              putBack.push(...cellsPutBack(copy.payload.extra, opened, current));
+            }
             return !same;
           });
+          if (putBack.length) {
+            queueMicrotask(() => setCellsPutBackNotice((previous) => [...new Set([...(previous ?? []), ...putBack])]));
+          }
           if (kept.length === state.copies.length) return state;
           return kept.length ? { ...state, copies: kept } : null;
         });
@@ -463,7 +590,11 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
     const missingFrom = (page: unknown) => Boolean(typedSince && typed &&
       typedCellsMissingFromPage(typedSince.content, typed, page, typedCells));
     if (!missingFrom(optionsRef.current.autosave.page?.content_json)) {
-      clearCurrentAutoRecover(pageId);
+      
+      let open: SpreadsheetCellDraftCopy | null = null;
+      try { open = optionsRef.current.cellDraft?.() ?? null; } catch { open = null; }
+      if (open) noteContent(null);
+      else clearCurrentAutoRecover(pageId);
       return;
     }
     // The view is not the server's page: it can still stand at a page from before
@@ -501,7 +632,7 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
         if (copies.length && livePageRef.current === pageAtCheck) setRecovery({ copies, autoOpen: true, nonce: Date.now() });
       }).catch(() => undefined);
     })();
-  }, [enabled, pageId, recoveryChecked, settled]);
+  }, [enabled, noteContent, pageId, recoveryChecked, settled]);
 
   // ── tiled workbooks: unsent cell edits and refused flushes ─────────────
   const tiledInstance = options.tiled();
@@ -823,9 +954,122 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
     if (copies.length && livePageRef.current === pageAtKeep) setRecovery({ copies, autoOpen: true, nonce: Date.now(), passive: true });
   }, [enabled, pageId]);
 
+  // An entry typed into a line an insert refused by the server had added,
+  
+  
+  // offered at once beside that value, to choose which the cell keeps. The
+  // value is never written over without a word, nor the entry dropped.
+  // Also where an entry offered back on opening goes when, as it is opened in
+  // its cell, the cell is found to hold a value, or its value cannot be read,
+  
+  // false, the copy it came from deleted by the caller once this one is kept.
+  const offerEntryAside = useCallback(async (
+    draft: SpreadsheetCellDraftCopy,
+    current: string,
+    options?: { lineEditRefused?: boolean; currentUnread?: boolean },
+  ): Promise<"kept" | "shown" | false> => {
+    if (!enabled || !pageId) return false;
+    const pageAtKeep = pageId;
+    const page = optionsRef.current.autosave.page;
+    const content = lastContentRef.current ?? (page?.content_json as Record<string, unknown> | undefined) ?? null;
+    const slot = content
+      ? await setAsideAutoRecoverCopy(pageAtKeep, {
+        payload: { content, title: optionsRef.current.title, extra: { cellDraft: draft } },
+        baseContentVersion: page?.content_version ?? 0,
+        reason: "unsaved",
+      }).catch(() => null)
+      : null;
+    if (livePageRef.current !== pageAtKeep) return false;
+    offerCellDraft({
+      slot: slot ?? "",
+      outcome: { kind: "choose", draft, current },
+      lineEditRefused: options?.lineEditRefused ?? true,
+      ...(options?.currentUnread ? { currentUnread: true } : {}),
+    });
+    // "shown": offered with no copy of its own (the copy could not be
+    // written); a copy it came from is then kept.
+    return slot ? "kept" : "shown";
+  }, [enabled, offerCellDraft, pageId]);
+
+  // The entry open in a cell as the window reloads the page over it (a line
+  
+  // copy before the reload, and offered back by the check on opening (the
+  // window and its notices do not outlive the reload). False when it could
+  // not be kept: the caller does not reload over it.
+  const keepEntryCopy = useCallback(async (draft: SpreadsheetCellDraftCopy): Promise<boolean> => {
+    if (!enabled || !pageId) return false;
+    const page = optionsRef.current.autosave.page;
+    const content = lastContentRef.current ?? (page?.content_json as Record<string, unknown> | undefined) ?? null;
+    if (!content) return false;
+    const slot = await setAsideAutoRecoverCopy(pageId, {
+      payload: { content, title: optionsRef.current.title, extra: { cellDraft: draft } },
+      baseContentVersion: page?.content_version ?? 0,
+      reason: "unsaved",
+    }).catch(() => null);
+    return Boolean(slot);
+  }, [enabled, pageId]);
+
+  // What the import holds (typed or pasted while a large workbook is still
+  // being read) is written as this browser's copy as it is held, not only
+  
+  // crash during the import lost it without a word. A copy that cannot be
+  // written is said, with what was typed.
+  const heldEntries = useMemo(() => {
+    const pageAtHold = pageId;
+    return createHeldEntryCopies({
+      delayMs: AUTORECOVER_WRITE_DELAY_MS,
+      write: async (draft) => {
+        if (!enabled || !pageAtHold) return null;
+        const page = optionsRef.current.autosave.page;
+        const content = lastContentRef.current ?? (page?.content_json as Record<string, unknown> | undefined) ?? null;
+        if (!content || livePageRef.current !== pageAtHold) return null;
+        return setAsideAutoRecoverCopy(pageAtHold, {
+          payload: { content, title: optionsRef.current.title, extra: { cellDraft: draft } },
+          baseContentVersion: page?.content_version ?? 0,
+          reason: "unsaved",
+        }).catch(() => null);
+      },
+      remove: (slot) => deleteAutoRecoverCopy(pageAtHold, slot),
+      keepNow: (drafts) => {
+        const principal = autoRecoverPrincipal();
+        if (!enabled || !pageAtHold || !principal) return false;
+        let storage: Storage | null = null;
+        try { storage = window.localStorage; } catch { storage = null; }
+        return keepHeldEntriesNow(storage, `${HELD_ENTRIES_KEPT_PREFIX}${principal}|${pageAtHold}|${autoRecoverTabId()}`, drafts);
+      },
+      onUnkept: (drafts) => {
+        for (const draft of drafts) {
+          toast({
+            title: optionsRef.current.t("spreadsheet.saveResilience.cellDraft.notKept", { cell: `${columnName(draft.col)}${draft.row + 1}` }),
+            description: draft.text,
+            variant: "destructive",
+          });
+        }
+      },
+    });
+  }, [enabled, pageId]);
+  // Hidden or going: what was held in the last moment is kept at once, not
+  // left to the delay (a closed tab gets no later moment).
+  useEffect(() => {
+    const going = () => heldEntries.flushNow();
+    const hidden = () => { if (document.visibilityState === "hidden") heldEntries.flushNow(); };
+    window.addEventListener("pagehide", going);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", going);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [heldEntries]);
+
   return {
     /** Call with every draft the window queues or saves. */
     noteDraft,
+    offerEntryAside,
+    keepEntryCopy,
+     
+    heldEntries,
+    /** Call when the entry typed in a cell changes, begins or ends. */
+    noteCellDraft,
     keepAside,
     /** Pass to useAutosavedPageDocument's `onReadOnlyEditKept`. */
     onReadOnlyEditKept,
@@ -835,6 +1079,7 @@ export function useSpreadsheetSaveResilience(options: SpreadsheetSaveResilienceO
     state: {
       recovery, setRecovery, keptCopy, setKeptCopy, keptSlotRef, sessionHeld, accountChanged, popupBlocked,
       saveFailure, failureText, busy, catchingUp: autosave.workbookCatchingUp === true,
+      cellDraftOffer, setCellDraftOffer, cellsPutBackNotice, setCellsPutBackNotice,
     },
     actions: { downloadCopy, downloadContent, saveContentAsCopy, retry, signIn, discardForRemote, currentContent: currentContentForCopy },
   };
@@ -874,8 +1119,16 @@ export function SpreadsheetSaveResilienceNotices({
   readOnly,
   serverVersion,
   applyRecoveredContent,
+  onRestoreCellDraft,
   t,
 }: {
+  
+
+
+
+
+
+  onRestoreCellDraft?: (draft: SpreadsheetCellDraftCopy, text: string, chosen: boolean) => Promise<"entered" | "offered" | "kept">;
   resilience: SpreadsheetSaveResilience;
   pageId: string;
   title: string;
@@ -1040,6 +1293,95 @@ export function SpreadsheetSaveResilienceNotices({
     );
   }
 
+  if (state.cellsPutBackNotice?.length) {
+    const cells = state.cellsPutBackNotice.slice(0, 3).join(", ") + (state.cellsPutBackNotice.length > 3 ? " …" : "");
+    notices.push(
+      <WindowNotice
+        key="cells-put-back"
+        scopeKey={`${pageId}:cells-put-back`}
+        title={k("cellPutBack.title")}
+        label={k("cellPutBack.label", { cells })}
+        description={k("cellPutBack.body", { cells })}
+        autoOpen
+        // Shown as Excel's message bar is, in the window's corner with the
+        // workbook behind it live: held as a dialog, it made the whole window
+        
+        // still brings it up as a dialog.
+        passive
+        panelClassName={sheetNoticeStyles.aboveSheetTabs}
+        testId="spreadsheet-cells-put-back-notice"
+      >
+        <div className={styles.actions} data-testid="spreadsheet-cells-put-back" data-cells={state.cellsPutBackNotice.join(" ")}>
+          <Action testId="spreadsheet-cells-put-back-ok" onClick={() => state.setCellsPutBackNotice(null)}>
+            {k("cellPutBack.ok")}
+          </Action>
+        </div>
+      </WindowNotice>,
+    );
+  }
+
+  if (state.cellDraftOffer && onRestoreCellDraft) {
+    const { slot, outcome } = state.cellDraftOffer;
+    const draft = outcome.draft;
+    const cell = `${columnName(draft.col)}${draft.row + 1}`;
+    const done = () => {
+      if (slot) void deleteAutoRecoverCopy(pageId, slot);
+      state.setCellDraftOffer(draft);
+    };
+    // The copy goes only once the entry is back in its cell, or kept in a
+    
+    // the copy and the editor had not opened, the typing lost).
+    const reopen = () => {
+      // Chosen over a value the person saw; over one not read, the cell is
+      // read again first.
+      void onRestoreCellDraft(draft, draft.text, outcome.kind === "choose" && !state.cellDraftOffer?.currentUnread).then((result) => {
+        if (result === "entered") done();
+        else if (result === "offered" && slot) void deleteAutoRecoverCopy(pageId, slot);
+      });
+    };
+    notices.push(
+      <WindowNotice
+        key="cell-draft"
+        scopeKey={`${pageId}:cell-draft:${slot || `${draft.sheetId}:${draft.row}:${draft.col}`}`}
+        title={k("cellDraft.title")}
+        label={k("cellDraft.label", { cell })}
+        // A paste the import held and the window did not live to put in
+        
+        description={draft.paste ? k("cellDraft.pasteRestore", { cell })
+          
+          // not as an entry a closing window left open.
+          : draft.held === "import" ? k(outcome.kind === "choose" ? "cellDraft.importHeldChoose" : "cellDraft.importHeldRestore", { cell })
+          : state.cellDraftOffer.lineEditRefused ? k("cellDraft.lineEditRefused", { cell })
+          : outcome.kind === "choose" ? k("cellDraft.choose", { cell }) : k("cellDraft.restore", { cell })}
+        autoOpen
+        
+        passive
+        panelClassName={sheetNoticeStyles.aboveSheetTabs}
+        testId="spreadsheet-cell-draft-notice"
+      >
+        <div data-testid="spreadsheet-cell-draft" data-outcome={outcome.kind}>
+          {draft.invalid ? <p data-testid="spreadsheet-cell-draft-invalid">{k("cellDraft.invalid")}</p> : null}
+          <ul className={noticeStyles.list}>
+            <li className={noticeStyles.issue}><h3>{draft.paste ? k("cellDraft.pasted") : k("cellDraft.typed")}</h3><p data-testid="spreadsheet-cell-draft-typed">{draft.text}</p></li>
+            {outcome.kind === "choose" && !draft.paste
+              ? <li className={noticeStyles.issue}><h3>{k("cellDraft.current")}</h3><p data-testid="spreadsheet-cell-draft-current" data-unread={state.cellDraftOffer.currentUnread ? "true" : undefined}>{state.cellDraftOffer.currentUnread ? k("cellDraft.currentUnread") : outcome.current}</p></li>
+              : null}
+          </ul>
+          <div className={styles.actions}>
+            {!readOnly ? (
+              <Action testId="spreadsheet-cell-draft-restore" onClick={reopen}>
+                {draft.paste ? k("cellDraft.pasteAgain") : outcome.kind === "choose" ? k("cellDraft.useTyped") : k("cellDraft.reopen")}
+              </Action>
+            ) : null}
+            <Action testId="spreadsheet-cell-draft-discard" onClick={done}>
+              {outcome.kind === "choose" && !draft.paste ? k("cellDraft.keepCurrent") : k("cellDraft.discard")}
+            </Action>
+          </div>
+        </div>
+      </WindowNotice>,
+    );
+  }
+
   if (state.recovery) {
     const recovery = state.recovery;
     notices.push(
@@ -1051,6 +1393,7 @@ export function SpreadsheetSaveResilienceNotices({
         description={readOnly ? k("recovery.readOnlyHint") : k("recovery.body")}
         autoOpen={recovery.autoOpen}
         passive={recovery.passive === true}
+        panelClassName={sheetNoticeStyles.aboveSheetTabs}
         testId="spreadsheet-recovery-notice"
       >
         <div data-testid="spreadsheet-recovery">

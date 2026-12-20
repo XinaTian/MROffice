@@ -30,7 +30,12 @@
  * snapshot) — never a crash, never a corrupt block.
  */
 
-import { normalizeRunScriptFaces, runScriptFacesEqual } from "./presentation-run-script-faces";
+import {
+  normalizeRunScriptFaceRoles,
+  normalizeRunScriptFaces,
+  runScriptFaceRolesEqual,
+  runScriptFacesEqual,
+} from "./presentation-run-script-faces";
 import {
   mergeRuns,
   normalizeRunStyle,
@@ -44,7 +49,7 @@ import type {
 import type { PresentationBlock } from "../components/console/editor/native-document/documentCommands";
 import type { OfficeShapeShadow } from "./office-shape-paint";
 import { normalizeOfficePictureEffects, type OfficePictureEffects } from "./office-picture-effects";
-import { officeTextPaintFlatFill } from "./office-text-paint";
+import { normalizeOfficeTextPaint, officeTextPaintFlatFill, type OfficeTextPaint } from "./office-text-paint";
 import { presentationShapeEffects } from "./presentation-shape-effects";
 import {
   presentationBlockThemeColorBindings,
@@ -147,12 +152,16 @@ export interface FormatPainterSnapshot {
     /** The frame's compound line and corners (`borderCompound` / `borderJoin`). */
     borderCompound?: string;
     borderJoin?: string;
+    /** Picture Effects of a source picture (`pictureEffects`). */
+    pictureEffects?: OfficePictureEffects;
     cornerRadius?: number;
   };
   /** Table visual style: thin borders + header-row emphasis. */
   table?: FormatPainterTableLook;
   /** Block-level text style (font size / colour / bold / italic / underline / align). */
   text?: TextStyleSnapshot;
+  /** WordArt and text shadow of the source's words (a source that has words). */
+  textEffects?: FormatPainterTextEffects;
   /**
    * A uniform per-run style derived from the source's run formatting. The
    * painter applies this as a whole-block run style (mirroring the editor's
@@ -239,6 +248,42 @@ export interface FormatPainterBodySnapshot {
   madeHere?: "text" | "shape";
   /** The 3-D its words stand in (`a:scene3d` / `a:sp3d`, the body's own children). */
   text3d?: Partial<OfficeText3dValues>;
+}
+
+/**
+ * What the source's first character wears besides its size, face and colour:
+ * its WordArt paint (gradient, outline, glow ...; null: none) and its text
+ * shadow. PowerPoint's painter copies them with the rest of the run's format
+ * and takes the target's own off where the source has none, onto a text box
+ * and a shape alike (truth c74paintfx2 F1-F7).
+ */
+export interface FormatPainterTextEffects {
+  /** `undefined`: the selected words differ, and the target keeps its own. */
+  paint: OfficeTextPaint | null | undefined;
+  /** `undefined`: likewise. */
+  shadow: { textShadow?: true; textShadowEffect?: OfficeShapeShadow } | undefined;
+}
+
+function captureTextEffects(block: PaintableBlock): FormatPainterTextEffects | undefined {
+  if (!hasTextFrame(block) || !(block as { text?: unknown }).text) return undefined;
+  const record = (value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  const run = record(firstRunOf(block)?.style);
+  const box = record(block.style);
+  const paint = normalizeOfficeTextPaint(run?.textPaint ?? block.textPaint);
+  const shadowed = [run, box, block as Record<string, unknown>].find(
+    (from) => from?.textShadow === true || (from?.textShadowEffect !== undefined && from?.textShadowEffect !== null),
+  );
+  return {
+    // A flat colour seen through is the colour's own and goes with it (`captureRunStyle`).
+    paint: paint && !officeTextPaintFlatFill(paint) ? structuredClone(paint) : null,
+    shadow: {
+      ...(shadowed?.textShadow === true ? { textShadow: true as const } : {}),
+      ...(record(shadowed?.textShadowEffect)
+        ? { textShadowEffect: structuredClone(shadowed!.textShadowEffect) as OfficeShapeShadow }
+        : {}),
+    },
+  };
 }
 
 /** A text frame's block-level fields (`a:bodyPr`): margins, autofit, columns, WordArt Transform, keep text flat. */
@@ -556,6 +601,17 @@ export function paintableKind(block: PaintableBlock | null | undefined): Paintab
 }
 
 /**
+ * The first character's run: the block's flat runs, else its first row's
+ * (a shape label held as rows states no flat runs).
+ */
+function firstRunOf(block: PaintableBlock): TextRun | undefined {
+  const rows = (block as { paragraphs?: unknown }).paragraphs;
+  const firstRow = Array.isArray(rows) ? (rows[0] as { runs?: unknown } | undefined) : undefined;
+  const runs = Array.isArray(block.runs) && block.runs.length > 0 ? block.runs : firstRow?.runs;
+  return Array.isArray(runs) ? (runs[0] as TextRun | undefined) : undefined;
+}
+
+/**
  * Derive a single uniform {@link RunStyle} from a block's runs. The editor's
  * whole-block run-style path applies one style to the entire text, so for the
  * painter we capture the FIRST run's style as the representative uniform style
@@ -563,14 +619,7 @@ export function paintableKind(block: PaintableBlock | null | undefined): Paintab
  * has no runs or the first run carries no usable formatting.
  */
 function captureRunStyle(block: PaintableBlock): RunStyle | undefined {
-  // The first character's run: the block's flat runs, else its first row's
-  // (a shape label held as rows states no flat runs).
-  const rows = (block as { paragraphs?: unknown }).paragraphs;
-  const firstRow = Array.isArray(rows) ? (rows[0] as { runs?: unknown } | undefined) : undefined;
-  const runs = Array.isArray(block.runs) && block.runs.length > 0 ? block.runs : firstRow?.runs;
-  if (!Array.isArray(runs) || runs.length === 0) return undefined;
-  const first = runs[0] as TextRun | undefined;
-  const style = first?.style;
+  const style = firstRunOf(block)?.style;
   if (!style || typeof style !== "object") return undefined;
   let picked = pickStyle(style as Record<string, unknown>, RUN_STYLE_KEYS) as RunStyle | undefined;
   // The colour's Transparency (readings row 1052) goes with the colour, as
@@ -583,6 +632,9 @@ function captureRunStyle(block: PaintableBlock): RunStyle | undefined {
   // 1053) go with the face: a run's whole character format.
   const scriptFaces = normalizeRunScriptFaces((style as { scriptFaces?: unknown }).scriptFaces);
   if (picked?.fontFamily && scriptFaces) picked = { ...picked, scriptFaces };
+  // Which of them the theme gives goes with them (row 1346): the painted words follow the theme as the source's do.
+  const scriptFaceRoles = normalizeRunScriptFaceRoles((style as { scriptFaceRoles?: unknown }).scriptFaceRoles, scriptFaces);
+  if (picked?.scriptFaces && scriptFaceRoles) picked = { ...picked, scriptFaceRoles };
   const role = (style as { themeFontRole?: unknown }).themeFontRole;
   if (picked?.fontFamily && (role === "heading" || role === "body")) {
     return { ...picked, themeFontRole: role } as RunStyle;
@@ -662,6 +714,20 @@ function captureUniformParagraphStyle(
   return Object.keys(patch).length > 0 ? patch : undefined;
 }
 
+/** The styles of the runs a selected span covers, in order. */
+export function selectedRunStyles(range: FormatPainterRunRange): Array<RunStyle | undefined> {
+  const from = Math.max(Math.round(range.from), 0);
+  const to = Math.round(range.to);
+  const styles: Array<RunStyle | undefined> = [];
+  let cursor = 0;
+  for (const run of mergeRuns(range.runs)) {
+    const start = cursor;
+    cursor += run.text.length;
+    if (cursor > from && start < to) styles.push(normalizeRunStyle(run.style));
+  }
+  return styles;
+}
+
 /**
  * Capture character formatting from one or more selected run spans.
  *
@@ -689,14 +755,7 @@ export function captureTextSelectionFormatSnapshot(
     if (from >= to) continue;
     if (range.paragraph) paragraphStyles.push(range.paragraph);
     else paragraphSelectionComplete = false;
-    let cursor = 0;
-    for (const run of runs) {
-      const start = cursor;
-      const end = cursor + run.text.length;
-      cursor = end;
-      if (end <= from || start >= to) continue;
-      styles.push(normalizeRunStyle(run.style));
-    }
+    styles.push(...selectedRunStyles(range));
   }
   const paragraph = paragraphSelectionComplete
     ? captureUniformParagraphStyle(paragraphStyles)
@@ -720,6 +779,11 @@ export function captureTextSelectionFormatSnapshot(
     styles.every((style) => runScriptFacesEqual(normalizeRunScriptFaces(style?.scriptFaces), firstFaces))
   ) {
     (patch as { scriptFaces?: RunStyle["scriptFaces"] }).scriptFaces = firstFaces;
+    // And their roles (row 1346), alike on every selected run.
+    const firstRoles = normalizeRunScriptFaceRoles(styles[0]?.scriptFaceRoles, firstFaces);
+    if (styles.every((style) => runScriptFaceRolesEqual(normalizeRunScriptFaceRoles(style?.scriptFaceRoles, firstFaces), firstRoles))) {
+      (patch as { scriptFaceRoles?: RunStyle["scriptFaceRoles"] | null }).scriptFaceRoles = firstRoles ?? null;
+    }
   }
   // A colour seen through, alike on every selected run, goes with the colour.
   const flats = styles.map((style) => officeTextPaintFlatFill(style?.textPaint));
@@ -731,6 +795,10 @@ export function captureTextSelectionFormatSnapshot(
   ) {
     patch.textPaint = { fill: firstFlat.fill, fillOpacity: firstFlat.opacity, outline: "none", outlineWidthPt: 0 };
   }
+  // A word in WordArt states no colour, its paint being its fill: beside words
+  // without it the two differ in colour too, and the target keeps its own.
+  const painted = styles.filter((style) => style?.textPaint && !officeTextPaintFlatFill(style.textPaint)).length;
+  if (painted > 0 && painted < styles.length) delete patch.color;
   if (Object.keys(patch).length === 0 && !paragraph) return null;
   return {
     scope: "text-selection",
@@ -799,6 +867,11 @@ export function captureFormatSnapshot(
       shadow: (block as Record<string, unknown>).shadow === true,
     };
   }
+  if (block.type === "image") {
+    // Picture Effects (Shadow, Glow, Reflection, Soft Edges, Bevel, 3-D) are the look as the border is.
+    const pictureEffects = normalizeOfficePictureEffects((block as Record<string, unknown>).pictureEffects);
+    if (pictureEffects) snapshot.image = { ...snapshot.image, pictureEffects: structuredClone(pictureEffects) };
+  }
 
   if (block.type === "table") {
     snapshot.table = captureTableLook(block as Record<string, unknown>);
@@ -829,6 +902,9 @@ export function captureFormatSnapshot(
 
   const runStyle = captureRunStyle(block);
   if (runStyle) snapshot.runStyle = runStyle;
+
+  const textEffects = captureTextEffects(block);
+  if (textEffects) snapshot.textEffects = textEffects;
 
   const spacing = captureSpacing(block);
   if (spacing) snapshot.spacing = spacing;
@@ -886,6 +962,8 @@ export interface FormatPaintPlan {
     /** The frame's compound line and corners (`borderCompound` / `borderJoin`). */
     borderCompound?: string;
     borderJoin?: string;
+    /** The source picture's effects, whole. */
+    pictureEffects?: OfficePictureEffects;
     cornerRadius?: number;
   };
   /** Table look (only when target is a table): see {@link tableWithPaintedLook}. */
@@ -903,6 +981,8 @@ export interface FormatPaintPlan {
    * taking one off. The block's `source.nativeLevelStyles[0]` takes it.
    */
   levelOnePatch?: { [K in PresentationLevelStyleKey | "themeFontRole"]?: PresentationLevelStyle[K] | null };
+  /** The WordArt and text shadow the painted words wear instead of their own. */
+  textEffects?: FormatPainterTextEffects;
   /** The source's spacing on the box, every paragraph's own given up (whole-object paints only). */
   spacingPatch?: FormatPainterSpacing;
   /** The source's whole text frame, onto a text box's or a shape's (whole-object paints only). */
@@ -1025,6 +1105,11 @@ export function planFormatPaint(
         ...(inherited.includes("color") && typeof effective.color === "string" ? { colorFromList: true } : {}),
       };
       if (inherited.length > 0) plan.levelOnePatch = level;
+    }
+    // Selected words give theirs too (`selectedWordsTextEffects`), all but what they differ in.
+    const effects = snapshot.textEffects;
+    if (effects && plan.runStylePatch && target.text && (effects.paint !== undefined || effects.shadow !== undefined)) {
+      plan.textEffects = structuredClone(effects);
     }
   }
   // Line Spacing and Spacing Before / After, onto every paragraph of a target

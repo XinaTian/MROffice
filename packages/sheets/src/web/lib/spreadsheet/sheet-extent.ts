@@ -139,17 +139,17 @@ export function sheetCoveringRanges<S extends { rowCount: number; columnCount: n
   return rows === sheet.rowCount && cols === sheet.columnCount ? sheet : { ...sheet, rowCount: rows, columnCount: cols };
 }
 
-/**
- * The sheet after its stored extent grew from `before`, its new rows hidden
- * when its rows are hidden by default (`rowsHiddenByDefault`, SpreadsheetML
- * `sheetFormatPr/@zeroHeight`). Past the extent they were hidden by that
- * default; inside it a hidden row is one `manuallyHiddenRows` lists, so a row
- * the extent took in without listing it showed: a paste at A14 of a sheet
- * used to row 12 showed rows 13-16, and the save wrote them shown, where Excel
- * pastes into the hidden rows and keeps them hidden (xlsx-rounds R340-X13
- * E14). The same sheet when nothing grew, or when the list would pass what a
- * sheet may hold.
- */
+
+
+
+
+
+
+
+
+
+
+
 export function grownRowsStayHidden<S extends { rowCount: number }>(before: { rowCount: number }, after: S): S {
   const lines = after as S & { rowsHiddenByDefault?: unknown; manuallyHiddenRows?: unknown };
   if (lines.rowsHiddenByDefault !== true || !(after.rowCount > before.rowCount)) return after;

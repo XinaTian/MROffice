@@ -14,6 +14,16 @@ import type { PdfSharedStateRecord } from "./engine/shared-state-bridge";
 /** The most revisions one chain carries (the server's bound). */
 export const PDF_NATIVE_CHAIN_MAX = 32;
 
+
+
+
+
+
+
+
+
+export const PDF_NATIVE_CHAIN_REQUEST_MAX = 4;
+
 /** The failure of a chain that wrote nothing and may go as ordinary saves:
  * the queue sends its edits one at a time instead. */
 export const PDF_NATIVE_CHAIN_UNAVAILABLE = "pdf-native-chain-unavailable";

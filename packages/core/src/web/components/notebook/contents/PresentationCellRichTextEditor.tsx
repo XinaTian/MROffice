@@ -61,6 +61,8 @@ import {
 } from "../../../lib/presentation/math-atom";
 import { createPresentationMathAtomElement } from "./presentation/PresentationMathRun";
 import { equationFormatFromCss } from "../../../lib/office-equation-format";
+import { SMALL_CAPITAL_CSS, smallCapitalPieces } from "../../../lib/office-small-capitals";
+import { equationStandsAlone } from "../../../lib/presentation/equation-paragraphs";
 import { powerPointLineFitStaleAfter, requestPowerPointLineFit } from "../../../lib/presentation/powerpoint-line-fit-dom";
 
 /**
@@ -312,6 +314,13 @@ const LENGTH_PROPERTIES = new Set([
  * length given as a number is written in px: a bare number is no CSS length,
  * so the browser dropped it and the words fell back to the host's size.
  */
+/** A CSS length stated in px or pt, in px; undefined for any other. */
+function cssLengthPx(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const match = typeof value === "string" ? /^(\d+(?:\.\d+)?)(px|pt)$/.exec(value.trim()) : null;
+  return match ? Number(match[1]) * (match[2] === "pt" ? 96 / 72 : 1) : undefined;
+}
+
 function paintCss(node: HTMLElement, css: CSSProperties): void {
   for (const [property, value] of Object.entries(css)) {
     if (value === undefined || value === null) continue;
@@ -1213,7 +1222,7 @@ const PresentationCellRichTextEditor = forwardRef<
     // smaller while typed than where it rests. Without a host scale, that
     // table size is the one it is drawn at.
     const runCss = (style: RunStyle | undefined): CSSProperties => {
-      const css = baseRunCss(style);
+      const css = onItsLine(baseRunCss(style));
       const scale = latest.current.scriptScale;
       if (!scale || (css.verticalAlign !== "super" && css.verticalAlign !== "sub")) return css;
       const own = baseRunCss({ ...(style ?? {}), superscript: false, subscript: false }).fontSize;
@@ -1225,6 +1234,19 @@ const PresentationCellRichTextEditor = forwardRef<
             ? `${Math.round(size * scale * 100) / 100}px`
             : `${scale}em`,
       };
+    };
+    // A slide table's run of its line's own size takes no line box of its
+    // own: PowerPoint's line is 1.2 of its size whatever faces are on it, and
+    // a browser's grows by what their baselines differ. It rounds each face's
+    // ascent to a whole pixel, so a bold word beside its regular strut was
+    
+    // table a pixel a line tall and its last over the words under it. A larger
+    // run still makes its line.
+    const onItsLine = (css: CSSProperties): CSSProperties => {
+      if (!latest.current.slideFaces) return css;
+      const line = cssLengthPx(paragraphStyle()?.font?.fontSize ?? latest.current.style?.fontSize);
+      const own = css.fontSize === undefined ? line : cssLengthPx(css.fontSize);
+      return line !== undefined && own !== undefined && own <= line + 0.05 ? { ...css, lineHeight: 0 } : css;
     };
     const cellRunCss = latest.current.slideFaces ? presentationCellTextRunCss : cellTextRunCss;
     const baseRunCss = (style: RunStyle | undefined) => {
@@ -1250,10 +1272,26 @@ const PresentationCellRichTextEditor = forwardRef<
       softBreak: boolean,
       painted = false,
       symbolFamily?: string,
+      href?: string,
+      smallCapitals = false,
     ) => {
       const span = document.createElement("span");
       const pieces = symbolFamily ? cellRunSymbolPieces(text) : [];
-      if (pieces.some((piece) => piece.symbol)) {
+      if (smallCapitals && !pieces.some((piece) => piece.symbol)) {
+        // Small Caps as Office draws them (`office-small-capitals`), each stretch a span of its own inside the run's.
+        for (const piece of smallCapitalPieces(text)) {
+          const held = document.createTextNode(piece.text);
+          if (!piece.small) {
+            span.appendChild(held);
+            continue;
+          }
+          const capitals = document.createElement("span");
+          capitals.appendChild(held);
+          Object.assign(capitals.style, { ...SMALL_CAPITAL_CSS, lineHeight: "0" });
+          capitals.dataset.runSmallCapital = "";
+          span.appendChild(capitals);
+        }
+      } else if (pieces.some((piece) => piece.symbol)) {
         // The run's symbol-encoded characters in its symbol font, every other
         // one in the run's own face (as the show draws them, `cellRunDisplay`):
         // each symbol stretch a span of its own inside the run's, the rest the
@@ -1283,6 +1321,8 @@ const PresentationCellRichTextEditor = forwardRef<
       if (softBreak) span.dataset.cellSoftBreak = "true";
       // The run's own WordArt draws over the cell's (`[data-text-paint]`).
       if (painted) span.dataset.runTextPaint = "true";
+      // What Open Hyperlink and Ctrl+click read (`followedTextLink`).
+      if (href) span.dataset.runHref = href;
       target.appendChild(span);
     };
     if (paragraphs) openParagraph();
@@ -1296,12 +1336,16 @@ const PresentationCellRichTextEditor = forwardRef<
           display: run.math.display === true,
           runIndex,
           // Bold / Underline / Strikethrough on the equation's run.
-          format: equationFormatFromCss(css),
+          // Its Bold is its own run's, not the cell's or its table style's.
+          format: { ...equationFormatFromCss(css), bold: run.style?.bold === true && !run.style.inheritedKeys?.includes("bold") },
+          slideLine: latest.current.slideFaces === true,
+          alone: latest.current.slideFaces === true && run.math.display !== true && equationStandsAlone(currentRuns(), runIndex),
+          wordsFont: run.math.wordsFont ? runCss({ fontFamily: run.math.wordsFont }).fontFamily : undefined,
         });
         paintCss(atom, {
           color: css.color,
           fontSize: css.fontSize,
-          backgroundColor: css.backgroundColor,
+          ...(run.math.display === true ? {} : { backgroundColor: css.backgroundColor }),
         });
         atom.dataset.cellMathRun = "true";
         // A display equation fills its line as a full-width inline block: as
@@ -1310,6 +1354,11 @@ const PresentationCellRichTextEditor = forwardRef<
         if (run.math.display === true) {
           atom.style.display = "inline-block";
           atom.style.width = "100%";
+          
+          if (typeof css.backgroundColor === "string" && css.backgroundColor) {
+            atom.dataset.equationHighlight = "true";
+            atom.style.setProperty("--presentation-equation-highlight", css.backgroundColor);
+          }
         }
         // A caret's place beside the equation: a zero-width character the
         // readers skip (`data-trailing-line-box`), as a slide draws after
@@ -1348,7 +1397,7 @@ const PresentationCellRichTextEditor = forwardRef<
       (paragraphs ? run.text.split("\n") : [run.text]).forEach((segment, segmentIndex) => {
         const painted = Boolean(run.style?.textPaint);
         if (segmentIndex > 0) {
-          appendText("\n", runCss(run.style), false, painted);
+          appendText("\n", runCss(run.style), false, painted, undefined, run.style?.href);
           paragraphIndex += 1;
           openParagraph();
         }
@@ -1360,7 +1409,7 @@ const PresentationCellRichTextEditor = forwardRef<
           const pieces = index > 0 ? ["\n", piece] : [piece];
           pieces.forEach((text, part) => {
             if (!text) return;
-            appendText(text, css, index > 0 && part === 0, painted, symbolFamily);
+            appendText(text, css, index > 0 && part === 0, painted, symbolFamily, run.style?.href, latest.current.slideFaces === true && run.style?.caps === "small");
           });
         });
       });

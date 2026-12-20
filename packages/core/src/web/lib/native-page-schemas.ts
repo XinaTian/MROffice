@@ -318,6 +318,7 @@ import {
 } from "./presentation-motion-path";
 import {
   isNativePresentationThemePartPath,
+  NATIVE_DECK_THEMES_MAX,
   isThemeDesignVariantId,
   PRESENTATION_THEME_COLOR_SLOTS,
   PRESENTATION_THEME_IDENTITY_SCHEMA_VERSION,
@@ -1069,6 +1070,9 @@ export const presentationImageBlockSchema = z
         // A copy fitted to the deck's share of the page (readings row 860):
         // the long side it was made at, below the standard copy's 2048.
         previewMaxSide: z.number().int().min(16).max(2047).optional(),
+        // A copy made in the colours the picture states (its ICC profile, a
+        // CMYK photograph's inks; readings row 1289).
+        previewColours: z.literal("srgb").optional(),
       }).strict(),
     }).strict().optional(),
     src: imageSourceSchema,
@@ -2329,12 +2333,29 @@ const presentationAnimationEffectSettingsSchema = z
     ),
   );
 
+
+
+
+
+
+
+
+
+
+
+
+const presentationAnimationEffectOptionSchema = z.union([
+  z.enum(PRESENTATION_ANIMATION_EFFECT_OPTIONS),
+  z.string().regex(/^(?:0|[1-9]\d?|100)(?:\.\d{1,2})?-percent$/),
+  z.string().startsWith("font:").max(200),
+]);
+
 const presentationAnimationStepSchema = z
   .object({
     id: z.string().min(1).max(200).optional(),
     blockId: z.string().min(1).max(200),
     animation: z.enum(TIMELINE_ANIMATIONS),
-    effectOption: z.enum(PRESENTATION_ANIMATION_EFFECT_OPTIONS).optional(),
+    effectOption: presentationAnimationEffectOptionSchema.optional(),
     effectColor: z.string().regex(/^#[0-9a-f]{6}$/).optional(),
     // Effect Options (`presentation-anim-effect-settings`), well-formed only.
     effectSettings: presentationAnimationEffectSettingsSchema.optional(),
@@ -2461,7 +2482,7 @@ const presentationAnimationReceiptStepSchema = z
     chartElement: z.unknown().optional(),
     appearAtEnd: z.literal(true).optional(),
     placeholderNode: z.literal(true).optional(),
-    effectOption: z.enum(PRESENTATION_ANIMATION_EFFECT_OPTIONS).optional(),
+    effectOption: presentationAnimationEffectOptionSchema.optional(),
     effectColor: z.string().regex(/^#[0-9a-f]{6}$/).optional(),
     effectSettings: presentationAnimationEffectSettingsSchema.optional(),
     // A By Paragraph build's step (zero-based, inclusive; row 1065).
@@ -2491,20 +2512,19 @@ const presentationAnimationReceiptStepSchema = z
       });
     }
     if (step.kind === "none" || step.motionPathNative !== undefined) {
-      // A path as PowerPoint wrote it, its timing and nothing else (row 1078).
+      // A path as PowerPoint wrote it, its timing and the paragraphs it moves (row 1078).
       if (
         step.kind !== "none" ||
         normalizeMotionPathNative(step.motionPathNative) === null ||
         step.effectOption !== undefined ||
         step.effectColor !== undefined ||
-        step.paragraphs !== undefined ||
         step.background !== undefined ||
         !isEditableAnimationDurationMs(step.durationMs)
       ) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["motionPathNative"],
-          message: "a path step is its PowerPoint path and timing only",
+          message: "a path step is its PowerPoint path, timing and paragraphs only",
         });
       }
       return;
@@ -2805,6 +2825,10 @@ const presentationSlideBackgroundReceiptSchema = z.union([
       // No `p:bg` of its own: it shows its layout's (else its master's), and
       // the new layout's after Home > Layout (readings row 503).
       slideBackgroundFollowsLayout: z.literal(true).optional(),
+      // The background its layout draws on it, for a slide with no layout
+      // receipt to read it from (readings row 1442), as a layout card states
+      // it (`{}`: the deck theme's).
+      slideBackgroundLayout: z.record(z.string(), z.unknown()).optional(),
       // A slide with a colour map of its own (readings row 1214): what it
       // shows when it follows its layout's background, drawn in its map
       // (null: a theme picked since made it stale), and whether it follows it
@@ -2833,6 +2857,7 @@ const PRESENTATION_SLIDE_BACKGROUND_RECEIPT_KEYS = [
   "slideBackgroundDisposition",
   "slideBackgroundRejectReason",
   "slideBackgroundFollowsLayout",
+  "slideBackgroundLayout",
   "slideBackgroundInherited",
   "slideBackgroundFollowsOwnMap",
 ] as const;
@@ -3508,7 +3533,7 @@ const presentationThemeIdentitySchema = z
           .string()
           .refine(isNativePresentationThemePartPath),
         fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-        themeCount: z.number().int().min(1).max(64).optional(),
+        themeCount: z.number().int().min(1).max(NATIVE_DECK_THEMES_MAX).optional(),
         name: z.string().min(1).max(200).optional(),
         colorSlots: z
           .record(z.string(), z.string().regex(/^#[0-9a-fA-F]{6}$/))
@@ -3538,7 +3563,7 @@ const presentationThemeIdentitySchema = z
               .strict(),
           )
           .min(2)
-          .max(64)
+          .max(NATIVE_DECK_THEMES_MAX)
           .optional(),
         baseTheme: presentationThemeTokenSnapshotSchema.optional(),
         // The Effects-gallery entry the theme's own scheme is (row 851).

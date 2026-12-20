@@ -63,7 +63,9 @@ export type PdfNativeTextDeleteStanding =
    * delete taken back, one with no selection): the command goes as it is. */
   | Readonly<{ status: "as-it-is" }>
   | Readonly<{ status: "stood"; payload: Record<string, unknown> }>
-  | Readonly<{ status: "not-found" }>;
+  /** `why`: which step did not find it; `detail`: what that step said (for
+   * the walks' marks). */
+  | Readonly<{ status: "not-found"; why?: string; detail?: string }>;
 
 export async function standPdfNativeTextObjectDeleteOn(input: Readonly<{
   /** The delete command's payload. */
@@ -93,29 +95,34 @@ export async function standPdfNativeTextObjectDeleteOn(input: Readonly<{
   const made = payload?.direction === "delete" ? payload.selection?.textSelection : undefined;
   if (!payload?.selection || !made || typeof made.sourceSha256 !== "string" || !made.item ||
     made.sourceSha256.toLowerCase() === input.sourceSha256.toLowerCase()) return Object.freeze({ status: "as-it-is" as const });
-  const notFound = Object.freeze({ status: "not-found" as const });
+  let said: string | undefined;
+  const notFoundFor = (why: string) => Object.freeze({ status: "not-found" as const, why,
+    ...(said && why === "prove" ? { detail: said } : {}) });
   const span = payload.selection.runSpan;
-  if (!Number.isSafeInteger(span?.start) || !Number.isSafeInteger(span?.end)) return notFound;
+  if (!Number.isSafeInteger(span?.start) || !Number.isSafeInteger(span?.end)) return notFoundFor("span");
   const found = await input.find(made);
-  const proven = found ? await input.prove(found).catch(() => null) : null;
+  const proven = found ? await input.prove(found).catch((error: unknown) => {
+    said = String((error as Error)?.message ?? error).slice(0, 160);
+    return null;
+  }) : null;
   const runSpan = pdfNativeListTextSourceRunSpan(proven);
   if (!proven || !runSpan || !proven.evidence.selection) {
     const stood = input.sameContent && input.sameContentStreams
       ? await sameContentStream(span as { start: number; end: number }, input.sameContentStreams).catch(() => null) : null;
-    if (!stood) return notFound;
+    if (!stood) return notFoundFor(!found ? "find" : !proven ? "prove" : !runSpan ? "run" : "selection");
     return Object.freeze({ status: "stood" as const, payload: { ...(payload as Record<string, unknown>),
       selection: { ...(payload.selection as Record<string, unknown>),
         ...(payload.selection.contentStream ? { contentStream: { objectNumber: stood.objectNumber, generation: stood.generation } } : {}),
         textSelection: { ...made, sourceSha256: input.sourceSha256 } } } });
   }
-  if (runSpan.end - runSpan.start !== (span!.end as number) - (span!.start as number)) return notFound;
+  if (runSpan.end - runSpan.start !== (span!.end as number) - (span!.start as number)) return notFoundFor("length");
   const stream = proven.sourceRun?.contentStream ?? proven.target ?? null;
   const held = payload.selection.contentStream;
-  if (held && !stream) return notFound;
+  if (held && !stream) return notFoundFor("stream-missing");
   // (On a version another window saved, the stream that draws the run is the
   // one that drew it.)
   if (held && stream && !input.sameContent &&
-    (stream.objectNumber !== held.objectNumber || stream.generation !== held.generation)) return notFound;
+    (stream.objectNumber !== held.objectNumber || stream.generation !== held.generation)) return notFoundFor("stream-other");
   return Object.freeze({ status: "stood" as const, payload: { ...(payload as Record<string, unknown>),
     selection: { ...(payload.selection as Record<string, unknown>),
       runSpan: { start: runSpan.start, end: runSpan.end },

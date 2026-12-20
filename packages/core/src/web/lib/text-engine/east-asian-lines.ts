@@ -3,29 +3,6 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/**
- * Where PowerPoint for Windows sets an East Asian face's single line, for the
- * faces its general rule misses, and how the paragraph mark's Latin face
- * moves the line of ideographs it ends.
- *
- * The rule (`office-text-body.ts` lineVerticals): ideographs keep at least a
- * fifth of the 1.2 em line under the baseline, the first baseline at
- * 1.2 x min(ascent share, 0.8) em. PowerPoint for Windows' print of look-fit
- * truth-probes/lookfit-cjk-faces-probe.pptx (lookfit-cjk-faces-probe-win.pdf,
- * 24 pt ideographs, single spacing; Windows is the reference where the two
- * prints differ) holds it within 0.005 em for MS Gothic / PGothic / Mincho,
- * SimSun, SimHei, KaiTi, FangSong, Batang, Gulim, Yu Gothic / Mincho and
- * DengXian, and sets these lower or higher, the same under Calibri, Arial and
- * Times New Roman (Meiryo the same on the Mac). These are every line's but the
- * one that holds the paragraph mark (`eastAsianMarkLine`).
- *
- * Within 0.005 em was close while the engine stood baselines on whole points;
- * on no grid (as Windows) it is 0.3 pt at 60 pt, so the faces the rule holds
- * within it are given their measured place too: -faces- at 24 pt, and
- * -size- (lookfit-cjk-size-probe-win.pdf, 10-115 pt) where it has the face
- * (its mean over nine sizes; MS Gothic 0.953-0.957, Yu Gothic 0.920-0.924,
- * Meiryo 0.870-0.876).
- */
 export const EAST_ASIAN_FIRST_BASELINE_EM: Readonly<Record<string, number>> = {
   // The rule's 0.848 (win 2171/901): 0.873.
   meiryo: 0.873,
@@ -165,7 +142,7 @@ export const EAST_ASIAN_MARK_SHIFT_EM: Readonly<Record<string, Readonly<Record<s
   "yu gothic": { arial: 0.01, "times new roman": 0.01, "ms-gothic-box": 0.025, meiryo: -0.055 },
   "microsoft yahei": { arial: 0.025, "times new roman": 0.025, "ms-gothic-box": 0.035, meiryo: -0.06, "yu gothic": -0.01 },
   dengxian: { arial: 0.005, "times new roman": 0.005, "ms-gothic-box": 0.02, meiryo: -0.065, "yu gothic": -0.015 },
-  // Malgun Gothic's Latin marks over Hangul in ko-KR (look-fit truth-probes lookfit-malgun-mark-probe-win.pdf,
+  
   // 18 and 24 pt, compatLnSpc either way): Arial 0.973 / 0.975 em, Times New Roman 0.967 / 0.970, Microsoft
   // Sans Serif 0.980 over the Calibri mark's 0.946 / 0.945 -- -markline-'s 0.02 / 0.02 were measured on Han,
   

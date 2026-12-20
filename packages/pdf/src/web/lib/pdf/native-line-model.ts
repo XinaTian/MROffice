@@ -53,7 +53,7 @@ export interface PdfNativeLineModel {
    * that operation of the working copy, once staged. */
   edited(line: PdfNativeLineRecord & { before?: string | null }): Readonly<{ isOperation(opId: string): void }>;
   /** The edit left on `key` went nowhere: the line reads what the page shows. */
-  dropped(key: string): void;
+  dropped(key: string, lineId?: string | null): void;
   /** The words a line reads ahead of the bytes; null when it reads as shown. */
   wordsOf(name: PdfNativeLineName): PdfNativeLineRecord | null;
   /** Whether an edit left on this line is still being staged. */
@@ -87,14 +87,29 @@ export function createPdfNativeLineModel(): PdfNativeLineModel {
       const edit: Edit = { key: record.key, lineId: record.lineId, frame: record.frame, before, after: record.words };
       return { isOperation(opId) { remember(opId, edit); } };
     },
-    dropped(key) {
-      lines = lines.filter(entry => entry.key !== key);
+    dropped(key, lineId) {
+      // (And the record its id names: a line found by its id kept a record
+      
+      lines = lines.filter(entry => entry.key !== key && !(lineId && entry.lineId === lineId));
     },
     wordsOf(name) {
+      // The line by its name first -- its key, or its id across revisions --
+      // and only then by the words its box was marked with or where it
+      // stands, and never a line another id names. Any of the four matched
+      // and the newest record won: a line made a box of two rows a moment
+      // before, its second row lying over the next line, was that line by
+      // place, and the next line opened with the box's twelve words and was
+      // written with them -- its own six words in no file, the box's twice
+      
+      let named: PdfNativeLineRecord | null = null;
+      for (const record of lines) {
+        if (record.key === name.key || (record.lineId && record.lineId === name.lineId)) named = record;
+      }
+      if (named) return named;
       let found: PdfNativeLineRecord | null = null;
       for (const record of lines) {
-        if (record.key === name.key || (record.lineId && record.lineId === name.lineId) ||
-          (typeof name.markedWords === "string" && name.markedWords === record.words) ||
+        if (record.lineId && name.lineId && record.lineId !== name.lineId) continue;
+        if ((typeof name.markedWords === "string" && name.markedWords === record.words) ||
           samePdfNativeLineFrame(record.frame, name.frame)) found = record;
       }
       return found;

@@ -253,7 +253,39 @@ function carriedOnto(current: string, carry: PdfNativeTextQueuedDraft, at: reado
  * paragraph's box, its rows a line break apart, takes it on its rows; a box
  * that shows the line's words a blank apart where the line holds none takes
  * it as it was typed there). */
-export function applyPdfNativeTextQueuedDraft(input: HTMLTextAreaElement, carry: PdfNativeTextQueuedDraft): boolean {
+
+
+
+
+
+
+
+
+
+
+
+
+export function grownPdfNativeTextQueuedDraft(current: string, carry: PdfNativeTextQueuedDraft): PdfNativeTextQueuedDraft | null {
+  const original = carry.originalText;
+  if (!original.trim() || current.length <= original.length) return null;
+  const start = current.indexOf(original);
+  if (start < 0 || current.indexOf(original, start + 1) >= 0) return null;
+  const end = start + original.length;
+  const blank = (character: string | undefined) => character === undefined || /\s/u.test(character);
+  if (!blank(current[start - 1]) || !blank(current[end])) return null;
+  const at = Array.from({ length: original.length + 1 }, (_, index) => start + index);
+  return carriedOnto(current, carry, at);
+}
+
+/**
+ * `grown`: a line that has grown around the carry's text takes it too
+ * (grownPdfNativeTextQueuedDraft). Only for the box the window itself opens
+ * again for the carry, where the line is the carry's own: a late carry waits
+ * for whichever box the reader opens, and another line holding the same
+ * words is not this one.
+ */
+export function applyPdfNativeTextQueuedDraft(input: HTMLTextAreaElement, carry: PdfNativeTextQueuedDraft,
+  options?: Readonly<{ grown?: boolean }>): boolean {
   if (carry.typedAhead) {
     if (!carry.typedAhead.line(input.value)) return false;
     const at = carry.typedAhead.at;
@@ -266,7 +298,8 @@ export function applyPdfNativeTextQueuedDraft(input: HTMLTextAreaElement, carry:
   }
   if (input.value !== carry.originalText) {
     const reread = rereadPdfNativeTextQueuedDraft(input.value, carry) ?? rowedPdfNativeTextQueuedDraft(input.value, carry) ??
-      spacedPdfNativeTextQueuedDraft(input.value, carry);
+      spacedPdfNativeTextQueuedDraft(input.value, carry) ??
+      (options?.grown ? grownPdfNativeTextQueuedDraft(input.value, carry) : null);
     return reread !== null && applyPdfNativeTextQueuedDraft(input, reread);
   }
   if (carry.value !== carry.originalText) {
@@ -343,7 +376,10 @@ export function deliverPdfNativeTextQueuedDraft(
     if (active instanceof HTMLTextAreaElement && active.isConnected && active !== skip &&
       active.getAttribute(INLINE_INPUT) === "true" && !active.readOnly && !beingPutAway(active) &&
       (!late || onPage(active)) &&
-      applyPdfNativeTextQueuedDraft(active, carry)) {
+      // (While the window's own reopen is due, the box that takes the
+      // keyboard is the one it opened for this carry: a line that has grown
+      // around it takes it too. Late, any box the reader opens is waited on.)
+      applyPdfNativeTextQueuedDraft(active, carry, { grown: !late && Boolean(carry.finish) && onPage(active) })) {
       stop();
       onApplied(true, late);
       return;

@@ -213,16 +213,16 @@ const EMU_PER_PX = 9525;
 /** The arguments each SVG path command takes (`presentationCustomPathToSvgPath`). */
 const SVG_COMMAND_ARGUMENTS: Record<string, number> = { M: 2, L: 2, Q: 4, C: 6, A: 7, Z: 0 };
 
-/**
- * The outline a member draws, as the drawing geometry the sheet renders
- * (`PresentationNativeShapeGraphic`, `drawingml-paths-v1`). A member whose
- * own `a:custGeom` the reader admitted -- a hierarchy diagram's elbow
- * connectors (ink), a freeform -- carries the stored outline (`version: 1`
- * commands on the 100,000 grid of its box), which the sheet drew as nothing
- * (xlsx-rounds R439-X11: 24 connectors of two hierarchy diagrams missing).
- * The commands are drawn in the member's own pixels, as the view geometry is,
- * so the stroke's arrowheads keep their size; points past the box stay past it.
- */
+
+
+
+
+
+
+
+
+
+
 export function spreadsheetNativeSmartArtMemberGeometry(
   member: Pick<NativeSmartArtMember, "customPath" | "width" | "height">,
 ): UnknownRecord | null {

@@ -582,7 +582,8 @@
       "controlId",
       "coverId",
       "scene",
-      "source"
+      "source",
+      "trackObjectInsertion"
     ],
     "frontmatter": [
       "block_id",

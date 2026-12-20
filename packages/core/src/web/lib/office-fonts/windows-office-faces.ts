@@ -45,6 +45,7 @@ interface Table {
   script: Record<string, unknown>;
   windowsHas: string[];
   windowsInstalled?: string[];
+  eastAsianMissing?: { faces: Record<string, string> };
 }
 const data = table as Table;
 
@@ -144,6 +145,33 @@ export function windowsOfficePick(family: string | null | undefined): string | u
   return windowsOfficeFace(family, NO_FALLBACK)?.face;
 }
 const NO_FALLBACK: WindowsMissingFaceAdapter = { app: "powerpoint", fallback: () => undefined };
+
+const EAST_ASIAN_MISSING: ReadonlyMap<string, string> = new Map(
+  Object.entries(data.eastAsianMissing?.faces ?? {}).map(([name, face]) => [normalize(name), face]),
+);
+/** The Korean names of the faces Windows installs. */
+const HANGUL_INSTALLED = /^(?:(?:굴림|돋움|바탕|궁서)체?|새굴림|맑은 고딕.*)$/;
+const EAST_ASIAN_DRAWN: ReadonlyMap<string, string> = new Map(
+  Object.entries(data.eastAsian as Record<string, { powerpoint?: string }>).map(([name, entry]) => [normalize(name), entry.powerpoint ?? ""]),
+);
+
+
+
+
+
+
+
+
+
+export function powerPointEastAsianMissingFace(family: string | null | undefined): string | undefined {
+  if (!family) return undefined;
+  const name = normalize(family);
+  const listed = EAST_ASIAN_MISSING.get(name);
+  if (listed) return listed;
+  if (!/[\uac00-\ud7af]/.test(name) || HAS.has(name) || HANGUL_INSTALLED.test(name)) return undefined;
+  const drawn = EAST_ASIAN_DRAWN.get(name);
+  return drawn === undefined || drawn === "Calibri" || drawn === "MalgunGothic" ? "Malgun Gothic" : undefined;
+}
 
 /** Whether Windows Office has `family` (installed, Office's own, or a cloud face it fetched) by that name. */
 export function windowsOfficeHas(family: string | null | undefined): boolean {

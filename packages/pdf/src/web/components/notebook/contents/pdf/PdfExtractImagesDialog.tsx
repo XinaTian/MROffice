@@ -93,7 +93,7 @@ export default function PdfExtractImagesDialog({
             ))}
           </div>
 
-          <div className={`${parts.group} flex items-start gap-2 leading-relaxed`}>
+          <div className={`${parts.message} flex items-start gap-2 leading-relaxed`}>
             <FileArchive className="mt-0.5 shrink-0" size={17} aria-hidden />
             <span data-testid="pdf-extract-images-source">
               {t("pdf.extractImages.source", { hash: plan.sourceSha256.slice(0, 12) })}

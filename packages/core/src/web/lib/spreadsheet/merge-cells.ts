@@ -50,11 +50,11 @@ export interface MergeSpan {
 
 
   coveredLinks?: Readonly<Record<string, Readonly<{ hyperlink: string; hyperlinkTooltip?: string; hyperlinkDisplay?: string; hyperlinkInArea?: boolean }>>>;
-  /** The link over the area the file lists after the anchor's own one-cell
-   *  link (reading row 941: A11, then A11:M11 the merge): unmerged, the anchor
-   *  keeps it beneath its own (`hyperlinkArea`), as the file reads once Excel
-   *  unmerges (xlsx-rounds R447-X08 E16, Windows Excel probe n30/x08). With
-   *  the links' places in the file (`hyperlinkRank`, `ownRank`). */
+  
+
+
+
+
   coveredAnchorArea?: Readonly<{ hyperlink: string; hyperlinkTooltip?: string; hyperlinkDisplay?: string; hyperlinkRank?: number; ownRank?: number }>;
   
 
@@ -204,7 +204,15 @@ export function isAnchor(row: number, col: number, span: MergeSpan): boolean {
   return span.row === row && span.col === col;
 }
 
-/** True when (row, col) lies anywhere inside the span's rectangle. */
+
+
+
+
+
+
+
+
+
 export function spanContains(
   row: number,
   col: number,
@@ -212,18 +220,21 @@ export function spanContains(
 ): boolean {
   return (
     row >= span.row &&
-    row < span.row + span.rowSpan &&
+    (row < span.row + span.rowSpan || span.toLastRow === true) &&
     col >= span.col &&
-    col < span.col + span.colSpan
+    (col < span.col + span.colSpan || span.toLastColumn === true)
   );
 }
 
-/** True when two spans' rectangles overlap (share at least one cell). */
+/**
+ * True when two spans' rectangles overlap (share at least one cell); an area
+ * that runs to the sheet's edge reaches past its held cut (see spanContains).
+ */
 export function spansOverlap(a: MergeSpan, b: MergeSpan): boolean {
-  const aR2 = a.row + a.rowSpan - 1;
-  const aC2 = a.col + a.colSpan - 1;
-  const bR2 = b.row + b.rowSpan - 1;
-  const bC2 = b.col + b.colSpan - 1;
+  const aR2 = a.toLastRow === true ? Infinity : a.row + a.rowSpan - 1;
+  const aC2 = a.toLastColumn === true ? Infinity : a.col + a.colSpan - 1;
+  const bR2 = b.toLastRow === true ? Infinity : b.row + b.rowSpan - 1;
+  const bC2 = b.toLastColumn === true ? Infinity : b.col + b.colSpan - 1;
   return a.row <= bR2 && b.row <= aR2 && a.col <= bC2 && b.col <= aC2;
 }
 
@@ -288,9 +299,20 @@ export function expandRangeToMergeClosure(
  * The set of covered (non-anchor) cell keys ("row:col") across every span.
  * These are the cells the renderer must skip and the formula engine must read
  * as blank. The anchor of each span is never in the set.
+ *
+ * ASK IT WITH `has`, AND KEEP THE SET IT RETURNS. With a span that runs to
+ * the sheet's last row or column the result answers `has` for a position past
+ * the held cut too (EdgeCoveredCells below), while its listing and its `size`
+ * are of the held cells only. A copy -- `new Set(result)`, `[...result]`,
+ * `Array.from(result)`, a list posted to a worker and made a Set again -- and
+ * a `for..of` over it know the held cells alone and answer "not covered" past
+ * the cut, with no error. A caller that must list takes `heldCoveredCells`,
+ * which says so by its name; one that hands the cover to another thread hands
+ * the edge spans with it.
  */
 export function coveredCells(spans: readonly MergeSpan[]): Set<string> {
-  const covered = new Set<string>();
+  const edges = spans.filter(runsToSheetEdge);
+  const covered = edges.length ? new EdgeCoveredCells(edges) : new Set<string>();
   for (const span of spans) {
     for (let r = 0; r < span.rowSpan; r += 1) {
       for (let c = 0; c < span.colSpan; c += 1) {
@@ -303,13 +325,90 @@ export function coveredCells(spans: readonly MergeSpan[]): Set<string> {
 }
 
 /**
- * The covered cells' own formats the spans list (`coveredStyles`), by sheet
- * position "row:col": the record the file gives a covered cell the page holds
- * no cell for. A copy takes it there, not the row's or column's format the
- * position would show without a record -- Excel copies each covered cell's
- * record (xlsx-rounds R511-X72 E13: B3 of the merged B2:B3, thin all round and
- * centred, pasted as Y2 in column B's plain Arial and lost its top edge).
+ * The covered cells of a sheet with an area that runs to the sheet's last row
+ * or column: the keys listed are those inside the grid the page holds, and a
+ * position past that cut, inside the area as the file has it, answers covered
+ * too (see spanContains). Listing and size are of the held cells only.
  */
+class EdgeCoveredCells extends Set<string> {
+  private readonly edges: readonly MergeSpan[];
+
+  constructor(edges: readonly MergeSpan[]) {
+    super();
+    this.edges = edges;
+  }
+
+  override has(key: string): boolean {
+    if (super.has(key)) return true;
+    const cut = typeof key === "string" ? key.indexOf(":") : -1;
+    if (cut <= 0) return false;
+    const row = Number(key.slice(0, cut));
+    const col = Number(key.slice(cut + 1));
+    if (!Number.isInteger(row) || !Number.isInteger(col)) return false;
+    return this.edges.some((span) => !isAnchor(row, col, span) && spanContains(row, col, span));
+  }
+}
+
+function runsToSheetEdge(span: MergeSpan): boolean {
+  return span.toLastRow === true || span.toLastColumn === true;
+}
+
+/** Where a span that runs to the sheet's edge lies: what another thread needs
+ *  of it to answer "covered" past the held cut, and nothing else of the span. */
+export type EdgeMergeSpan = Pick<MergeSpan, "row" | "col" | "rowSpan" | "colSpan" | "toLastRow" | "toLastColumn">;
+
+/**
+ * The spans that run to the sheet's last row or column, as plain positions:
+ * what goes with a listing of `coveredCells` to another thread (the background
+ * calculation's sheet context), so `coveredCellsOfListing` there answers as
+ * the set here does. Empty for a sheet with no such span.
+ */
+export function edgeMergeSpans(spans: readonly MergeSpan[]): EdgeMergeSpan[] {
+  return spans.filter(runsToSheetEdge).map((span) => ({
+    row: span.row, col: span.col, rowSpan: span.rowSpan, colSpan: span.colSpan,
+    ...(span.toLastRow === true ? { toLastRow: true as const } : {}),
+    ...(span.toLastColumn === true ? { toLastColumn: true as const } : {}),
+  }));
+}
+
+/**
+ * `coveredCells` made again from its listing and `edgeMergeSpans`, on the far
+ * side of a thread boundary: the same set, so a position past the held cut of
+ * an area that runs to the sheet's edge answers covered there too. With no
+ * edge spans (a context written before they were sent, or a sheet with none)
+ * it is the plain set of the listed keys, as it always was.
+ */
+export function coveredCellsOfListing(
+  listing: Iterable<string> | null | undefined,
+  edgeSpans?: unknown,
+): Set<string> {
+  const edges = normalizeMerges(edgeSpans).filter(runsToSheetEdge);
+  const covered = edges.length ? new EdgeCoveredCells(edges) : new Set<string>();
+  for (const key of listing ?? []) covered.add(key);
+  return covered;
+}
+
+/**
+ * The covered cells the grid draws from: those inside each span as the page
+ * holds it, and no more. A cell past the held cut of an area that runs to the
+ * sheet's edge is covered for an entry or a spill (coveredCells), but no held
+ * span reaches it, so the row draws it: left out, the row's later cells would
+ * slide one column left under the wrong headers (the grid grown past the cut,
+ * tests/unit/spreadsheet-edge-merge-grown-grid.component.test.tsx).
+ */
+export function heldCoveredCells(spans: readonly MergeSpan[]): Set<string> {
+  const covered = coveredCells(spans);
+  return covered instanceof EdgeCoveredCells ? new Set<string>(covered) : covered;
+}
+
+
+
+
+
+
+
+
+
 export function coveredCellRecords(
   spans: readonly MergeSpan[],
 ): Map<string, Readonly<Record<string, unknown>>> {

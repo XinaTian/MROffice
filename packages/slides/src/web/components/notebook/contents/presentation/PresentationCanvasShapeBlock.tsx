@@ -83,6 +83,7 @@ import { inkLineWidthScaled } from "@mrnote/core/web/lib/office-ink-line-scale.t
 import { isTextEditLocked, isTextKeptReadOnly, isTextKeptReadOnlyTruncated } from "@mrnote/core/web/lib/presentation-text-case.ts";
 import { degradedObjectOf } from "@mrnote/core/web/lib/presentation-object-degraded.ts";
 import { presentationBlockWithGroupPaint } from "../../../../lib/presentation-group-fill";
+import type { SlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
 import { PresentationLiveGeometryContext } from "./PresentationLiveBlockFrame";
 import { PresentationChartThemeFontContext } from "./PresentationChartCanvas";
 
@@ -105,6 +106,7 @@ export interface PresentationCanvasShapeBlockCtl {
   cropPreview: { blockId: string; crop: CropRect; } | null;
   fontDisplay: { aliases: Record<string, string>; faces: OfficeFontFace[]; unavailable: boolean; revision: number; requirements: PresentationFontRequirement[]; verifiedVersion: number | undefined; layoutUpdateRequired: boolean | undefined; refreshBindings: () => void; };
   activeSlide: SlideModel;
+  masters: readonly SlideMaster[] | undefined;
   editSmartArtShapeText: (shapeId: string, seed?: string, point?: { x: number; y: number; word?: boolean }) => boolean;
   /**
    * The label's field changed. `composing`: an IME is still composing the
@@ -228,6 +230,7 @@ function PresentationCanvasShapeBlockBody({ ctl }: { ctl: PresentationCanvasShap
     cropPreview,
     fontDisplay,
     activeSlide,
+    masters,
     editSmartArtShapeText,
     handleShapeTextChange,
     nudgeCropHandle,
@@ -463,6 +466,7 @@ function PresentationCanvasShapeBlockBody({ ctl }: { ctl: PresentationCanvasShap
                             const drawnBlock = presentationBlockWithGroupPaint(
                               drawFlat2d ? smartArtFlat2d(block) : block,
                               activeSlide.blocks,
+                              { slide: activeSlide, masters },
                             );
                             const geometryBlock = previewGeom && !block.groupId && !blockClaimsNativeGroup(block)
                               ? { ...drawnBlock, ...previewGeom, ...inkLinePreview(block, previewGeom) }

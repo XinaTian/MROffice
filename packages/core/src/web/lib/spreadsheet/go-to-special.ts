@@ -636,13 +636,13 @@ export function currentRegionAt(
   return region;
 }
 
-/**
- * The list a list command (Sort, Filter, Remove Duplicates, Subtotal, Create
- * Table, Forecast...) takes from one selected cell: Excel's CurrentRegion,
- * counted from a blank cell too -- the blank A9 beside B9 sorts $A$8:$B$14,
- * measured in Excel 16 for Mac (xlsx-rounds evidence/xprobe6). Null for an
- * isolated blank, whose region is itself and which Excel refuses.
- */
+
+
+
+
+
+
+
 export function listRegionAt(
   cells: Parameters<typeof surroundingDataRegion>[0],
   row: number,

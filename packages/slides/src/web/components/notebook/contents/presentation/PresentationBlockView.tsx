@@ -24,7 +24,7 @@ import {
 import { layoutUnitAxisSizes } from "@mrnote/core/web/lib/presentation-table-size.ts";
 import { PresentationEngineTableCellBox, PresentationEngineTableCellText, PresentationEngineTableOneRoot, presentationEngineTableOneRoot, usePresentationEngineTable } from "./presentationEngineTable";
 import { usePresentationMergedRowHeights } from "./usePresentationMergedRowHeights";
-import { PRESENTATION_TEXT_ENGINE_ATTRIBUTE, PresentationEngineLinksContext } from "./PresentationEngineTextBody";
+import { engineRunLink, PRESENTATION_TEXT_ENGINE_ATTRIBUTE, PresentationEngineLinksContext, type PresentationEngineLinks } from "./PresentationEngineTextBody";
 import { useAutofitMeasureVersion } from "../../../../lib/presentation/autofit-measure-store";
 import {
   presentationTableCellParagraphBreakStyles,
@@ -32,20 +32,25 @@ import {
   presentationTableCellRunParagraphs,
   presentationTableCellTrailingParagraphStyle,
 } from "../../../../lib/presentation/table-cell-paragraphs";
+import { presentationCellMarkerGlyph } from "./presentationParagraphRows";
 import { Fragment, memo, useContext, useId, useMemo, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { useTranslations } from "@mrnote/core/host/next-intl.tsx";
 import { PresentationFontAliasesContext } from "./usePresentationFontFaces";
 import { cellCharacterRuns, cellRunSymbolFontFamily, cellRunSymbolPieces, presentationCellTextRunCss } from "@mrnote/core/web/lib/presentation-cell-rich-text.ts";
+import { tableCellRunsInDisplayFaces } from "@mrnote/core/web/lib/presentation-run-script-faces.ts";
+import { SMALL_CAPITAL_CSS, smallCapitalPieces } from "@mrnote/core/web/lib/office-small-capitals.ts";
+import { equationStandsAlone } from "@mrnote/core/web/lib/presentation/equation-paragraphs.ts";
 import { PresentationMathRun } from "@mrnote/core/web/components/notebook/contents/presentation/PresentationMathRun.tsx";
 import { cellDisplayText } from "@mrnote/core/web/lib/presentation-cell-soft-break.ts";
 import { presentationThemeGridColors } from "@mrnote/core/web/lib/presentation-theme-color-binding.ts";
 import { normalizeLinkTooltip } from "@mrnote/core/web/lib/presentation-link-settings.ts";
 import { type RunStyle, normalizeRunHyperlink } from "@mrnote/core/web/lib/presentation-point-runs.ts";
+import { type RunMath, type TextRun } from "@mrnote/core/web/lib/presentation-runs.ts";
 import { readSpacingFromStyle } from "@mrnote/core/web/lib/presentation-line-spacing.ts";
 import { normalizeShapeKind, presentationShapeBlendCss } from "@mrnote/core/web/lib/presentation-shapes.ts";
 import { readVerticalAnchor, verticalAnchorWrapperCss } from "@mrnote/core/web/lib/presentation-vertical-anchor.ts";
 import { anchorCssForColumns } from "@mrnote/core/web/lib/presentation-text-columns.ts";
-import { balanceOverflowingColumns } from "../../../../lib/presentation/text-columns-overflow";
+import { fillTextColumns } from "../../../../lib/presentation/text-columns-overflow";
 import { textBodyRotationCss } from "@mrnote/core/web/lib/presentation-shape-text-rect.ts";
 import { resolveTextBoxFill, textBoxFillCss, textBoxNativeGeometry } from "@mrnote/core/web/lib/presentation-text-fill.ts";
 import { PresentationTextBoxGeometry } from "./PresentationTextBoxGeometry";
@@ -198,6 +203,12 @@ export function ZoomTileLabel({ block }: { block: PresentationShapeBlock }) {
  * own face, as a text box's run draws them (`withSymbolFont`).
  */
 function cellRunDisplay(run: { text: string; style?: RunStyle }): ReactNode {
+  if (run.style?.caps === "small") {
+    const plain = { ...run.style, caps: undefined };
+    return smallCapitalPieces(run.text).map(({ text, small }, index) =>
+      small ? <span key={index} data-run-small-capital="" style={SMALL_CAPITAL_CSS}>{cellRunDisplay({ text, style: plain })}</span>
+        : <Fragment key={index}>{cellRunDisplay({ text, style: plain })}</Fragment>);
+  }
   const family = cellRunSymbolFontFamily(run.style);
   if (!family) return cellDisplayText(run.text);
   const pieces = cellRunSymbolPieces(run.text);
@@ -214,9 +225,11 @@ function cellRunDisplay(run: { text: string; style?: RunStyle }): ReactNode {
 }
 
 function presentationShowTableRun(
-  run: { text: string; style?: RunStyle; marker?: unknown; math?: { latex: string; display?: boolean } },
+  run: { text: string; style?: RunStyle; marker?: unknown; math?: RunMath },
   index: number,
   style: CSSProperties,
+  links: PresentationEngineLinks,
+  alone: boolean,
 ): ReactElement {
   if (run.math) {
     // An equation in a cell (PPT-A052): drawn by KaTeX, as in a text box.
@@ -228,12 +241,21 @@ function presentationShowTableRun(
         display={run.math.display === true}
         runIndex={index}
         style={style}
+        alone={alone}
+        wordsFont={run.math.wordsFont ? presentationCellTextRunCss({ fontFamily: run.math.wordsFont }).fontFamily : undefined}
       />
     );
   }
   const marker = typeof run.marker === "string" && run.marker ? run.marker : null;
   const href = normalizeRunHyperlink(run.style?.href);
   const external = href && /^(?:https?:|mailto:)/i.test(href) ? href : null;
+  // A jump to a slide, where a slide can be shown: a text box's, and a cell's the engine draws (`engineRunLink`).
+  const jump = external || !links.onNavigateToSlide ? null : engineRunLink(run as TextRun, links, "show");
+  const follow = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (jump?.kind === "slide") links.onNavigateToSlide?.(jump.target);
+  };
   return (
     <span key={index} style={style} data-run-text-paint={run.style?.textPaint ? "true" : undefined}>
       {marker ? <span data-testid="presentation-present-table-marker">{marker}</span> : null}
@@ -248,6 +270,22 @@ function presentationShowTableRun(
         >
           {cellRunDisplay(run)}
         </a>
+      ) : jump?.kind === "slide" ? (
+        <span
+          role="link"
+          tabIndex={0}
+          data-testid="presentation-present-run-slide-link"
+          data-slide-link={jump.slideLink ?? undefined}
+          data-run-href={jump.href}
+          title={jump.tip}
+          style={{ pointerEvents: "auto", cursor: "pointer" }}
+          onClick={follow}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") follow(event);
+          }}
+        >
+          {cellRunDisplay(run)}
+        </span>
       ) : (
         cellRunDisplay(run)
       )}
@@ -866,12 +904,12 @@ function PresentationBlockViewDrawing({
                             <PresentationEngineTableCellText cell={engineTable.cells[rowIndex][cellIndex]!} />
                           )
                         ) : (() => {
-                          const drawRun = (run: ReturnType<typeof cellCharacterRuns>[number], index: number) =>
-                            presentationShowTableRun(run, index, presentationCellTextRunCss(run.style, tableCellVisualTextStyle(displayedTable, { ...cellStyle, superscript: false, subscript: false }, block.headerRow === true && rowIndex === 0, false, cell), { superscript: cellStyle.superscript, subscript: cellStyle.subscript }));
-                          const runs = cellCharacterRuns(cell.text, cell.runs);
+                          const drawRun = (run: ReturnType<typeof cellCharacterRuns>[number], index: number, among: readonly ReturnType<typeof cellCharacterRuns>[number][] = [run]) =>
+                            presentationShowTableRun(run, index, presentationCellTextRunCss(run.style, tableCellVisualTextStyle(displayedTable, { ...cellStyle, superscript: false, subscript: false }, block.headerRow === true && rowIndex === 0, false, cell), { superscript: cellStyle.superscript, subscript: cellStyle.subscript }), engineLinks, run.math?.display !== true && equationStandsAlone(among, index));
+                          const runs = [...tableCellRunsInDisplayFaces(cellCharacterRuns(cell.text, cell.runs), (cell as { scriptFaces?: unknown }).scriptFaces)];
                           // The paragraphs' bullets and indents (`textLayout`, look
                           
-                          const paragraphs = presentationTableCellParagraphStyles(cell, cell.text);
+                          const paragraphs = presentationTableCellParagraphStyles(cell, cell.text, presentationCellMarkerGlyph);
                           if (!paragraphs) {
                             // An empty last paragraph is a line of its end mark's size, the row
                             
@@ -1133,6 +1171,8 @@ function PresentationBlockViewDrawing({
             height: "100%",
             boxSizing: "border-box",
             alignContent: anchorCssForColumns(anchorCss, columnsCss).alignContent,
+            // Without a frame there is no foot to fill a column to.
+            ...(geometry ? {} : { columnFill: "balance" }),
           }
         : {};
     // The inset padding is a percentage of the box it sits in: the slide for
@@ -1150,7 +1190,7 @@ function PresentationBlockViewDrawing({
       // row, so this is the element that answers "what does this block's text
       // look like". Named because a single `<p>` carried both halves before
       // `6b108cba7b` put the canvas and the thumbnails on one renderer.
-      <div ref={balanceOverflowingColumns} data-testid="presentation-text-body" dir={(block as { dir?: unknown }).dir === "rtl" ? "rtl" : undefined} style={{ ...bodyContainerStyle, ...columnsCss, ...columnBodyCss, whiteSpace: textBlockWraps(block) ? "pre-wrap" : "pre", overflowWrap: textBlockOverflowWrap(block), ...textBlockTabSizeCss(block),
+      <div ref={fillTextColumns} data-testid="presentation-text-body" dir={(block as { dir?: unknown }).dir === "rtl" ? "rtl" : undefined} style={{ ...bodyContainerStyle, ...columnsCss, ...columnBodyCss, whiteSpace: textBlockWraps(block) ? "pre-wrap" : "pre", overflowWrap: textBlockOverflowWrap(block), ...textBlockTabSizeCss(block),
                                 ...textBlockLineBreakCss(block), ...(isImportedPptxBlock(block) ? textBodyRotationCss((block as { source?: unknown }).source, "content", block) : {}) }}>
         <PresentationTextVisualContents block={block as PresentationTextBlock} layout={layout} colorOverride={colorOverride} slideIds={slideIds} onNavigateToSlide={onNavigateToSlide} />
       </div>

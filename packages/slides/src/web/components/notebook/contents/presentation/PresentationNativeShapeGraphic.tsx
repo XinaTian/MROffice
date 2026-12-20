@@ -42,7 +42,7 @@ export function nativePaintOpacity(
   return Math.max(0, Math.min(1, value));
 }
 
-export function PresentationNativeShapeGraphic({ drawing, id, fill, stroke, strokeWidth, strokeAlign, dashArray, dashCap, shadowFilter, style, children, compound, join, overlay, outlineHitBand = false }: {
+export function PresentationNativeShapeGraphic({ drawing, id, fill, stroke, strokeWidth, strokeAlign, dashArray, dashCap, solidCap, shadowFilter, style, children, compound, join, overlay, outlineHitBand = false }: {
   /** Draw a No Fill outline's hit band (`officeHitBandProps`): the host hit-tests by geometry. */
   outlineHitBand?: boolean;
   /** Effects > Fill Overlay: a paint blended over every filled path. */
@@ -67,6 +67,12 @@ export function PresentationNativeShapeGraphic({ drawing, id, fill, stroke, stro
   dashArray?: string;
   /** The cap `dashArray`'s dashes are drawn with (`strokeDashLinecap`). */
   dashCap?: "round" | "butt" | "square";
+  
+
+
+
+
+  solidCap?: "round" | "butt" | "square";
   shadowFilter?: string;
   style: CSSProperties;
   children: ReactNode;
@@ -100,6 +106,7 @@ export function PresentationNativeShapeGraphic({ drawing, id, fill, stroke, stro
   // renderer too and retains its existing rendering contract.
   // URL paints may use objectBoundingBox coordinates: moving their paint from
   // the native path to the coverage rectangle would change that coordinate box.
+  const lineCap = head || tail ? undefined : solidCap;
   const solidStroke = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(stroke) || /^rgba?\([\d\s.,%+-]+\)$/i.test(stroke);
   const maskShaft = solidStroke && drawing.schemaVersion === "pptx-shape-drawing-v1" &&
     drawing.connectorIdentity && typeof drawing.connectorIdentity === "object" &&
@@ -241,7 +248,7 @@ export function PresentationNativeShapeGraphic({ drawing, id, fill, stroke, stro
                   fillOpacity={opacity("fill")} filter={shadowFilter} />
               )}
               <path {...figure()} d={path.d} fill="none" stroke={stroke} strokeWidth={lineWidth} mask={`url(#${maskId})`}
-                strokeDasharray={dashArray} strokeLinecap={dashArray ? dashCap : undefined}
+                strokeDasharray={dashArray} strokeLinecap={dashArray ? dashCap : lineCap}
                 strokeLinejoin={lineJoin?.join} strokeMiterlimit={lineJoin?.miterLimit}
                 strokeOpacity={opacity("stroke")} vectorEffect="non-scaling-stroke" filter={shadowFilter} />
             </g>
@@ -252,7 +259,7 @@ export function PresentationNativeShapeGraphic({ drawing, id, fill, stroke, stro
           stroke={path.stroke && lineWidth > 0 ? stroke : "none"}
           strokeWidth={clipId ? officeStrokeAlignPaintWidth(lineWidth, strokeAlign) : lineWidth}
           clipPath={clipId ? `url(#${clipId})` : undefined}
-          strokeDasharray={dashArray} strokeLinecap={dashArray ? dashCap : undefined}
+          strokeDasharray={dashArray} strokeLinecap={dashArray ? dashCap : lineCap}
           strokeLinejoin={lineJoin?.join} strokeMiterlimit={lineJoin?.miterLimit}
           fillOpacity={opacity("fill")} strokeOpacity={opacity("stroke")}
           vectorEffect="non-scaling-stroke" filter={shadowFilter} />

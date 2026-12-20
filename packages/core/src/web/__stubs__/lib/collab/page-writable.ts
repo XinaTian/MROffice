@@ -22,7 +22,5 @@ export const useLastVerifiedPageCollabBinding: any = inertHook("lib/collab/page-
 export type useLastVerifiedPageCollabBinding = any;
 export const usePageWorkspaceId: any = inertHook("lib/collab/page-writable.ts#usePageWorkspaceId", "null");
 export type usePageWorkspaceId = any;
-export const usePageWritable: any = inertHook("lib/collab/page-writable.ts#usePageWritable", "unknown");
-export type usePageWritable = any;
 export const usePageWritableThroughOutages: any = inertHook("lib/collab/page-writable.ts#usePageWritableThroughOutages", "unknown");
 export type usePageWritableThroughOutages = any;

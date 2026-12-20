@@ -12,7 +12,7 @@ import { keptFormulaResultEntries, keptFormulaResultOption } from "@mrnote/core/
 import { useMemo } from "react";
 import { type SheetEvaluatorOptions, columnWidthOption, makeTableRefResolver, type WorkbookSheetInput } from "@mrnote/core/web/lib/spreadsheet/formula-engine.ts";
 import { sheetColumnWidthReading, workbookCallsCell } from "../../../../lib/spreadsheet/column-width-reading";
-import { coveredCells, type MergeSpan } from "@mrnote/core/web/lib/spreadsheet/merge-cells.ts";
+import { coveredCells, edgeMergeSpans, type MergeSpan } from "@mrnote/core/web/lib/spreadsheet/merge-cells.ts";
 import { resolveName as resolveNamedRange, type NamedRange } from "@mrnote/core/web/lib/spreadsheet/named-ranges.ts";
 import { type SheetModel } from "./spreadsheetSheetModel";
 import { displayPrecisionEntries, displayPrecisionOption } from "@mrnote/core/web/lib/spreadsheet/display-precision.ts";
@@ -22,6 +22,9 @@ import { pendingSheetNames } from "../../../../lib/spreadsheet/deferred-sheets";
 /** What useSpreadsheetFormulaSource reads from SpreadsheetWindow's render scope. */
 export interface SpreadsheetFormulaSourceInputs {
   formulaDataSheets: SheetModel[];
+  /** The page holds reading row 1430 (`pageCountsGdiDigits`): CELL("width")
+   *  reads its columns in the digit Windows GDI measured. */
+  gdiDigits?: boolean;
   groupHiddenRows: Set<number>;
   hiddenRows: Set<number>;
   manualHiddenRows: Set<number>;
@@ -37,6 +40,7 @@ export interface SpreadsheetFormulaSourceInputs {
 /** Moved verbatim from SpreadsheetWindow (called at the same position, so hook order is unchanged). */
 export function useSpreadsheetFormulaSource({
   formulaDataSheets,
+  gdiDigits = false,
   groupHiddenRows,
   hiddenRows,
   manualHiddenRows,
@@ -57,9 +61,11 @@ export function useSpreadsheetFormulaSource({
     const activeCells = sheet.cells;
     // CELL("width") reads column widths; only a workbook that calls CELL
     // carries them, so a column drag elsewhere recalculates nothing.
-    const cellWidthUsed = workbookCallsCell(formulaDataSheets);
+    // The active sheet's cells are walked whole just below (its text cells,
+    // its engine facts): that walk looks for CELL( as well.
+    const cellWidthUsed = workbookCallsCell(formulaDataSheets, sheet.cells);
     const widthKeys = (candidate: SheetModel) => cellWidthUsed
-      ? [true, candidate.columnWidths, candidate.defaultColumnWidth, candidate.nativeGrid, candidate.manuallyHiddenCols, candidate.outlineGroups]
+      ? [true, gdiDigits, candidate.columnWidths, candidate.defaultColumnWidth, candidate.nativeGrid, candidate.manuallyHiddenCols, candidate.outlineGroups]
       : [false];
     // Sheets the open has not filled in yet: a formula naming one answers the
     // file's last value until it is in (kept-formula-results).
@@ -75,6 +81,7 @@ export function useSpreadsheetFormulaSource({
       JSON.stringify([...manualHiddenRows].sort((a, b) => a - b)),
     ], () => {
       const covered = coveredCells(mergeSpans);
+      const activeEdgeMerges = edgeMergeSpans(mergeSpans);
       // Rows hidden by Hide Rows join the outline-collapsed ones: both are
       // "manually hidden" to SUBTOTAL 101-111 and AGGREGATE (B050).
       const calcHiddenRows = calcManuallyHiddenRows(groupHiddenRows, manualHiddenRows);
@@ -115,7 +122,7 @@ export function useSpreadsheetFormulaSource({
       const activeLegacyArrays = legacyArrayEngineOption(carrying, covered);
       // Set precision as displayed: a formula keeps the number it shows.
       const activeShownPrecision = precisionAsDisplayed ? displayPrecisionEntries(activeCells, covered) : [];
-      const activeColumnWidths = cellWidthUsed ? sheetColumnWidthReading(sheet) : undefined;
+      const activeColumnWidths = cellWidthUsed ? sheetColumnWidthReading(sheet, gdiDigits) : undefined;
       const activeOptions: SheetEvaluatorOptions = {
         // The sheet's extent bounds a whole-column or whole-row reference, as
         // it does on every other sheet (workbookSheetInputFor). Without it
@@ -185,6 +192,7 @@ export function useSpreadsheetFormulaSource({
         ...(activeShownPrecision.length ? { displayPrecision: activeShownPrecision } : {}),
         ...(activeColumnWidths ? { columnWidths: activeColumnWidths } : {}),
         ...(covered.size ? { coveredCells: [...covered] } : {}),
+        ...(activeEdgeMerges.length ? { edgeMerges: activeEdgeMerges } : {}),
       });
       return activeInput;
     });
@@ -193,12 +201,12 @@ export function useSpreadsheetFormulaSource({
         candidate.cells, candidate.id, candidate.name, candidate.rowCount, candidate.columnCount,
         candidate.merges, candidate.namedRanges, candidate.dataTables, candidate.whatIfTables, candidate.outlineGroups, candidate.protected,
         ...widthKeys(candidate), pendingKey, precisionAsDisplayed,
-      ], () => buildWorkbookSheetInput(candidate, { columnWidths: cellWidthUsed, pendingSheetNames: pendingNames, precisionAsDisplayed })),
+      ], () => buildWorkbookSheetInput(candidate, { columnWidths: cellWidthUsed, gdiDigits, pendingSheetNames: pendingNames, precisionAsDisplayed })),
     );
     const bindings = formulaInputCache.bindings(formulaDataSheets, inputs, input => backgroundInputContexts.get(input) ?? {});
     const readActiveRaw = activeInput.getRawCell;
     return { inputs: formulaInputCache.orderedInputs(inputs), bindings, activeName, activeCells, readActiveRaw };
-  }, [sheet.cells, sheet.id, sheet.name, sheet.dataTables, sheet.whatIfTables, sheet.protected, sheet.rowCount, sheet.columnCount, sheet.columnWidths, sheet.defaultColumnWidth, sheet.nativeGrid, sheet.manuallyHiddenCols, sheet.outlineGroups, formulaDataSheets, namedRanges, mergeSpans, hiddenRows, groupHiddenRows, pivotRefreshRevision, precisionAsDisplayed, formulaInputCache]);
+  }, [sheet.cells, sheet.id, sheet.name, sheet.dataTables, sheet.whatIfTables, sheet.protected, sheet.rowCount, sheet.columnCount, sheet.columnWidths, sheet.defaultColumnWidth, sheet.nativeGrid, sheet.manuallyHiddenCols, sheet.outlineGroups, formulaDataSheets, namedRanges, mergeSpans, hiddenRows, groupHiddenRows, pivotRefreshRevision, precisionAsDisplayed, formulaInputCache, gdiDigits]);
   return {
     formulaSource,
   };

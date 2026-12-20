@@ -104,6 +104,14 @@ export function pdfNativeTextEditBoxAtPoint(
   const slack = NATIVE_TEXT_FRAME_SLACK_PX;
   let inside: HTMLElement | null = null;
   let insideArea = Infinity;
+  /** Of the frames that hold the point, the innermost whose own words (its
+   * rows as drawn) are under it: the line the reader pressed, over another
+   * box's larger frame that merely spans it. */
+  let onRow: HTMLElement | null = null;
+  let onRowArea = Infinity;
+  const rowsHoldPoint = (span: HTMLElement) => [...span.getClientRects()].some((rect) =>
+    rect.width > 0 && rect.height > 0 && clientX >= rect.left && clientX <= rect.right &&
+    clientY >= rect.top && clientY <= rect.bottom);
   let near: HTMLElement | null = null;
   let nearArea = Infinity;
   for (const span of layer.querySelectorAll<HTMLElement>(`span[${PDF_NATIVE_TEXT_EDIT_BOX_ATTR}="true"]`)) {
@@ -119,6 +127,10 @@ export function pdfNativeTextEditBoxAtPoint(
         inside = span;
         insideArea = area;
       }
+      if (area < onRowArea && rowsHoldPoint(span)) {
+        onRow = span;
+        onRowArea = area;
+      }
     } else if (
       clientX >= frame.left - slack && clientX <= frame.right + slack &&
       clientY >= frame.top - slack && clientY <= frame.bottom + slack &&
@@ -129,6 +141,13 @@ export function pdfNativeTextEditBoxAtPoint(
       nearArea = area;
     }
   }
+  // Several frames hold the point (a block moved over the line, its frame
+  // spanning it): the one whose words are under the point is the line the
+  // reader pressed. The innermost frame took it, the moved block's, and a
+  // Backspace on a word of the line deleted the block -- fifteen words in
+  
+  
+  if (onRow) return onRow;
   if (inside) return inside;
   if (near) return near;
   // No frame claims the point: it is on blank page. The span the browser

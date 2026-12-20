@@ -52,6 +52,8 @@ const PASTED_CHARACTER_KEYS = [
   "fontFamily",
   // The faces its East Asian / complex-script words draw from (reading row 1053).
   "scriptFaces",
+  // Which of them the theme gives (row 1346): pasted, they follow the destination's theme.
+  "scriptFaceRoles",
   "textOutline",
   "textOutlineWidthPt",
   "textOutlineJoin",

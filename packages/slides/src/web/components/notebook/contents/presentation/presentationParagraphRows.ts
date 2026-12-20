@@ -15,6 +15,7 @@
 
 import type { CSSProperties } from "react";
 import { CSS_PX_PER_POINT } from "@mrnote/core/web/lib/presentation/text-units.ts";
+import { powerPointDrawnSpacing, type DrawnSpacingBox } from "../../../../lib/presentation-spacing-percent";
 import type { NativeListIndent, NativeParagraphMetrics } from "@mrnote/core/web/lib/native-drawing-geometry.ts";
 import { ensureOfficeFontFaces, ensureOfficeScaledScriptFamily, officeFontMetricMatchesWidths, officeFontSubstitution } from "@mrnote/core/web/lib/office-fonts/substitutes.ts";
 import symbolShapeCoverage from "@mrnote/core/web/lib/office-fonts/symbol-shapes/coverage.json";
@@ -29,6 +30,8 @@ import {
   paragraphEndLineFontSize,
   renderParagraphs,
 } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
+import { equationLineVariables } from "@mrnote/core/web/lib/presentation/equation-line-box.ts";
+import { runsAreOneEquation } from "@mrnote/core/web/lib/presentation/equation-paragraphs.ts";
 import { normalizeDisplayRuns, type TextRun } from "@mrnote/core/web/lib/presentation-point-runs.ts";
 import type { SlideParagraphWithRuns } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
 import type { PresentationFontAliases } from "@mrnote/core/web/lib/presentation-font-faces.ts";
@@ -45,6 +48,7 @@ import {
   officePercentLeadingCss,
   officePercentLeadingTailCss,
   paragraphRowTextStyle,
+  unreducedOfficeLineHeight,
   type PresentationFontSizeUnit,
 } from "../../../../lib/presentation/text-layout-css";
 
@@ -57,6 +61,13 @@ import {
  * rendered row. Absent the API (SSR, jsdom) the answer is YES, which is what
  * real PowerPoint does — draw the glyph in its own face.
  */
+
+
+
+
+
+export const POWERPOINT_PICTURE_BULLET_EM = 0.7;
+
 const symbolFontAvailability = new Map<string, boolean>();
 
 function faceDrawsText(typeface: string, text: string): boolean | undefined {
@@ -247,6 +258,8 @@ export interface PresentationParagraphRowsInput {
    * measured at (`OfficeLeadingDrawnSize`, GAP K9f). */
   bodyFontSize?: CSSProperties["fontSize"];
   bodyFontWeight?: CSSProperties["fontWeight"];
+  /** The block's side of its paragraphs' drawn spacing (`powerPointDrawnSpacing`); unstated, the spacing is drawn as stated. */
+  spacingBox?: DrawnSpacingBox;
 }
 
 /** One row as both drawings of a body read it. */
@@ -287,6 +300,8 @@ export interface PresentationParagraphRowPlan {
   readonly nativeKerning?: number;
   /** The row's own East Asian line rules (`SlideParagraph.nativeEastAsianLines`, readings row 1009). */
   readonly nativeEastAsianLines?: ParagraphEastAsianLines;
+  /** The row's own tab stops, not the box's (`SlideParagraph.tabStops`, readings row 1260). */
+  readonly tabStops?: unknown;
   /** The row ends at a line break of its paragraph, not its mark (`SlideParagraph.endsInLineBreak`). */
   readonly endsInLineBreak?: true;
 }
@@ -362,6 +377,12 @@ export function presentationNativeMarkerFace(
   return { glyph: nativeGlyph, fontFamily, ...(markerFallback ? { fallback: markerFallback } : {}) };
 }
 
+/** A browser-drawn table cell's bullet that names its face: its glyph and family, as a text box's row draws it. */
+export function presentationCellMarkerGlyph(marker: { readonly char: string; readonly typeface: string }): { text: string; fontFamily?: string } | undefined {
+  const face = presentationNativeMarkerFace(marker, undefined, undefined, {});
+  return face.glyph ? { text: face.glyph.text, ...(typeof face.fontFamily === "string" ? { fontFamily: face.fontFamily } : {}) } : undefined;
+}
+
 /** Plan every row of a body. */
 export function planPresentationParagraphRows({
   paragraphs,
@@ -381,6 +402,7 @@ export function planPresentationParagraphRows({
   bodyFontFamily,
   bodyFontSize,
   bodyFontWeight,
+  spacingBox,
 }: PresentationParagraphRowsInput): PresentationParagraphRowPlan[] {
   const rendered = renderParagraphs(paragraphs, {
     bulletChar: normalizeBlockBulletChar(bulletChar),
@@ -455,6 +477,13 @@ export function planPresentationParagraphRows({
     const nativeGlyph = markerFace.glyph;
     markerCss.fontFamily = markerFace.fontFamily;
     const markerFallback = markerFace.fallback;
+    // A bullet stands upright and at its face's regular weight, whatever its words wear: 1,068 Arial dots before bold
+    // words in Windows' PDFs of rounds 660-693 and none bold, 174 before italic ones and none slanted; Wingdings, Calibri
+    
+    if (paragraphs[index]?.bullet !== "number") {
+      markerCss.fontStyle = "normal";
+      markerCss.fontWeight = 400;
+    }
     if (nativeMarker?.color !== undefined && colorOverride === undefined) {
       markerCss.color = nativeMarker.color;
     }
@@ -485,6 +514,14 @@ export function planPresentationParagraphRows({
       fontSizeUnit,
       autofitLineSpacingMultiplier,
     );
+    if (runsAreOneEquation(paragraphRuns)) {
+      
+      // its line keeps the height an autofit takes off a line of words.
+      delete rowTextStyle.paddingTop;
+      if (typeof rowTextStyle.lineHeight === "number") {
+        rowTextStyle.lineHeight = unreducedOfficeLineHeight(rowTextStyle.lineHeight, autofitLineSpacingMultiplier);
+      }
+    }
     // A paragraph's line box must inherit the same explicit typeface and
     // size as its first visible DrawingML run. Otherwise the child glyphs
     // paint at (for example) 24pt while the row still lays out at a 28pt
@@ -543,6 +580,21 @@ export function planPresentationParagraphRows({
     if (index === 0 && suppressFirstSpaceBefore) {
       delete rowTextStyle.paddingTop;
     }
+    // Spacing in points as PowerPoint draws it, whole points.
+    if (spacingBox && fontSizeUnit === "point") {
+      const runSizes = (paragraphRuns ?? [])
+        .filter((run) => run.text.length > 0)
+        .map((run) => run.style?.fontSize ?? spacingBox.fontSize)
+        .filter((size): size is number => typeof size === "number" && size > 0);
+      const sizes = runSizes.length === 0 && typeof endFontSize === "number" && endFontSize > 0 ? [endFontSize] : runSizes;
+      for (const side of ["paddingTop", "paddingBottom"] as const) {
+        const space = rowTextStyle[side];
+        if (typeof space !== "number") continue;
+        const points = space / CSS_PX_PER_POINT;
+        const drawn = powerPointDrawnSpacing(points, sizes, spacingBox);
+        if (drawn !== points) rowTextStyle[side] = drawn * CSS_PX_PER_POINT;
+      }
+    }
     // PowerPoint leaves no percentage-spacing extra under the last line
     // (`officePercentLeadingCss`): the box's flow ends there.
     if (index === paragraphs.length - 1) {
@@ -557,6 +609,8 @@ export function planPresentationParagraphRows({
       if (tail.marginBottom !== undefined) delete rowTextStyle.marginBottom;
       Object.assign(rowTextStyle, tail);
     }
+    // An equation taller than its line of words takes the paragraph's line spacing on its own height.
+    if (paragraphRuns?.some((run) => run.math)) Object.assign(rowTextStyle, equationLineVariables(rowTextStyle.lineHeight));
     // A centred or right-aligned list item moves its marker with its text:
     // the two align as one unit, as PowerPoint draws them. The marker sat
     // at the left margin while the words moved away (PPT-B133).
@@ -639,6 +693,7 @@ export function planPresentationParagraphRows({
       ...(normalizeParagraphEastAsianLines(paragraphs[index]?.nativeEastAsianLines)
         ? { nativeEastAsianLines: normalizeParagraphEastAsianLines(paragraphs[index]!.nativeEastAsianLines)! }
         : {}),
+      ...(Array.isArray(paragraphs[index]?.tabStops) ? { tabStops: paragraphs[index]!.tabStops } : {}),
       ...(paragraphs[index]?.endsInLineBreak ? { endsInLineBreak: true as const } : {}),
     };
   });

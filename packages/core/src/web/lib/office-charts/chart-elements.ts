@@ -107,6 +107,7 @@ import {
 } from "./chart-layout";
 import { officeTrendlineKindFits } from "./trendline";
 import { chartSeriesPlottedOn, chartWithSeriesAxis } from "./chart-type";
+import { chartWithSubtypeOfItsMarkers } from "./series-marker";
 import { officeChartDateAxisTimes, withOfficeChartAxisOptions } from "./axis-options";
 
 export type ChartElementLine = "drop" | "highLow" | "series";
@@ -684,11 +685,13 @@ export function chartWithPointExplosion(
     (style) => style.pointIndex === target.pointIndex && (style.seriesIndex ?? 0) === target.seriesIndex,
   );
   const current = at >= 0 ? styles[at] : undefined;
-  if ((current?.explosion ?? 0) === target.explosion) return null;
+  // A slice with none of its own stands where the pie's Pie Explosion puts it.
+  const pie = attrs.format?.pieExplosion ?? 0;
+  if ((current?.explosion ?? pie) === target.explosion) return null;
   const next: Record<string, unknown> = {
     ...(current ?? { pointIndex: target.pointIndex, ...(target.seriesIndex ? { seriesIndex: target.seriesIndex } : {}) }),
   };
-  if (target.explosion) next.explosion = target.explosion;
+  if (target.explosion !== pie) next.explosion = target.explosion;
   else delete next.explosion;
   const keeps = Object.keys(next).some((key) => key !== "pointIndex" && key !== "seriesIndex");
   if (at >= 0) {
@@ -1140,7 +1143,7 @@ export function chartWithErrorBars(
   }
   if (
     JSON.stringify(attrs.format?.errorBars ?? null) === JSON.stringify(stated) &&
-    (stated !== null || (attrs.format?.errorBarsX === undefined && attrs.format?.seriesErrorBars === undefined))
+    (stated !== null || (attrs.format?.errorBarsX === undefined && attrs.format?.seriesErrorBars === undefined && attrs.format?.seriesErrorBarsX === undefined))
   )
     return null;
   const format: ChartBlockFormat = { ...attrs.format };
@@ -1153,6 +1156,7 @@ export function chartWithErrorBars(
     delete format.errorBarsX;
     delete format.errorBarXStyle;
     delete format.seriesErrorBars;
+    delete format.seriesErrorBarsX;
   }
   return committed(attrs, format);
 }
@@ -1222,10 +1226,11 @@ export function chartWithSeriesMarker(
     return null;
   const stated = marker === null ? null : normalizeChartSeriesMarker(marker);
   if (stated === undefined) return null;
-  return chartWithSeriesStyle(attrs, seriesIndex, (style) => {
+  const marked = chartWithSeriesStyle(attrs, seriesIndex, (style) => {
     if (stated) style.marker = stated;
     else delete style.marker;
   });
+  return marked && chartWithSubtypeOfItsMarkers(marked);
 }
 
 /**

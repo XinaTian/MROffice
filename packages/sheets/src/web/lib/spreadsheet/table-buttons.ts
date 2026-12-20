@@ -65,7 +65,7 @@ import { normalizeManualHidden, serializeManualHidden, unhideLines } from "@mrno
 import type { SpreadsheetNativeTableStyle } from "@mrnote/core/web/lib/spreadsheet/native-table-styles.ts";
 import { parseA1Range } from "@mrnote/core/web/lib/spreadsheet/print-settings.ts";
 import { normalizeSlicers } from "./slicer";
-import { insertLine, type StructuralSheet } from "@mrnote/core/web/lib/spreadsheet/structural.ts";
+import { insertLine, type StructuralCell, type StructuralSheet } from "@mrnote/core/web/lib/spreadsheet/structural.ts";
 import { extendRangeRefsForTableGrowth } from "./table-autocorrect";
 
 type Rect = { r1: number; c1: number; r2: number; c2: number };
@@ -226,8 +226,8 @@ export function tableHeaderRenamesAfterReplace<S extends TableButtonSheet>(
     }
     // An emptied header takes the first free "Column1" ("列1" in Chinese),
     // left to right, not its position: Clear Contents on B1 "H2" of T A1:C4
-    // reads 列1 in Excel (Mac Excel 16, excel-formats/xprobe-rounds1113 A;
-    // xlsx-rounds R379-X23, R380-X18 -- Text to Columns writing an empty
+    
+    
     // piece into a header).
     raw.forEach((name, index) => {
       if (name !== "" || !replaced.has(`${r1}:${c1 + index}`)) return;
@@ -252,7 +252,7 @@ export function tableHeaderRenamesAfterReplace<S extends TableButtonSheet>(
       else if (cell.value !== normalized[col - c1]) {
         // A header is text. The string type the file gave the old value
         // ("2024") belonged to that value: "Column2" is read afresh, as any
-        // new value is (xlsx-rounds R440-X04 WALK1: B5:C5 of a table, cleared,
+        
         // kept stringValue and read back without it).
         const name = normalized[col - c1];
         const renamed: typeof cell & { stringValue?: boolean } = { ...cell, value: name };
@@ -884,13 +884,86 @@ export interface CreatedTable<S> {
   insertedHeaderRow: boolean;
 }
 
+
+
+
+
+
+
+
+
+
+export function rangeOverMerges(range: Rect, merges: readonly MergeSpan[]): Rect {
+  let grown = { ...range };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const merge of merges) {
+      const r2 = merge.row + merge.rowSpan - 1;
+      const c2 = merge.col + merge.colSpan - 1;
+      const meets = merge.row <= grown.r2 && r2 >= grown.r1 && merge.col <= grown.c2 && c2 >= grown.c1;
+      if (!meets) continue;
+      if (merge.row >= grown.r1 && r2 <= grown.r2 && merge.col >= grown.c1 && c2 <= grown.c2) continue;
+      grown = {
+        r1: Math.min(grown.r1, merge.row),
+        c1: Math.min(grown.c1, merge.col),
+        r2: Math.max(grown.r2, r2),
+        c2: Math.max(grown.c2, c2),
+      };
+      changed = true;
+    }
+  }
+  return grown;
+}
+
 /**
- * Create Table's OK on `range` (Format as Table / Insert > Table). With
- * `hasHeaders` off a real header row "Column1", "Column2", ... is inserted
- * above the data, as Excel does; column names are made non-blank and unique
- * (a formula header gives its displayed text and is frozen to it). The table
- * takes the next free "TableN" name in the workbook and `styleId`.
+ * A generated header row's cells in the format of the cells that stood in
+ * their places, now one row down: Excel inserts the header cells and the cell
+ * there moves down with its value and its format, the new header cell keeping
+ * a copy of that format (Windows Excel 16, night/n490/x07t V1: B5:D8 without
+ * headers, Column1..3 in row 5 italic 14 pt green-filled as B5:D5 were, the
+ * row above's bold red not used; R628-X07 B1 the bold 18 pt white of the
+ * "!NOTE!" cell it pushed down). Number format, alignment, borders, fill and
+ * protection are the format; the value and the link are not.
  */
+function headerCellsInTheirPlacesFormat<S extends StructuralSheet>(sheet: S, range: Rect): S {
+  let cells: Record<string, StructuralCell> | null = null;
+  for (let col = range.c1; col <= range.c2; col += 1) {
+    const below = sheet.cells[`${range.r1 + 1}:${col}`] as
+      | (StructuralCell & { style?: unknown; locked?: unknown; formulaHidden?: unknown })
+      | undefined;
+    if (!below) continue;
+    const style = below.style;
+    const hasStyle = style !== undefined && style !== null && typeof style === "object" && Object.keys(style).length > 0;
+    const protection = {
+      ...(below.locked === false ? { locked: false } : {}),
+      ...(below.formulaHidden === true ? { formulaHidden: true } : {}),
+    };
+    if (!hasStyle && Object.keys(protection).length === 0) continue;
+    const key = `${range.r1}:${col}`;
+    const header = (cells ?? sheet.cells)[key];
+    cells ??= { ...sheet.cells };
+    cells[key] = {
+      value: "",
+      kind: "text" as const,
+      ...header,
+      ...(hasStyle ? { style: JSON.parse(JSON.stringify(style)) } : {}),
+      ...protection,
+    } as StructuralCell;
+  }
+  return cells ? { ...sheet, cells } : sheet;
+}
+
+
+
+
+
+
+
+
+
+
+
+
 export function tableCreatedSheet<S extends TableButtonSheet & StructuralSheet>(
   workbook: readonly TableButtonSheet[],
   sheet: S,
@@ -902,7 +975,7 @@ export function tableCreatedSheet<S extends TableButtonSheet & StructuralSheet>(
   },
 ): CreatedTable<S> | CreateTableRefusal {
   if (sheetTables(sheet).length >= MAX_DATA_TABLES) return "limit";
-  const parsed = request.range;
+  const parsed = rangeOverMerges(request.range, normalizeMerges(sheet.merges));
   if (
     parsed.r1 < 0 ||
     parsed.c1 < 0 ||
@@ -956,6 +1029,7 @@ export function tableCreatedSheet<S extends TableButtonSheet & StructuralSheet>(
     if (kept.length > 0) nextSheet.merges = kept;
     else delete nextSheet.merges;
   }
+  if (!request.hasHeaders) nextSheet = headerCellsInTheirPlacesFormat(nextSheet, tableRange);
 
   // Excel table columns are non-blank and case-insensitively unique. Repair
   // only the header cells that need it, inside this same Create transaction,
@@ -1902,7 +1976,7 @@ export function planDataTableResizeOutcome<S extends TableButtonSheet>(
     // A conditional format that takes the header row with the column
     // (C2:C6 on the table B2:D6) grows as the data rows alone do: Windows
     // Excel 16 reads it C2:C7 once B7 is typed, and C1:C6, from above the
-    // table, as it was (xlsx-rounds night254 bl076 q254).
+    
     // `window.__xlsxTableGrowthHeaderAreaOff` grows the data-row areas only.
     const headerAreas =
       nextTable.headerRow &&
@@ -1933,7 +2007,7 @@ export function planDataTableResizeOutcome<S extends TableButtonSheet>(
     };
     // Tab in the table's last cell adds the row as Excel inserts one: the new
     // row takes what the last data row had. Windows Excel 16, ListRows.Add
-    // (the COM equivalent of that Tab, not the key itself; xlsx-rounds
+    
     // night256 bl076 q256-tab, paste256-tab), on the table B2:D6: every area
     // that ends on the last data row reaches the new row within the table's
     // columns, wherever it starts (C1:C6 -> C1:C7, C5:C6 -> C5:C7, C6:D6 ->

@@ -1955,7 +1955,7 @@ export interface MergedShapeResult {
 }
 
 import {normalizeOfficeShapeGradient,normalizeOfficeShapeShadow,officeGradientAngleForBox,officeGradientCss,officeGradientDrawnStops,officeShadowCss,officeShadowOffset,type OfficeShapeGradient,type OfficeShapeShadow} from "./office-shape-paint";
-import { officeRectPathGradientBackground } from "./office-path-gradient";
+import { officeRectPathGradientBackground, shapePathGradientDrawing } from "./office-path-gradient";
 import { officeStrokeAlign, type OfficeStrokeAlign } from "./office-shape-line-align";
 import { officeLineFamilyDash, officeStrokeDash, officeStrokeDashArray, type OfficeStrokeDash } from "./office-stroke-dash";
 import { officeStrokeDetail, type OfficeStrokeCap, type OfficeStrokeJoin } from "./office-stroke-detail";
@@ -2203,13 +2203,15 @@ export function shapeFillBackground(
   if (style.fill === null) return "transparent";
   if (style.fillPattern) return officeFillPatternCss(style.fillPattern);
   // A rectangular path gradient: rectangular contours over the box, as
-  // PowerPoint prints a shape's (`officeRectPathGradientBackground`; look-fit
+  
   // truth-probes/lookfit-rect-shape-probe.pptx), not the ellipse CSS's radial one is.
-  if (style.fillGradient?.path?.kind === "rect")
+  // A gradient that follows the shape (`path="shape"`): a rectangle's contours, and a box's nearest (`shapePathGradientDrawing`).
+  const followed = style.fillGradient;
+  if (followed && (followed.path?.kind === "rect" || shapePathGradientDrawing(style.kind, followed)))
     return officeRectPathGradientBackground(
-      officeGradientDrawnStops(style.fillGradient.stops),
-      style.fillGradient.path.fillToRect,
-      style.fillGradient.tileRect,
+      officeGradientDrawnStops(followed.stops),
+      followed.path?.fillToRect,
+      followed.tileRect,
     );
   if (style.fillGradient)
     return officeGradientCss(style.fillGradient, box?.width, box?.height);

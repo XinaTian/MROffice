@@ -137,7 +137,7 @@ const OFFICE_WIN_BOX: Readonly<Record<string, { readonly unitsPerEm: number; rea
   // Deng.ttf (1659/475), every weight alike. Latin words in them, and a line
   
   // SimHei numbers 1.031 em down (Windows' print, 0.432-0.437 em under their
-  // boxes' middle), where Noto Sans SC's box put them at 0.96 (look-fit 13th,
+  
   // ea13/center.py).
   "ms mincho": { unitsPerEm: 256, regular: [220, 36] },
   "ms pmincho": { unitsPerEm: 256, regular: [220, 36] },

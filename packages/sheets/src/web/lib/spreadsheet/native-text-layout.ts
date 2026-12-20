@@ -492,17 +492,17 @@ function fontStyle(style: CSSProperties, scale: number): Partial<CSSStyleDeclara
   };
 }
 
-/**
- * The room a wrapped paragraph breaks in on a grid of Windows pixels, in the
- * grid's pixels at the cell's own size. GDI sets a face at a whole-pixel em
- * (Calibri 11, 14.67 px, at 15 px), so Windows Excel's lines are those of the
- * text 15/14.67 wider than the size the grid draws: the same break, in a room
- * narrowed by that ratio. Against the line counts Windows Excel's own row
- * heights give for 3,900 wrapped cells (xlsx-rounds tools/wrapfit.py), lines
- * broken so agree with Excel for 76.5% of them, against 73.1% at the drawn
- * size (Calibri 11 64.6% to 68.9%, Arial 10 83.5% to 87.6%). A Mac grid and
- * unwrapped text (an unbounded room) are as they were.
- */
+
+
+
+
+
+
+
+
+
+
+
 export function excelWrapRoom(width: number, style: CSSProperties, dpi: number): number {
   const size = style.fontSize;
   if (dpi !== 96 || !(width < 1e5) || typeof size !== "number" || !(size > 0)) return width;

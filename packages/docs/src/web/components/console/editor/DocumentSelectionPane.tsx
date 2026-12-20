@@ -432,7 +432,7 @@ export default function DocumentSelectionPane({
       setPicked({ groupId: target.id, memberId });
       window.dispatchEvent(
         new CustomEvent<DocumentShapeSelectMemberDetail>(DOCUMENT_SHAPE_SELECT_MEMBER_EVENT, {
-          detail: { position: target.from, memberId },
+          detail: { position: target.from, memberId, opener: editor.view.dom },
         }),
       );
     },

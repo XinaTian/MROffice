@@ -112,6 +112,35 @@ export function effectiveAutofitMode(block: unknown): AutofitMode {
   return receipt?.mode === "shape" ? "resize-shape" : "none";
 }
 
+/**
+ * The AutoFit a placeholder that states none of its own takes from its
+ * layout's (else master's) placeholder, as the import records it
+ * (`source.placeholderAutofitInherited`, readings row 1443): what the AutoFit
+ * options show and what the words are refitted by once they are edited.
+ * PowerPoint draws untouched words at the scale the slide stores and
+ * recomputes nothing on opening (§35.1), so the canvas does not shrink them
+ * by it (`effectiveAutofitMode` leaves it out). Null when the box states its
+ * own or nothing was recorded.
+ */
+export function inheritedAutofitMode(block: unknown): AutofitMode | null {
+  if (!block || typeof block !== "object") return null;
+  const record = block as { autofit?: unknown; style?: unknown; source?: unknown };
+  const style =
+    record.style && typeof record.style === "object" && !Array.isArray(record.style)
+      ? (record.style as { autofit?: unknown })
+      : undefined;
+  const stated = style && "autofit" in style ? style.autofit : record.autofit;
+  if (stated !== undefined && stated !== null) return null;
+  const source =
+    record.source && typeof record.source === "object" && !Array.isArray(record.source)
+      ? (record.source as { placeholderAutofitInherited?: unknown; nativeAutofitReceipt?: unknown })
+      : undefined;
+  if (source?.nativeAutofitReceipt) return null;
+  const inherited = source?.placeholderAutofitInherited as { mode?: unknown } | undefined;
+  const mode = inherited && typeof inherited === "object" ? inherited.mode : undefined;
+  return mode === "shrink" || mode === "resize-shape" || mode === "none" ? mode : null;
+}
+
 /** Whether the file states an autofit for the box (`a:spAutoFit` or `a:normAutofit`, its receipt): Do not Autofit on
  * it is said (`autofit: "none"`), or an edit that takes the receipt off leaves nothing that says it was chosen. */
 export function nativeAutofitStated(block: unknown): boolean {
@@ -572,6 +601,12 @@ export function slidesWithStaleAutofitReceiptsDropped<S extends { blocks?: reado
   return nextSlides.map((slide) => {
     let changed = false;
     const blocks = (slide.blocks ?? []).map((block) => {
+      // Row 1443: a placeholder that fits by its layout's AutoFit stays as it
+      // is when its words change. The save refits it by that mode and stores
+      // the step on the slide only when the words no longer fit, as
+      // PowerPoint does (`_pptx_inherited_shrink_refit`): taken as the box's
+      // own here, every retyped placeholder -- Replace All's included -- had
+      
       if (!hasNativeAutofitReceipt(block)) return block;
       const previous = previousById.get(block.id);
       const stale = themeFontsChanged || (previous !== undefined && autofitLayoutReading(previous) !== autofitLayoutReading(block));

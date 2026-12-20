@@ -270,7 +270,7 @@ function firstBaseDifference(
 // ── Text in a sort, as Excel orders it (Windows' word sort) ─────────────────
 //
 
-// (34 groups), xprobe-arabicsort2 (6) and xprobe-arabicsort (R166-X13), each
+
 // group sorted as written and reversed, so a tie shows as the input order kept.
 // - Case does not count; full and half width do not count (Ａ = A, ｱ = ア).
 // - Apostrophe, hyphen and the dashes (- ‐ ‑ – —) are ignored at first

@@ -1322,7 +1322,36 @@ function mapSlideSizeBlockFonts<B extends object>(
         : row,
     );
   }
+  // The sizes the box's own list levels state (`source.nativeLevelStyles`,
+  // its `a:lstStyle`): the Slide Size writer scales those in the file as
+  // every other size, and a word handed back to its level afterwards (Clear
+  // All Formatting, a level change, Format Painter) is drawn at the level's
+  // size. Left as read, such a word stood at the size before the slide was
+  
+  // sld274/shp6). They come last, after every size the words state.
+  const origin = record(source.source);
+  if (origin && Array.isArray(origin.nativeLevelStyles)) {
+    result.source = { ...origin, nativeLevelStyles: origin.nativeLevelStyles.map((level) => sized(level)) };
+  }
   return { block: result as B, sizes };
+}
+
+/** How many sizes a block's own list levels state (`mapSlideSizeBlockFonts` reads them last). */
+function slideSizeLevelSizeCount(block: object): number {
+  const source = (block as { source?: unknown }).source;
+  const levels =
+    source && typeof source === "object" && !Array.isArray(source)
+      ? (source as Record<string, unknown>).nativeLevelStyles
+      : undefined;
+  return Array.isArray(levels)
+    ? levels.filter(
+        (level) =>
+          level &&
+          typeof level === "object" &&
+          typeof (level as { fontSize?: unknown }).fontSize === "number" &&
+          Number.isFinite((level as { fontSize: number }).fontSize),
+      ).length
+    : 0;
 }
 
 /** A font size times a content scale, to 0.01 pt as the editor rounds sizes. */
@@ -1355,13 +1384,24 @@ function nativeSlideSizeTextAt<B extends SlideSizeGeometryBlock>(
   const shown = mapSlideSizeBlockFonts(block, (value) => value).sizes;
   if (!shown.length) return block;
   const kept = source.slideSizeOriginalFontSizes;
+  const sizesKept = (list: unknown): list is number[] =>
+    Array.isArray(list) && list.every((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
+  const own = (value: number) => (shownScale === 1 ? value : Math.round((value / shownScale) * 100) / 100);
+  const shownAt = (list: number[]) => list.every((value, index) => slideSizeScaledFont(value, shownScale) === shown[index]);
+  // A page sized before its levels were scaled with it (stored before
+  
+  // package's own: they start from what they state.
+  const levelSizes = slideSizeLevelSizeCount(block);
+  const levelsAsRead = levelSizes > 0 && sizesKept(kept) && kept.length === shown.length - levelSizes;
   const base =
-    Array.isArray(kept) &&
-    kept.length === shown.length &&
-    kept.every((value) => typeof value === "number" && Number.isFinite(value) && value > 0) &&
-    kept.every((value, index) => slideSizeScaledFont(value as number, shownScale) === shown[index])
-      ? (kept as number[])
-      : shown.map((value) => (shownScale === 1 ? value : Math.round((value / shownScale) * 100) / 100));
+    sizesKept(kept) && kept.length === shown.length && shownAt(kept)
+      ? kept
+      : levelsAsRead
+        ? [
+            ...(shownAt(kept as number[]) ? (kept as number[]) : shown.slice(0, shown.length - levelSizes).map(own)),
+            ...shown.slice(shown.length - levelSizes),
+          ]
+        : shown.map(own);
   const { block: scaled } = mapSlideSizeBlockFonts(block, (_value, index) =>
     nextScale === 1 ? base[index]! : slideSizeScaledFont(base[index]!, nextScale),
   );
@@ -1369,6 +1409,97 @@ function nativeSlideSizeTextAt<B extends SlideSizeGeometryBlock>(
   if (nextScale === 1) delete nextSource.slideSizeOriginalFontSizes;
   else nextSource.slideSizeOriginalFontSizes = base;
   return { ...scaled, source: nextSource } as B;
+}
+
+/**
+ * An imported deck's content scales -- the one its slides show and the one they will show at `next` -- as
+ * `projectNativeSlideSizeDeck` reads them from the slides' Slide Size receipt; null without one.
+ */
+function nativeSlideSizeTextScales(
+  slides: readonly { readonly source?: unknown; readonly widthEmu?: unknown; readonly heightEmu?: unknown }[],
+  next: SlideSizeEmu,
+  strategy: SlideSizeFitStrategy,
+): { shown: number; next: number } | null {
+  const first = slides[0];
+  const source = (first?.source ?? null) as Record<string, unknown> | null;
+  const receipt = source ? parseNativeSlideSizeAuthority(source.slideSizeAuthority) : null;
+  if (!first || !source || !receipt || typeof first.widthEmu !== "number" || typeof first.heightEmu !== "number") return null;
+  const shown = source.slideSizeRevision
+    ? slideSizeContentScale(receipt.slideSize, { widthEmu: first.widthEmu, heightEmu: first.heightEmu }, source.slideSizeFitStrategy as SlideSizeFitStrategy)
+    : 1;
+  const scale = sameSlideSize(next, receipt.slideSize) ? 1 : slideSizeContentScale(receipt.slideSize, next, strategy);
+  return { shown, next: scale };
+}
+
+
+
+
+
+
+
+
+
+export function nativeSlideSizeMastersTextAt<M extends object>(
+  masters: readonly M[],
+  slides: readonly { readonly source?: unknown; readonly widthEmu?: unknown; readonly heightEmu?: unknown }[],
+  next: SlideSizeEmu,
+  strategy: SlideSizeFitStrategy,
+): M[] {
+  const scales = nativeSlideSizeTextScales(slides, next, strategy);
+  if (!scales || (scales.shown === scales.next && scales.next === 1)) return [...masters];
+  const own = (value: number) => (scales.shown === 1 ? value : Math.round((value / scales.shown) * 100) / 100);
+  const at = (value: number) => (scales.next === 1 ? own(value) : slideSizeScaledFont(own(value), scales.next));
+  const blocksAt = (blocks: unknown) =>
+    Array.isArray(blocks)
+      ? blocks.map((block) =>
+          block && typeof block === "object" && nativeSlideSizeScalesText(block as SlideSizeGeometryBlock)
+            ? nativeSlideSizeTextAt(block as SlideSizeGeometryBlock, scales.shown, scales.next)
+            : block,
+        )
+      : blocks;
+  const levelsAt = (levels: unknown): unknown => {
+    if (!levels || typeof levels !== "object" || Array.isArray(levels)) return levels;
+    return Object.fromEntries(
+      Object.entries(levels as Record<string, unknown>).map(([kind, byLevel]) => [
+        kind,
+        byLevel && typeof byLevel === "object" && !Array.isArray(byLevel)
+          ? Object.fromEntries(
+              Object.entries(byLevel as Record<string, unknown>).map(([level, style]) => {
+                const record = style && typeof style === "object" && !Array.isArray(style) ? (style as Record<string, unknown>) : null;
+                const size = record?.fontSize;
+                return [level, record && typeof size === "number" && Number.isFinite(size) && size > 0 ? { ...record, fontSize: at(size) } : style];
+              }),
+            )
+          : byLevel,
+      ]),
+    );
+  };
+  // Sizes set on the master in this session (Slide Master's Title and Body size) lie over its text styles and are
+  // written as they stand, after the slide is sized: a title set to 40 pt is 30 at 75 %, as in PowerPoint, in whole
+  // points as the theme keeps them.
+  const themeAt = (theme: Record<string, unknown>) => {
+    const sized = { ...theme };
+    for (const key of ["titleFontSize", "bodyFontSize"] as const) {
+      const size = theme[key];
+      if (typeof size === "number" && Number.isFinite(size) && size > 0) sized[key] = Math.min(400, Math.max(6, Math.round(at(size))));
+    }
+    return sized;
+  };
+  return masters.map((master) => {
+    const record = master as Record<string, unknown>;
+    const layouts = Array.isArray(record.layouts)
+      ? record.layouts.map((layout) =>
+          layout && typeof layout === "object" ? { ...(layout as Record<string, unknown>), blocks: blocksAt((layout as Record<string, unknown>).blocks) } : layout,
+        )
+      : record.layouts;
+    return {
+      ...record,
+      ...(record.theme && typeof record.theme === "object" ? { theme: themeAt(record.theme as Record<string, unknown>) } : {}),
+      ...(record.textStyleLevels !== undefined ? { textStyleLevels: levelsAt(record.textStyleLevels) } : {}),
+      ...(record.blocks !== undefined ? { blocks: blocksAt(record.blocks) } : {}),
+      ...(record.layouts !== undefined ? { layouts } : {}),
+    } as M;
+  });
 }
 
 /** Exact size equality, used to avoid a no-op history entry. */

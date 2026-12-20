@@ -21,6 +21,7 @@
  */
 
 import { isApiRequestError } from "@mrnote/core/web/lib/api.ts";
+import { PAGE_REMOTE_SAVED_EVENT } from "@mrnote/core/web/lib/notebook-events.ts";
 
 export interface ProgressiveSheet {
   rowsReady: number;
@@ -106,6 +107,33 @@ export function wholeWorkbookArrived(shownTileSetId: string | null, manifest: un
   if (!progressiveImportOf(manifest)) return true;
   const now = tileSetIdOf(manifest);
   return shownTileSetId !== null && now !== null && now !== shownTileSetId;
+}
+
+/** How often a window showing a first part asks whether the whole read landed. */
+export const WHOLE_READ_CHECK_EVERY_MS = 4_000;
+
+
+
+
+
+
+
+
+
+
+
+export function watchWholeRead(pageId: () => string | null, check: () => void, everyMs = WHOLE_READ_CHECK_EVERY_MS): () => void {
+  const onSaved = (event: Event) => {
+    const detail = (event as CustomEvent<{ pageId?: string; allPages?: boolean }>).detail;
+    const id = pageId();
+    if (id !== null && (detail?.allPages === true || detail?.pageId === id)) check();
+  };
+  const timer = setInterval(check, everyMs);
+  if (typeof window !== "undefined") window.addEventListener(PAGE_REMOTE_SAVED_EVENT, onSaved);
+  return () => {
+    clearInterval(timer);
+    if (typeof window !== "undefined") window.removeEventListener(PAGE_REMOTE_SAVED_EVENT, onSaved);
+  };
 }
 
 type CellsLike = Readonly<Record<string, unknown>>;

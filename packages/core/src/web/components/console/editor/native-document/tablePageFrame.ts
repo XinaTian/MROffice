@@ -91,6 +91,21 @@ export const TABLE_KEEP_WHOLE_ATTR = "data-table-keep-whole";
 export const TABLE_FRAME_DROP_ATTR = "data-table-frame-drop";
 
 /**
+ * On a whole table placed from its text at or below its place with a strip of
+ * text beside it, however it is drawn: how far below its place in the flow it
+ * stands (px, zero or more). Such a table stands out of the flow where it ends
+ * above the page's foot and in the flow, broken there, where it does not
+ * (`resolveTablePageFrame`'s `split`); the page ledger plans which by where IT
+ * puts the table, from this and the table's height (LedgerAtom `floatFoot`),
+ * not by how the table was drawn the pass before.
+ */
+export const TABLE_FLOAT_FOOT_ATTR = "data-table-float-foot";
+
+/** The page ledger's answer for a table of TABLE_FLOAT_FOOT_ATTR: in the flow
+ * (`in`, broken at the foot by rows) or out of it (`out`). */
+export type FloatFootPlan = "in" | "out";
+
+/**
  * Where the empty paragraph a text-anchored floating table hangs from takes
  * its line (`syncTableFrameAnchor`): `hang` at the table's top, costing
  * nothing below it; `clear` below the table.
@@ -214,6 +229,7 @@ export function resolveTablePageFrame(
   columnCount = 1,
   bodyBottomPx = geometry.pageHeightPx - geometry.marginBottomPx,
   keepWhole = false,
+  plannedFoot: FloatFootPlan | null = null,
 ): TablePageFrame | null {
   if (tablePositioningIgnoredByWord(positioning)) return null;
   const anchor = tablePositioningFloatAnchor(positioning, size.widthPx, size.heightPx);
@@ -260,6 +276,21 @@ export function resolveTablePageFrame(
   const covers = left < bodyRight && right > bodyLeft && top < bodyBottom && bottom > bodyTop;
   if (!covers) return { mode: "frame", ...base };
   if (columnCount > 1) return null;
+  // A whole table placed from its text at or below its place, text beside
+  // it (TABLE_FLOAT_FOOT_ATTR): the page ledger has planned whether it stands
+  // in the flow, broken at the foot by rows, or out of it above the foot
+  // (LedgerAtom `floatFoot`), by where IT puts the table. Drawn as planned,
+  // not judged again here from where the table stood drawn the pass before:
+  // asked twice, the two answers differed and neither held (R286-D01 Table 5
+  // planned in the flow on page 9, drawn out of it, measured 0 px tall there,
+  // and sent whole to page 10, where Word breaks it on page 9).
+  if (plannedFoot !== null && positioning.verticalAnchor === "text" && base.textBeside && base.dropPx >= -0.5 && !keepWhole) {
+    if (plannedFoot === "in") return { mode: "split", ...base };
+    return {
+      mode: roomBefore >= FLOAT_BOTH_SIDES_MIN_STRIP_PX && roomAfter >= FLOAT_BOTH_SIDES_MIN_STRIP_PX ? "both" : "float",
+      ...base,
+    };
+  }
   // Word's "Don't break wrapped tables across pages" (`keepWhole`) keeps
   // the table whole on its page, running past the foot (corpus R103-D20,
   // compatibility mode 11: two 90.6 pt rows on a 166 pt page, one page).
@@ -501,6 +532,7 @@ export function releaseTablePageFrame(wrapper: HTMLElement): void {
   wrapper.removeAttribute(COLUMN_BAND_EXCLUSION_ATTR);
   wrapper.removeAttribute(TABLE_KEEP_WHOLE_ATTR);
   wrapper.removeAttribute(TABLE_FRAME_DROP_ATTR);
+  wrapper.removeAttribute(TABLE_FLOAT_FOOT_ATTR);
   wrapper.removeAttribute(FLOAT_BOTH_SIDES_ATTR);
   wrapper.removeAttribute(FLOAT_WRAP_DISTANCES_ATTR);
   for (const property of MANAGED_PROPERTIES) wrapper.style.removeProperty(property);
@@ -782,6 +814,7 @@ function placeColumnPageTable(
   writeAttribute(wrapper, TABLE_PAGE_FRAME_ATTR, COLUMN_TABLE_FRAME);
   writeAttribute(wrapper, TABLE_KEEP_WHOLE_ATTR, null);
   writeAttribute(wrapper, TABLE_FRAME_DROP_ATTR, null);
+  writeAttribute(wrapper, TABLE_FLOAT_FOOT_ATTR, null);
   writeAttribute(wrapper, COLUMN_BAND_EXCLUSION_ATTR, band);
   writeAttribute(wrapper, FLOAT_BOTH_SIDES_ATTR, null);
   writeAttribute(wrapper, FLOAT_WRAP_DISTANCES_ATTR, null);
@@ -814,7 +847,12 @@ function columnTableFloatOff(sheet: HTMLElement): boolean {
 export function projectTablePageFrames(
   sheet: HTMLElement,
   keepOnPage?: FloatKeepOnPage,
-  options: { readonly doNotBreakWrappedTables?: boolean } = {},
+  options: {
+    readonly doNotBreakWrappedTables?: boolean;
+    /** The page ledger's plan for a whole table of TABLE_FLOAT_FOOT_ATTR, by
+     * the table (null: none, the table is judged where it stands). */
+    readonly floatFootPlan?: (table: HTMLTableElement) => FloatFootPlan | null;
+  } = {},
 ): HTMLElement[] {
   // A legacy layout option: Word honours it before compatibility mode 15.
   const mode = keepOnPage?.wordCompatibilityMode ?? null;
@@ -928,6 +966,7 @@ export function projectTablePageFrames(
       holdsFloatingTable(table) &&
       heightPx <= pageGeometry.pageHeightPx - pageGeometry.marginTopPx - pageGeometry.marginBottomPx + 0.5;
     const keptWhole = (keepWhole || holderKeptWhole) && !continues && !continuation;
+    const plannedFoot = !continues && !continuation && !keptWhole ? options.floatFootPlan?.(table) ?? null : null;
     const resolved = resolveTablePageFrame(
       positioning,
       pageGeometry,
@@ -935,6 +974,7 @@ export function projectTablePageFrames(
       columnCount,
       geometry.pageHeightPx - geometry.marginBottomPx,
       keptWhole,
+      plannedFoot,
     );
     // A part that goes on to the next page is broken at this page's foot:
     // it stays in the flow, as the whole table did when it was broken.
@@ -961,6 +1001,13 @@ export function projectTablePageFrames(
     const wholeFromText = positioning.verticalAnchor === "text" && !continues && !continuation && !keptWhole;
     const dropOutOfFlow = (dropPx: number): string | null =>
       wholeFromText && dropPx >= -0.5 ? String(Math.round(Math.max(0, dropPx) * 100) / 100) : null;
+    // Out of the flow above the foot, in it past the foot (TABLE_FLOAT_FOOT_ATTR):
+    // the same value in both drawings, the drop its place gives it.
+    writeAttribute(
+      wrapper,
+      TABLE_FLOAT_FOOT_ATTR,
+      frame.textBeside && frame.mode !== "frame" ? dropOutOfFlow(frame.dropPx) : null,
+    );
     if (frame.mode === "split") {
       writeAttribute(wrapper, TABLE_FRAME_DROP_ATTR, null);
       const tableStyle = getComputedStyle(table);

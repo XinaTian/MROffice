@@ -399,10 +399,6 @@ export default function PdfDecorationDialog({
     };
     return {
       title: titles[kind],
-      description:
-        kind === "header-footer"
-          ? t("pdf.decoration.headerFooterDescription")
-          : t("pdf.decoration.description"),
       save: existing ? t("pdf.decoration.update") : t("pdf.decoration.add"),
       cancel: t("pdf.decoration.cancel"),
       remove: t("pdf.decoration.remove"),
@@ -629,12 +625,13 @@ export default function PdfDecorationDialog({
 
   return (
     // A page-decoration command is an Office dialog like the reader's others:
-    // the shared shell and chrome (title, description, Cancel and the default
-    // action last), not the console's permission sheet.
+    // the shared shell and chrome (title, Cancel and the default action
+    // last), not the console's permission sheet. Names, inputs and actions
+    
     <OfficeDialogShell
       open={open}
       title={labels.title}
-      description={labels.description}
+      description={null}
       defaultActionLabel={labels.save}
       busyActionLabel={
         mediaBusy ? t("pdf.decoration.uploading") : t("pdf.decoration.saving")
@@ -962,7 +959,6 @@ export default function PdfDecorationDialog({
                       : t("pdf.decoration.right")}
                 </span>
                 <button
-                  ref={colorAnchorRef}
                   type="button"
                   onClick={() => insertHeaderFooterToken("{date}")}
                   className={officeDialogParts.compactButton}
@@ -1050,9 +1046,6 @@ export default function PdfDecorationDialog({
                   )}
                 </fieldset>
               ))}
-              <p className={styles.tokenHint}>
-                {t("pdf.decoration.tokensHint")}
-              </p>
               <fieldset className={styles.marginFieldset}>
                 <legend>{t("pdf.decoration.pageMargins")}</legend>
                 <div className={styles.marginGrid}>
@@ -1137,6 +1130,7 @@ export default function PdfDecorationDialog({
               <div className={styles.colorField}>
                 <span>{t("pdf.decoration.color")}</span>
                 <button
+                  ref={colorAnchorRef}
                   type="button"
                   className={styles.colorButton}
                   style={{ background: draft.color }}
@@ -1206,24 +1200,28 @@ export default function PdfDecorationDialog({
                   </select>
                 </label>
                 <label className={styles.field}>
-                  <span>
-                    {t("pdf.decoration.opacity", {
-                      percent: Math.round(draft.opacity * 100),
-                    })}
+                  <span>{t("pdfViewer.backgroundOpacity")}</span>
+                  <span className={officeDialogParts.measure}>
+                    <OfficeDraftNumberInput
+                      flagOutOfRange
+                      min={2}
+                      max={100}
+                      step={1}
+                      value={Math.round(draft.opacity * 100)}
+                      format={(percent) => String(percent)}
+                      parse={parseDecorationNumber}
+                      onCommit={(percent) => {
+                        if (percent === null) return;
+                        setDraft({
+                          ...draft,
+                          opacity:
+                            Math.round(Math.min(100, Math.max(2, percent))) / 100,
+                        });
+                      }}
+                      testId="pdf-decoration-opacity"
+                    />
+                    <span aria-hidden>%</span>
                   </span>
-                  <input
-                    type="range"
-                    min={0.02}
-                    max={1}
-                    step={0.01}
-                    value={draft.opacity}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        opacity: Number(event.target.value),
-                      })
-                    }
-                  />
                 </label>
               </div>
 

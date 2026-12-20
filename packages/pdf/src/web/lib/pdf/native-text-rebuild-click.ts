@@ -23,6 +23,9 @@ export type PdfNativeTextRebuildClickActivate = (
   /** The kept click was the first of a double click: open with the caret,
    * as a double click on a ready box does, not as a block. */
   repeated: boolean,
+  /** Told what became of an activation this call took (`confirms`): false
+   * when the window turned it down for the moment without a word. */
+  settled: (opened: boolean) => void,
 ) => boolean;
 
 /** Cancels the kept click; `repeat` records the second press of the same
@@ -33,6 +36,11 @@ export type PdfNativeTextRebuildClickHandle = (() => void) & { repeat: () => voi
  * the same double click -- not a newer gesture. */
 const REPEAT_WINDOW_MS = 500;
 const REPEAT_DISTANCE_PX = 8;
+/** The pause before a click turned down for the moment is tried again, by
+ * how often it has been, and how long past its deadline an activation still
+ * under way is waited for. */
+const REFUSED_PAUSES_MS = [250, 500, 1_000, 2_000];
+const IN_FLIGHT_GRACE_MS = 15_000;
 
 let pressOrder = 0;
 
@@ -148,6 +156,12 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
    * own `repeat` cannot hear it (pdfNativeTextPressRepeatsClick). Read when
    * the box is activated. */
   pressedAgain?: () => boolean;
+  
+
+
+
+
+  confirms?: boolean;
 }>): PdfNativeTextRebuildClickHandle {
   const findPage = () => input.root.querySelector<HTMLElement>(`.pdf-viewer__page[data-page-number="${input.pageNumber}"]`);
   const page = findPage();
@@ -160,6 +174,10 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
   const fraction = { x: (input.clientX - rect.left) / rect.width, y: (input.clientY - rect.top) / rect.height };
   let frame = 0;
   let done = false;
+  let inFlight = false;
+  let overdue = false;
+  let refusals = 0;
+  let notBefore = 0;
   // The click is kept, and says so: the box under it is shown selected at
   // once, in the layer that is still on the page. Until the rebuilt layer
   // answered, nothing did for most of a second after a save landed.
@@ -180,6 +198,7 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
     observer?.disconnect();
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(timer);
+    clearTimeout(grace);
     clearTimeout(poll);
     document.removeEventListener("pointerdown", supersede, true);
     // The activation marks the box it opens; a box left in the old layer,
@@ -190,7 +209,7 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
   let activated: HTMLElement | null = null;
   const attempt = () => {
     frame = 0;
-    if (done) return;
+    if (done || inFlight || Date.now() < notBefore) return;
     if (input.isSuperseded?.()) { finish("superseded"); return; }
     const current = findPage();
     const hit = current ? findPdfNativeTextBoxAtPagePoint(current, fraction) : null;
@@ -199,7 +218,30 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
     // gone -- Home did nothing and the words typed went after the line's
     
     if (!repeated && input.pressedAgain?.()) repeated = true;
-    if (hit && input.activate(hit.span, hit.point, repeated)) { activated = hit.span; finish("activated"); return; }
+    if (hit) {
+      let told = false;
+      const settled = (opened: boolean) => {
+        if (told || done || !input.confirms) return;
+        told = true;
+        inFlight = false;
+        if (opened) { finish("activated"); return; }
+        activated = null;
+        if (overdue) { finish("expired"); return; }
+        const pause = REFUSED_PAUSES_MS[Math.min(refusals, REFUSED_PAUSES_MS.length - 1)];
+        refusals += 1;
+        notBefore = Date.now() + pause;
+        clearTimeout(poll);
+        poll = setTimeout(schedule, pause);
+      };
+      activated = hit.span;
+      inFlight = input.confirms === true;
+      if (input.activate(hit.span, hit.point, repeated, settled)) {
+        if (!input.confirms) finish("activated");
+        return;
+      }
+      activated = null;
+      inFlight = false;
+    }
     // Interactivity can return without a DOM change this observer sees.
     clearTimeout(poll);
     poll = setTimeout(schedule, 100);
@@ -220,7 +262,13 @@ export function queuePdfNativeTextRebuildClick(input: Readonly<{
     }
     finish("superseded");
   };
-  const timer = setTimeout(() => finish("expired"), input.deadlineMs ?? 4000);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    if (!inFlight) { finish("expired"); return; }
+    // Its line is being opened right now: that answer decides.
+    overdue = true;
+    grace = setTimeout(() => finish("expired"), IN_FLIGHT_GRACE_MS);
+  }, input.deadlineMs ?? 4000);
   observer?.observe(input.root, {
     childList: true, subtree: true, attributes: true,
     attributeFilter: ["data-pdf-native-text-editable", "data-pdf-native-text-edit-box"],

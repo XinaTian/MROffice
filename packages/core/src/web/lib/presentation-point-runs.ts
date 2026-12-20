@@ -187,6 +187,7 @@ function styleWithoutLink(style: shared.RunStyle): shared.RunStyle | undefined {
   delete next.href;
   delete next.linkTooltip;
   delete next.linkColor;
+  delete next.keptLink;
   return Object.keys(next).length ? next : undefined;
 }
 
@@ -217,7 +218,7 @@ export function reconcileTextRunsAfterEdit(
   
   const breakAt = options?.newParagraphEndsLink ? delta.inserted.indexOf("\n") : -1;
   const unlinkedStyle =
-    insertedStyle && breakAt >= 0 && insertedStyle.href !== undefined
+    insertedStyle && breakAt >= 0 && (insertedStyle.href !== undefined || insertedStyle.keptLink !== undefined)
       ? styleWithoutLink(insertedStyle)
       : insertedStyle;
   const piece = (text: string, style: shared.RunStyle | undefined) =>

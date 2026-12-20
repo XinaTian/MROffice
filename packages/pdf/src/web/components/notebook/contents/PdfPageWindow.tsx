@@ -27,6 +27,7 @@ import { pdfFormatPreviewAdapter } from "./pdf/pdfFormatPreview";
 import { pdfSaveStallFace, useSaveSurfaceStallReport } from "@mrnote/core/web/lib/save-stall-report.ts";
 import { reportOfficeExperience } from "@mrnote/core/web/lib/office-experience-report.ts";
 import { watchPdfReaderPress } from "../../../lib/pdf/reader-press-since";
+import { pdfOwnVersionReaskStep, type PdfOwnVersionReask } from "../../../lib/pdf/native-own-version-reask";
 import { effectiveTextBoxKind } from "@mrnote/core/web/lib/pdf/text-box-kind.ts";
 import { pdfDevErrorText } from "../../../lib/pdf/dev-error-text";
 import { pdfReaderRefusalReasonText, pdfReaderRefusalText } from "../../../lib/pdf/reader-refusal-text";
@@ -41,6 +42,8 @@ import {
   GUEST_PDF_WORKSPACE_ME,
   ensureGuestPdfLocalApi,
   openGuestPdfWindow,
+  guestHeldKeys,
+  readGuestPdfWork,
   guestPdfDownloadUrl,
   guestPdfPage,
   guestPdfRecoveryStore,
@@ -214,7 +217,8 @@ import { PDF_NATIVE_TEXT_ABANDONED_EVENT, PDF_NATIVE_TEXT_STAGED_TEXT_ATTR, pdfN
 import { createPdfNativeLineModel, pdfNativeLineReadsAsOpened, type PdfNativeLineFrame, type PdfNativeLineModel } from "../../../lib/pdf/native-line-model";
 import { findPdfNativeTextBoxByLineId, markPdfNativeTextLineGoesTo, PDF_NATIVE_TEXT_LINE_ID_ATTR, pdfNativeTextLineIdOf } from "../../../lib/pdf/native-text-line-lineage";
 import { pdfNativeTextReopenTarget } from "../../../lib/pdf/native-text-reopen-target";
-import { normalizeBoxAngle, rotatePointAround } from "@mrnote/core/web/lib/pdf/rotated-box.ts";
+import { clearPdfTurnsAhead, keepPdfTurnsAhead, pdfTurnsToRestore, readPdfTurnsAhead } from "../../../lib/pdf/turns-ahead-store";
+import { boxQuarterTurn, fitTurnedBoxOnPage, normalizeBoxAngle, rotatePointAround, rotatedBoundingBox } from "@mrnote/core/web/lib/pdf/rotated-box.ts";
 import { pdfLoadedTextSurfaceStillCurrent } from "../../../lib/pdf/native-text-loaded-surface";
 import { savePdfTextKeyboardInput, usePdfTextKeyboardInput } from "../../../lib/pdf/text-keyboard-input";
 import { createPdfNativeTextPreparationSlot } from "../../../lib/pdf/native-text-preparation-slot";
@@ -312,7 +316,7 @@ import { pdfNativeEmbeddedImagePaintMatrixMatches, resolvePdfNativeEmbeddedImage
 import { pdfNativeEmbeddedImageReorderHistory } from "../../../lib/pdf/native-embedded-image-reorder-model";
 import { type PdfNativeContentAppendHistorySeed, type PdfNativeContentAppendRequest, type PdfNativeContentAppendPageGeometry, type PdfNativeContentAppendPathContent, type PdfNativeContentAppendSpan } from "../../../lib/pdf/engine/native/content-append-transaction";
 import { MRAI_NATIVE_CONTENT_APPEND_SCHEMA_VERSION } from "../../../lib/pdf/engine/native/vocabulary";
-import { buildPdfNativeContentAppendCommand, createPdfNativeContentAppendOwnershipManifest, pdfNativeContentAppendColorFromHex, pdfNativeContentAppendDisplayPoint, pdfNativeContentAppendDisplayRectMatrix, pdfNativeContentAppendDisplaySize } from "../../../lib/pdf/engine/native/content-append-commands";
+import { buildPdfNativeContentAppendCommand, createPdfNativeContentAppendOwnershipManifest, pdfNativeContentAppendBoxAxes, pdfNativeContentAppendTurnIsPending, pdfNativeContentAppendColorFromHex, pdfNativeContentAppendDisplayPoint, pdfNativeContentAppendDisplayRectMatrix, pdfNativeContentAppendDisplaySize } from "../../../lib/pdf/engine/native/content-append-commands";
 import { pdfNativeContentAppendPathFromShape } from "../../../lib/pdf/native-content-append-shapes";
 import { buildPdfNativePageSplitCommand, createPdfNativePageSplitOwnershipManifest } from "../../../lib/pdf/engine/native/page-split-commands";
 import { MRAI_NATIVE_PAGE_BACKGROUND_SCHEMA_VERSION, MRAI_NATIVE_PAGE_SPLIT_KIND, MRAI_NATIVE_PAGE_SPLIT_REFUSALS, MRAI_NATIVE_PAGE_SPLIT_SCHEMA_VERSION } from "../../../lib/pdf/engine/native/vocabulary";
@@ -438,7 +442,7 @@ import type {
 } from "../../../lib/pdf/engine/native/invisible-text-rule";
 import { fetchVerifiedPdfComplexScriptFont, fetchVerifiedPdfUnicodeFallbackFont } from "../../../lib/pdf/unicode-font-asset";
 import { pdfTextNeedsShaping, requestPdfTextShaping } from "../../../lib/pdf/text-shaping-client";
-import { pdfNativeDraftTextRuns } from "../../../lib/pdf/native-draft-runs";
+import { pdfNativeDraftBoxRules, pdfNativeDraftTextRuns, pdfNativeHandedOverBoxLayout } from "../../../lib/pdf/native-draft-runs";
 import { OfficeTaskPaneDockSlot } from "@mrnote/core/web/components/office-ribbon/OfficeTaskPaneDockSlot.tsx";
 import { pdfSymbolDialogLabels } from "./pdf/pdfSymbolDialogLabels";
 import { usePdfTaskPaneDocks } from "./pdf/pdfTaskPaneDock";
@@ -1005,8 +1009,9 @@ import { pdfTextHasRightToLeftRun } from "../../../lib/pdf/engine/native/reader-
 import { boxCarriedWith, carriedFractionBox, pdfLinksCarriedWith, pdfLinksFollowingText, pdfLinksFollowTextOnEditPath, textRulesOf, type PageFractionBox, type PdfAffine } from "../../../lib/pdf/carry-links";
 import { previousNativeTextTurn } from "../../../lib/pdf/previous-text-turn";
 import { movedRunSelection, relocatedRunSelectionOn } from "../../../lib/pdf/moved-run-selection";
+import { MRAI_NATIVE_MAX_XREF_SECTIONS } from "@mrnote/core/web/lib/pdf/engine/native/xref-section-limit.ts";
 import { grownLineSelectionOn, mergePdfPeerLineWords, pdfPeerLineDraftWords, pdfPeerMergeOptions } from "@mrnote/core/web/lib/pdf/peer-line-merge.ts";
-import { clearPdfPeerLetGoNotice, keepPdfPeerLetGoNotice, readPdfPeerLetGoNotice, type PdfPeerLetGoNotice } from "../../../lib/pdf/peer-let-go-notice";
+import { clearPdfPeerLetGoNotice, joinPdfLetGoWords, keepPdfPeerLetGoNotice, readPdfPeerLetGoNotice, type PdfPeerLetGoNotice } from "../../../lib/pdf/peer-let-go-notice";
 import { nativeParagraphEditBoxes, nativeParagraphEditBoxesOfTextContent, pdfJsEmptyLineEndItemIndexes, type PdfNativeParagraphEditBox } from "../../../lib/pdf/native-paragraph-edit-boxes";
 import { nativeListTextItemEvidence } from "./pdf/viewer/nativeTextEditBoxPresentation";
 import { jpegExifOrientation } from "../../../lib/pdf/jpeg-orientation";
@@ -1578,6 +1583,43 @@ async function readPdfNativeGrownLineSelection(bytes: Uint8Array, sourceSha256: 
 }
 
 /**
+ * Whether nothing reads on `bytes` where the selection's items read: no item
+ * of the page with a letter in it on an item's baseline (2 pt) across any of
+ * its width. The work of a delete of those items is then already there --
+ * the window's own save of it, whose answer it never had, or another
+ * window's delete of the same line. False when it cannot be read.
+ */
+async function pdfNativeTextPlaceIsEmptyOn(bytes: Uint8Array, selection: PdfNativeListTextSelectionEvidence): Promise<boolean> {
+  const wanted = (selection.items?.length ? selection.items : [selection.item]).flatMap((item) => {
+    const x = Number(item.transform?.[4]), y = Number(item.transform?.[5]), width = Number(item.width);
+    return Number.isFinite(x) && Number.isFinite(y) && item.str.trim()
+      ? [{ x, y, right: x + (Number.isFinite(width) && width > 0 ? width : 1) }] : [];
+  });
+  if (!wanted.length) return false;
+  const pdfjs = await loadCompatiblePdfJs();
+  const task = pdfjs.getDocument({ data: Uint8Array.from(bytes), ...PDF_JS_DOCUMENT_ASSETS });
+  try {
+    const documentProxy = await task.promise;
+    try {
+      const page = await documentProxy.getPage(selection.pageNumber);
+      const content = await page.getTextContent();
+      for (const entry of content.items) {
+        if (!("str" in entry) || !entry.str.trim()) continue;
+        const x = Number(entry.transform[4]), y = Number(entry.transform[5]), right = x + Math.max(0, Number(entry.width) || 0);
+        if (wanted.some((item) => Math.abs(item.y - y) <= 2 && x < item.right - 0.5 && right > item.x + 0.5)) return false;
+      }
+      return true;
+    } finally {
+      await documentProxy.destroy().catch(() => {});
+    }
+  } catch {
+    return false;
+  } finally {
+    await task.destroy().catch(() => {});
+  }
+}
+
+/**
  * One show of the page found again on other bytes as the reader's own item
  * (pdfNativeReaderItemSelectionOn): a line inside a paragraph, which no box
  * of the page stands for on its own (relocatePdfNativeTextSelection reads
@@ -1726,6 +1768,12 @@ async function planNativeTextMoveLanding(input: Readonly<{
       sourceBytes: input.sourceBytes, selection: input.selection, transform }) });
   }
 }
+
+/** A format key pressed on a new box's words while its stand-in held them
+ * (beginCreatedTextHandoff), over the letters `start`..`end`. */
+type StandInFormatPress = Readonly<{ control: "bold" | "italic" | "underline"; start: number; end: number }>;
+const STAND_IN_FORMAT_KEYS: Readonly<Record<string, StandInFormatPress["control"] | undefined>> =
+  Object.freeze({ b: "bold", i: "italic", u: "underline" });
 
 /** Whether a paragraph format names a face the PDF does not hold yet. */
 /**
@@ -2551,6 +2599,8 @@ function pdfNativeBoxKeepsItsShows(proof: Readonly<{ evidence: Readonly<{ select
     pdfSourceShowsStandApart(proof.sourceAppearance!));
 }
 
+/** The longest a visitor's sign-up waits for the line they just typed. */
+const GUEST_WORK_FINISH_MS = 10_000;
 /** A visitor's notebook keeps what its PDF window uploads in this browser
  * (pdf/window/guestHost); every other notebook's goes to the server. */
 const uploadNotebookFile: typeof uploadSharedNotebookFile = (notebookId, file, options) =>
@@ -3053,6 +3103,10 @@ export default function PdfPageWindow({
   const nativeAuthorRecoveredBytesRef = useRef<Uint8Array | null>(null);
   type WorkingDocument = Awaited<ReturnType<typeof createPdfWorkingDocument>>;
   const nativeWorkingDocumentRef = useRef<WorkingDocument | null>(null);
+  /** The page (by id) this window has held a working copy of -- an edit made
+   * here: its open-time chain consolidation is past, whatever the copy's
+   * state now (retired after a save, the Undo history emptied). */
+  const nativeWorkingEverOpenedForRef = useRef<string | null>(null);
   // Development probes read each window's working copy (what its page shows
   // before it is saved) to check a write against the page.
   useEffect(() => {
@@ -3511,6 +3565,8 @@ export default function PdfPageWindow({
    * the words it read, and when. A finish of that same line left behind the
    * conversion finds the line gone; its words are the box's, and are not
    * kept to be typed into the line again should it come back (an Undo). */
+  /** The Backspace or Delete kept for a box pressed once and not open yet (see where a line is opened on the copy). */
+  const nativeBlockDeleteKeepRef = useRef<{ asked: boolean; done: boolean; stop: () => void } | null>(null);
   const nativeLineBecameBoxRef = useRef<Readonly<{ pageNumber: number; words: string; at: number }> | null>(null);
   /** The line and words the last preview found to need the substitute face. */
   const nativePreviewNeedsSubstituteRef = useRef<string | null>(null);
@@ -4060,8 +4116,17 @@ export default function PdfPageWindow({
 
 
   const nativeListTextEditorSinceRef = useRef(0);
+  
+
+
+
+
+
+
+  const nativeListTextEditorCommittedRef = useRef(false);
   const noteNativeLineOpenBegun = () => {
     nativeListTextEditorSinceRef.current = Date.now();
+    nativeListTextEditorCommittedRef.current = false;
     markPdfTextLatency("open.local-begin");
   };
   const handleNativeListTextEditorControllerChange = useCallback(
@@ -7980,6 +8045,56 @@ export default function PdfPageWindow({
   useEffect(() => {
     if (autosave.page && !autosave.loading && keptRecordsMayBeRead) restoreKeptHeldTextBoxes(autosave.page);
   }, [autosave.loading, autosave.page, keptRecordsMayBeRead, restoreKeptHeldTextBoxes]);
+  /** A visitor's work on this PDF, read when they go to sign up and as the
+   * window closes: the working copy's bytes hold the native edits, so the
+   * records beside them wait for no queue (a line's box has no delete left). */
+  const readGuestWorkRef = useRef<() => ReturnType<typeof readGuestPdfWork>>(() => null);
+  readGuestWorkRef.current = () => {
+    const working = nativeWorkingDocumentRef.current;
+    let editedBytes: Uint8Array | null = null;
+    try {
+      editedBytes = working?.getSnapshot().pendingOperationIds.length ? working.copyBytes() : null;
+    } catch (error) {
+      console.error("[pdf-guest] the edited file could not be read", error);
+    }
+    const saved = (livePageRef.current?.content_json ?? {}) as Record<string, unknown>;
+    const held = heldContentRef.current;
+    const boxes = textBoxEditsRef.current;
+    const created = unsavedCreatedPdfTextBoxEdits(boxes, getTextBoxEdits(saved))
+      .filter((edit) => edit.created && !edit.deleted).map((edit) => ({ edit, deleteIds: [] }));
+    const layouts = [...heldTextBoxLayoutsRef.current].filter(([, layout]) => boxes.includes(layout.nextEdit))
+      .map(([key, layout]) => ({ key, next: layout.nextEdit, previous: layout.previous }));
+    const heldKeys = held?.pageId === pageId && held.keys.size
+      ? guestHeldKeys(pdfHeldContentDelta(held.base ?? saved, held.content, held.keys)) : {};
+    return readGuestPdfWork(pageId, {
+      editedBytes,
+      heldContent: Object.keys(heldKeys).length
+        ? JSON.stringify({ v: 2, baseVersion: 1, keys: heldKeys,
+          actions: [...heldWriteActionsRef.current], createdRows: [...heldCreatedRowsRef.current] })
+        : null,
+      heldBoxes: created.length || layouts.length ? JSON.stringify({ v: 1, created, layouts }) : null,
+    });
+  };
+  useLayoutEffect(() => {
+    const tell = guestRef.current?.onWorkReader;
+    if (!tell) return undefined;
+    tell({
+      read: () => readGuestWorkRef.current(),
+      finish: async () => {
+        // left as by a press elsewhere on the page, then waited for into the
+        // working copy (a draft its writer refuses stays in its box, with why)
+        const editor = nativeListTextEditorControllerRef.current;
+        if (editor?.readDraft().dirty) editor.leave?.();
+        for (const until = Date.now() + GUEST_WORK_FINISH_MS; Date.now() < until && mountedRef.current;) {
+          await new Promise((resolve) => window.setTimeout(resolve, 60));
+          const open = nativeListTextEditorControllerRef.current?.readDraft();
+          if (!nativeWorkingEditsPreparingRef.current && !nativeWorkingStagingRef.current &&
+            (!open?.dirty || open.commitBlockedReason)) break;
+        }
+      },
+    });
+    return () => tell(null);
+  }, []);
   useEffect(() => {
     const awaiting = heldBoxesAwaitingQueueRef.current;
     if (!awaiting.length || !nativeWorkingSnapshot || nativeWorkingSnapshot.pageId !== pageId) return;
@@ -10938,8 +11053,15 @@ export default function PdfPageWindow({
         sourceSha256: input.sourceSha256, ...(input.sameContent ? { sameContent: true } : {}),
         // (A line of its own is a box of the page; a show inside a
         // paragraph is one reader item.)
+        // (A box of several lines is found only when asked for with its
+        // lines, each reading the same words at the same place: asked
+        // without, the delete of every such box queued behind a version
+        // the server rewrote was "not found again" and let go, the block
+        // back on the page under 「同一内容已被另一个窗口先修改」 --
+        
         find: async (selection) =>
-          await relocatePdfNativeTextSelection(input.sourceBytes, input.sourceSha256, selection) ??
+          await relocatePdfNativeTextSelection(input.sourceBytes, input.sourceSha256, selection,
+            selection.items?.length ? { items: true } : undefined) ??
           await relocatePdfNativeReaderItemSelection(input.sourceBytes, input.sourceSha256, selection),
         prove: (selection) => nativePlannersRef.current.proveMraiNativeListTextSelection({
           sourceBytes: input.sourceBytes, selection }),
@@ -10957,7 +11079,44 @@ export default function PdfPageWindow({
           status: deleted.status }));
       }
       if (deleted.status === "not-found") {
-        throw new PdfWorkingUnplannableError("The deleted text was not found again on the saved version.");
+        // Nothing reads there any more: the saved version holds the delete's
+        // work already -- this window's own save of it, landed while the
+        // window had no answer (working.landed-elsewhere), or another
+        // window's delete of the same line. It goes with nothing said. It
+        // was let go as a conflict: 「同一内容已被另一个窗口先修改」 in a
+        // window working alone, the queue held behind it and the next ten
+        
+        // deleted as fast as they can be pressed).
+        const selectionOfDelete = ((command as { payload?: { selection?: { textSelection?: unknown } } }).payload?.selection
+          ?.textSelection ?? null) as PdfNativeListTextSelectionEvidence | null;
+        const gone = selectionOfDelete?.item ? await pdfNativeTextPlaceIsEmptyOn(input.sourceBytes, selectionOfDelete) : false;
+        markPdfTextLatency("working.delete-not-found", { gone, why: deleted.why ?? null, sameContent: Boolean(input.sameContent),
+          chars: selectionOfDelete?.item?.str?.length ?? null, items: selectionOfDelete?.items?.length ?? 1,
+          ...(deleted.detail ? { detail: deleted.detail } : {}) });
+        // The delete of a line this window made a box of, the line changed in
+        // the other window meanwhile (a word put in it): the same line, found
+        // by its place, keeps both windows' words as its draft on the saved
+        // version -- the conflict a line edit records (rw0299, rw0563) -- and
+        // the box is not put back (keepWordsOfNativeEditsLetGo). Let go with
+        // no conflict, the box came back unsaved with the other window's word
+        // missing, over that window's line (its Save would have deleted it),
+        // a reload took it, and the word typed reached no file (walk rx0707,
+        
+        const convertedFrom = nativeConvertedBoxesStagedRef.current.get(input.id);
+        if (!gone && convertedFrom?.line && typeof convertedFrom.box.text === "string") {
+          const lineSelection = convertedFrom.line.selection;
+          const grown = await readPdfNativeGrownLineSelection(input.sourceBytes, input.sourceSha256, lineSelection)
+            .catch(() => null);
+          if (grown) {
+            const base = pdfNativeListTextTargetText(lineSelection);
+            const ours = convertedFrom.box.text.replace(/\s+/g, " ").trim();
+            const merge = mergePdfPeerLineWords(base, grown.text, ours);
+            nativeWorkingLineConflictsRef.current.set(input.id, Object.freeze({ selection: grown.selection,
+              words: merge?.text ?? pdfPeerLineDraftWords(base, grown.text, ours) }));
+            markPdfTextLatency("working.box-line-conflict", { merged: Boolean(merge) });
+          }
+        }
+        throw new PdfWorkingUnplannableError("The deleted text was not found again on the saved version.", gone);
       }
       if (deleted.status === "stood") {
         command = { ...command, ...head, payload: deleted.payload } as unknown as PdfEngineCommand;
@@ -11307,7 +11466,8 @@ export default function PdfPageWindow({
       // Edits this tab held across a reload that could not be planned again
       // on the page: said, where the page silently read saved without them.
       onRecoveryLetGo: ({ operations, reason, edits }) => {
-        markPdfTextLatency("working.restore-let-go", { operations, reason: reason.slice(0, 80) });
+        markPdfTextLatency("working.restore-let-go", { operations, reason: reason.slice(0, 80),
+          typed: edits.filter((edit) => edit.text).length });
         reportOfficeExperience("pdf_long_way", { pageId: boundPage, pageType: "pdf", code: "recovery-let-go" });
         // What was typed on a line is kept as that line's draft on the page
         // now shown: the line reopens with it.
@@ -11410,8 +11570,12 @@ export default function PdfPageWindow({
       // A typed line found again, by its words and where they start, on a
       // version another window saved (its change elsewhere on the page moves
       // the page's item numbers).
-      relocateTextSelection: ({ sourceBytes, sourceSha256, selection }) =>
-        relocatePdfNativeTextSelection(sourceBytes, sourceSha256, selection, { items: true }),
+      // (Or the reader's one item with its words at its place, where the
+      // reader groups the line otherwise on those bytes: as a line edit
+      // planned as a recipe is found, prepareEngineRecipe below.)
+      relocateTextSelection: async ({ sourceBytes, sourceSha256, selection }) =>
+        await relocatePdfNativeTextSelection(sourceBytes, sourceSha256, selection, { items: true }) ??
+        await relocatePdfNativeReaderItemSelection(sourceBytes, sourceSha256, selection),
       // A typed line whose words the other window changed too: found by its
       // place, both windows' words kept when they changed different ones, as
       // for a line edit planned as a recipe (prepareEngineRecipe, below).
@@ -11453,6 +11617,24 @@ export default function PdfPageWindow({
       },
       // A row edit is the server's plan, made again (never the same bytes).
       recipeReplannable: (recipe) => Boolean((recipe.command as { rowPlan?: unknown } | null)?.rowPlan),
+      // An edit queued behind a save the server rewrote as one section
+      // stands on the rewritten file by the objects it wrote, byte for byte
+      // (the rewrite keeps every object under its number). Planned again
+      // there, a delete of a box of several lines was "not found again" and
+      // let go -- 15 and 8 of 87 blocks deleted in a row under a slow save
+      
+      // behind it to be read on a page that had not lost the box. (An edit
+      // the server planned for the page's rows is bound to the bytes it
+      // planned: planned again, as before.)
+      rebaseRevision: async ({ id, heldBaseLength, heldCandidate, savedBytes }) => {
+        if (nativeRowBoundRowsRef.current.has(id)) return null;
+        const startedAt = performance.now();
+        const stood = await nativePlannersRef.current.rebaseMraiNativeRevision(heldBaseLength, heldCandidate, savedBytes)
+          .catch(() => null);
+        markPdfTextLatency("working.revision-stood", { stood: Boolean(stood), ms: Math.round(performance.now() - startedAt),
+          appended: heldCandidate.length - heldBaseLength });
+        return stood;
+      },
       prepareEngineRecipe: input => {
         // A bookmark held across a reload: the pane shows its tree again.
         const payload = (input.recipe.command as { payload?: { operation?: unknown; managedTree?: unknown } } | null)?.payload;
@@ -11480,6 +11662,7 @@ export default function PdfPageWindow({
       document.dispose();throw new Error("The PDF working owner changed while opening.");
     }
     nativeWorkingDocumentRef.current = document;
+    nativeWorkingEverOpenedForRef.current = livePageIdRef.current;
     void pdfNativeChainSaveTaken(boundPage).then((taken) => { nativeChainSaveTakenRef.current = taken; });
     nativeWorkingSavedRuntimeRef.current = savedRuntime;
     const refresh = () => {
@@ -11597,7 +11780,12 @@ export default function PdfPageWindow({
   const dropRefusedNativeWorkingQueueRef = useRef<(refusal: Readonly<{
     transactionId: string;
     message: string;
+    /** The server's reason (readPdfNativeServerRefusal), where one was read. */
+    code?: string;
   }>) => void>(() => undefined);
+  /** Records refused only for the file they stood on and planned again on the
+   * page's newer one: once each (a second such refusal is let go). */
+  const nativeStaleRefusalRebasedRef = useRef(new Set<string>());
   /** The boxes lines became, staged on the working copy as page text with
    * their line's delete (convertLineToCreatedBox), by each record of that
    * action, with the line each replaces. Staged, a box is no longer in the
@@ -15061,7 +15249,7 @@ export default function PdfPageWindow({
   /** The line a window's own saved version was asked for on while that
    * version was still being read in: said once, re-asked a bounded number
    * of times (see the open path). */
-  const nativeTextOwnVersionReaskRef = useRef<{ key: string; count: number; since: number } | null>(null);
+  const nativeTextOwnVersionReaskRef = useRef<PdfOwnVersionReask | null>(null);
   nativeSourceDiagnosticRef.current = () => {
     try {
       const reader = nativeTextViewerSourceGenerationRef.current;
@@ -17249,6 +17437,13 @@ export default function PdfPageWindow({
     const patchback = runtime.patchback;
     if (!savedPage || savedPage.id !== pageId || !Number.isSafeInteger(savedVersion) || savedVersion < 1 ||
       !patchback || nativeListTextAcceptedRuntimeRef.current !== null ||
+      // Not after an edit made here: the window is no longer opening. With
+      // its copy retired after a save and its history empty it read as
+      // freshly opened, and rewrote the chain mid-session -- the write lease
+      // held 16 s, the next edit's save failing behind it, an Undo refused
+      
+      // opened on the bytes before the rewrite and its word refused (rx0487).
+      nativeWorkingEverOpenedForRef.current === savedPage.id ||
       !pageWritable.known || !pageWritable.writable ||
       !workspaceWritable || autosave.isDirty || autosave.isSaving || autosave.isCachedPreview ||
       autosave.isLocalAuthorityPending || nativeReceiptJournalSnapshot.length !== 0 ||
@@ -19138,6 +19333,10 @@ export default function PdfPageWindow({
     ): Promise<PdfNativeTextEditActivationOutcome> => {
       const transientRefusal = (): PdfNativeTextEditActivationOutcome =>
         Object.freeze({ status: "transient-refusal" });
+      // Turned down for the moment, with nothing said here and the press
+      // kept nowhere: the reader keeps it and tries the line again.
+      const passingRefusal = (): PdfNativeTextEditActivationOutcome =>
+        Object.freeze({ status: "transient-refusal", passing: true });
       const unsupported = (reason?: string): PdfNativeTextEditActivationOutcome =>
         Object.freeze({ status: "unsupported", ...(reason ? { reason } : {}) });
       // A line still saving in the background holds the page's write: a box
@@ -19145,7 +19344,7 @@ export default function PdfPageWindow({
       // moment the save settles, instead of being refused.
       const backgroundSave = nativeTextBackgroundSaveRef.current;
       if (backgroundSave && backgroundSave.pending > 0) {
-        if (prepareOnly || !trigger?.isConnected) return transientRefusal();
+        if (prepareOnly || !trigger?.isConnected) return passingRefusal();
         const box = trigger.getBoundingClientRect();
         const pageBox = trigger.closest<HTMLElement>(".pdf-viewer__page")?.getBoundingClientRect();
         const caret = activation?.caretPoint;
@@ -19263,7 +19462,8 @@ export default function PdfPageWindow({
         };
         if (settle && !backgroundSave.enqueue(resume)) resume(true);
         markPdfTextLatency("open.queued-behind-save", { optimistic: queued !== null });
-        return queued ? Object.freeze({ status: "accepted", trigger, selection: selectionOverride! }) : transientRefusal();
+        return queued ? Object.freeze({ status: "accepted", trigger, selection: selectionOverride! })
+          : settle ? transientRefusal() : passingRefusal();
       }
       const rawSelection =
         selectionOverride ?? nativeListTextHostRef.current?.selection ?? null;
@@ -19295,7 +19495,9 @@ export default function PdfPageWindow({
         nativeListTextPreflightBusyRef.current ||
         false
       ) {
-        return transientRefusal();
+        markPdfTextLatency("open.refused-passing", { why: !selection ? "selection"
+          : nativeListTextPreflightBusyRef.current ? "preflight" : "mutation" });
+        return passingRefusal();
       }
 
       const readAuthenticatedTrigger = (
@@ -19361,7 +19563,7 @@ export default function PdfPageWindow({
           selection: activeLease.selection,
         });
       }
-      if (activeLease && !activeController) return transientRefusal();
+      if (activeLease && !activeController) return passingRefusal();
       if (activeController?.readDraft().composing) {
         toast({
           title: t("pdf.pageWindow.finishCurrentInputMethodComposition"),
@@ -19462,36 +19664,53 @@ export default function PdfPageWindow({
             x: (lineBox.left + Math.min(8, lineBox.width / 2) - pageBox.left) / pageBox.width,
             y: (lineBox.top + lineBox.height / 2 - pageBox.top) / pageBox.height,
           });
-          // Said once per line and version, and asked again a bounded
-          // number of times: each re-ask is a click of the reader's own,
-          // and refused again it used to say so again and schedule the
-          // next, every four seconds for as long as the version stayed out
+          // Said once per line and version, and asked again by one asking
+          // at a time (lib/pdf/native-own-version-reask): each re-ask is a
+          // click of the reader's own, and refused again it used to say so
+          // again and schedule the next, every four seconds for as long as
           
-          // from the server (its ticket may have failed), and the reader's
-          // next press starts over.
           const reaskKey = `${ownVersion?.outputSha256 ?? ""}:${selection.pageNumber}:${Math.round(lineAt.y * 1000)}`;
           const reask = nativeTextOwnVersionReaskRef.current;
-          const sameLine = reask?.key === reaskKey && Date.now() - reask.since < 60_000;
-          const count = sameLine ? reask.count + 1 : 1;
-          nativeTextOwnVersionReaskRef.current = { key: reaskKey, count, since: sameLine ? reask.since : Date.now() };
-          if (count === 1) {
-            markPdfTextLatency("open.reasked-own-version");
-            toast({ title: t("pdf.pageWindow.savedVersionReadingIn") });
-          }
-          if (count <= 5) {
+          const now = Date.now();
+          const next = pdfOwnVersionReaskStep(reask, reaskKey, now);
+          if (next.step === "start") {
             // (The line the reader presses meanwhile is the one they want.)
-            const superseded = rootRef.current ? watchPdfReaderPress(rootRef.current, 130_000) : undefined;
+            const pressed = rootRef.current ? watchPdfReaderPress(rootRef.current, 130_000) : () => false;
+            const asking: PdfOwnVersionReask = { key: reaskKey, since: now, saidAt: next.say ? now : reask?.saidAt ?? now,
+              refetched: false, over: false, superseded: pressed };
+            nativeTextOwnVersionReaskRef.current = asking;
+            markPdfTextLatency("open.reasked-own-version", { say: next.say });
+            if (next.say) toast({ title: t("pdf.pageWindow.savedVersionReadingIn") });
             window.setTimeout(() => reopenNativeTextLineAtRef.current(selection.pageNumber, lineAt,
-              () => !nativeListTextEditorControllerRef.current, { superseded }), 4_000);
-          } else {
-            markPdfTextLatency("open.reasked-own-version:gave-up", { count });
+              () => !asking.over && !nativeListTextEditorControllerRef.current,
+              { superseded: () => asking.over || pressed() }), 4_000);
+          } else if (next.step !== "wait" && reask) {
+            markPdfTextLatency(next.step === "refetch" ? "open.reasked-own-version:refetch" : "open.reasked-own-version:gave-up",
+              { ms: now - reask.since });
             if (process.env.NODE_ENV !== "production") {
               console.debug("[pdf-text] own version not read in", JSON.stringify(nativeSourceDiagnosticRef.current()));
             }
-            nativeTextOwnVersionReaskRef.current = null;
-            retryNativePdfVersionPreviewRef.current();
+            if (next.step === "refetch") {
+              reask.refetched = true;
+              retryNativePdfVersionPreviewRef.current();
+            } else {
+              reask.over = true;
+              toast({ title: t("pdf.viewer.lineOpenAfterSaveTimedOut") });
+            }
           }
           return transientRefusal();
+        }
+        // The journal names a write the server has not confirmed yet (the
+        // page opened again while its own save was in flight): a moment too.
+        // It was answered 「此 PDF 版本当前不能直接编辑原文字」 for good, and the line
+        
+        // refused is no passing state and is said.
+        if (entryReason === "history-unavailable" && !prepareOnly && !nativePdfStructuralOriginalPreviewRef.current &&
+          (!nativeListPageSnapshotRef.current || readPdfPatchbackReceiptSnapshot(nativeListPageSnapshotRef.current)?.status !== "failed") &&
+          readCurrentPdfNativeListTextReplayAuthority({ collection: pdfNativeTransactionsRef.current,
+            patchback: nativeListTextRuntimeRef.current.patchback, renderedSourceSha256: selection.sourceSha256 }).state === "pending") {
+          markPdfTextLatency("open.refused-passing", { why: "own-write" });
+          return passingRefusal();
         }
         // Pages deleted, moved or added: a limit of the page, said plainly.
         if (!prepareOnly) toast({title:sourceEntryMessage(entryReason),
@@ -19517,7 +19736,7 @@ export default function PdfPageWindow({
       };
       const preparationParts = readPreparationParts();
       const preparationKey = readPreparationKey();
-      if (!preparationKey) return transientRefusal();
+      if (!preparationKey) return passingRefusal();
       const preparationController = new AbortController();
       let deterministicItemRefusal = false;
       // The last save still being verified (its journal's recovery, its
@@ -20162,7 +20381,8 @@ export default function PdfPageWindow({
       // A stale opening that could not be reopened: the real reason when the
       // page can no longer be written, and the typed draft kept for the line
       // (a second finish closes it, as a failed proof does).
-      const failStaleOpening = () => {
+      // True where it was let go without a word: the viewer keeps the press.
+      const failStaleOpening = (): boolean => {
         const blocked = readNativeTextPageWriteBlockedReason();
         // Nothing typed and the page still writable: the line just opens
         // again on the bytes now shown (the viewer keeps the click), and a
@@ -20174,7 +20394,7 @@ export default function PdfPageWindow({
           if (!draft?.dirty) {
             markPdfTextLatency("open.stale-dropped", { local: localOpening });
             if (localOpening && nativeTextEditSessionRef.current?.isActive()) closeNativeListTextDialogRef.current();
-            return;
+            return true;
           }
         }
         const message = blocked ?? t("pdf.pageWindow.sourcePermissionChangedDraftNot");
@@ -20186,6 +20406,7 @@ export default function PdfPageWindow({
           setNativeListTextPreparationFailed(true);
           nativeTextEditSessionRef.current.fail(message);
         }
+        return false;
       };
       let provisionalOriginalText: string | null = null;
       let localSessionKey: string | null = null;
@@ -20214,6 +20435,7 @@ export default function PdfPageWindow({
             lineText: pdfNativeListTextTargetText(selection) });
           nativeTextFailedOpeningRef.current = null;
           nativeListTextInitialDraftRef.current = retainedDraft;
+          markPdfTextLatency("draft.read-proven", { found: retainedDraft !== null });
           setNativeListTextPreparationFailed(false);
           provisionalOriginalText = nativeListTextInitialLayoutRef.current?.box.text ?? selection.item.str;
           const sessionKey = `${pdfNativeListTextTargetKey(selection)}:${selection.sourceSha256}:${selection.selectionRevision}`;
@@ -20353,7 +20575,7 @@ export default function PdfPageWindow({
         let prepared = await entry.promise;
         if (entry.controller.signal.aborted || readPreparationKey() !== preparationKey || readNativeTextPageWriteBlockedReason()) {
           disposePreparedTextActivation(prepared);
-          if (!reopenStaleOpening()) failStaleOpening();
+          if (!reopenStaleOpening() && failStaleOpening()) return passingRefusal();
           return transientRefusal();
         }
         if (activeLease && activeController) {
@@ -20519,7 +20741,9 @@ export default function PdfPageWindow({
           // Left stale, a provisional box used to stay open with no proof
           // ever to come (or with a wrong reason), and only leaving the line
           // and clicking it again got the reader back in.
-          if (!reopenStaleOpening() && localOpening) failStaleOpening();
+          // (Aborted with no line shown yet: someone let it go on purpose.)
+          if (!reopenStaleOpening() &&
+            (localOpening ? failStaleOpening() : !entry.controller.signal.aborted)) return passingRefusal();
           return transientRefusal();
         }
         const said =
@@ -21324,7 +21548,15 @@ export default function PdfPageWindow({
     }
     // The line whose opening failed, or the line that is open: a draft that
     // cannot be written is kept for either when the reader moves on.
-    const open = nativeListTextDialogLeaseRef.current?.selection ?? null;
+    // (An editor opened on the working copy, or queued ahead of its proof,
+    // has no lease: its line is the working selection's, or the draft's.
+    // Read from the lease alone, such a line had no opening here and its
+    
+    // a line whose write was blocked, "q44pbc" gone and nothing said.)
+    const open = nativeListTextDialogLeaseRef.current?.selection ?? nativeWorkingSelectionRef.current?.selection ??
+      nativeListTextDraftSelectionRef.current ?? null;
+    markPdfTextLatency("draft.retain", { failedOpening: Boolean(nativeTextFailedOpeningRef.current),
+      lease: Boolean(nativeListTextDialogLeaseRef.current), line: Boolean(open), chars: text.length });
     const opening = nativeTextFailedOpeningRef.current ?? (open ? {
       pageId: nativeListTextRuntimeRef.current.pageId,
       lineKey: pdfNativeListTextTargetKey(open), sourceSha256: open.sourceSha256,
@@ -21497,10 +21729,21 @@ export default function PdfPageWindow({
     // come before the stage marked the box: native-text-continuation).
     if (stagedText !== null && !aligned) trigger.setAttribute(PDF_NATIVE_TEXT_STAGED_TEXT_ATTR, stagedText);
     nativeListTextInitialCaretOffsetRef.current = activation.caretOffset ?? null;
+    // Words typed into this line that no write would take, kept as its draft:
+    // in the box from its first moment, as in one opened with the proof at
+    // hand. The box is kept open when the proof comes, so a draft not in it
+    // then was never shown -- and was let go as taken.
+    const keptDraft = stored || aligned || stagedText !== null ? null
+      : readRetainedPdfNativeTextDraft({ pageId: nativeListTextRuntimeRef.current.pageId, lineKey: stagedKey,
+        sourceSha256: selection.sourceSha256, lineText: pdfNativeListTextTargetText(selection) });
+    if (keptDraft !== null) nativeListTextInitialDraftRef.current = keptDraft;
+    markPdfTextLatency("draft.read-local", { found: keptDraft !== null,
+      skipped: stored ? "stored" : aligned ? "aligned" : stagedText !== null ? "staged" : null });
     (noteNativeLineOpenBegun(), nativeTextEditSessionRef.current)?.begin({
       sessionKey: `queued:${pdfNativeListTextTargetKey(selection)}:${selection.sourceSha256}:${selection.selectionRevision}`,
       originalText, initialLayout: nativeListTextInitialLayoutRef.current,
       initialCaretOffset: activation.caretOffset ?? null,
+      ...(keptDraft !== null ? { initialDraftText: keptDraft } : {}),
     });
     setNativeListTextDraftSelection(selection);
     setNativeListTextPendingSelection(selection);
@@ -22024,9 +22267,14 @@ export default function PdfPageWindow({
       let modeBumps = 0;
       let modeBumpedAt = 0;
       const waitFor = (reason: string) => {
-        if (process.env.NODE_ENV !== "production" && (lastWait !== reason || Date.now() - lastWaitLogged > 10_000)) {
+        if (lastWait !== reason || Date.now() - lastWaitLogged > 10_000) {
           lastWaitLogged = Date.now();
-          console.debug("[pdf-text-reopen] waiting", reason, JSON.stringify(nativeSourceDiagnosticRef.current()));
+          if (process.env.NODE_ENV !== "production") {
+            console.debug("[pdf-text-reopen] waiting", reason, JSON.stringify(nativeSourceDiagnosticRef.current()));
+          }
+          // (A reopen that never clicked said nothing in the walks' build:
+          
+          markPdfTextLatency("open.reopen-waiting", { reason, clicks });
         }
         lastWait = reason;
         window.setTimeout(reopen, 250);
@@ -22084,6 +22332,21 @@ export default function PdfPageWindow({
     }
   };
 
+  
+
+
+
+
+  const keepWordsTypedDuringNativeCommit = useCallback((typed: Readonly<{ committedText: string; value: string;
+    selectionStart: number; selectionEnd: number; left: boolean; pageNumber: number; filePage: number;
+    at: Readonly<{ x: number; y: number }> }>) => {
+    if (!mountedRef.current) return;
+    markPdfTextLatency("commit.typed-meanwhile-carried", { left: typed.left, page: typed.filePage });
+    const pending = carryNativeTextDraftRef.current(Object.freeze({ originalText: typed.committedText, value: typed.value,
+      selectionStart: typed.selectionStart, selectionEnd: typed.selectionEnd, finish: typed.left,
+      until: Date.now() + 15_000, pageNumber: typed.pageNumber }), null);
+    reopenNativeTextLineAtRef.current(typed.filePage, typed.at, pending, { caret: true });
+  }, []);
   const stageNativeWorkingText = useCallback(async (replacementText: string,
     options?: Readonly<{ quiet?: boolean }>): Promise<boolean> => {
     if (nativeWorkingStagingRef.current || !nativeListTextDialogWriteAuthorityIsCurrent()) return false;
@@ -22337,7 +22600,7 @@ export default function PdfPageWindow({
       const openedSince = nativeListTextEditorControllerRef.current !== null &&
         (nativeListTextEditorSinceRef.current > handBeganAt ||
           (became !== null && became.pageNumber === pageNumber && Date.now() - became.at < 15_000 &&
-            nativeListTextEditorSinceRef.current > became.at));
+            nativeListTextEditorSinceRef.current > became.at && !nativeListTextEditorCommittedRef.current));
       if (openedSince && !anotherLineOpen && !options?.keepEditor) markPdfTextLatency("stage.hand-kept-new-editor");
       if (!options?.keepEditor && !anotherLineOpen && !openedSince) closeNativeListTextDialog();
     };
@@ -23221,7 +23484,18 @@ export default function PdfPageWindow({
       pdfNativeTextLineIdOf(nativeListTextReturnFocusRef.current) !== null);
     if (local && !localMovedPast && (!localDocument || !localDocument.canWrite() ||
       localDocument.getSnapshot().workingRevision !== local.workingRevision ||
-      localDocument.getSnapshot().workingSha256 !== selection.sourceSha256)) { markPdfTextLatency("detach.refused", { at: 8 }); return false; }
+      localDocument.getSnapshot().workingSha256 !== selection.sourceSha256)) {
+      
+      // nothing logged of the head having moved.)
+      const head = localDocument?.getSnapshot();
+      markPdfTextLatency("detach.refused", { at: 8, copy: Boolean(localDocument),
+        canWrite: localDocument?.canWrite() ?? null,
+        revision: head ? `${local.workingRevision}->${head.workingRevision}` : null,
+        sha: head ? head.workingSha256 === selection.sourceSha256 : null,
+        recent: nativeRecentWorkingShasRef.current.includes(selection.sourceSha256),
+        lineId: pdfNativeTextLineIdOf(nativeListTextReturnFocusRef.current) !== null });
+      return false;
+    }
     if (!local && !lease && !unproven && !unprovenSaved) { markPdfTextLatency("detach.refused", { at: 9 }); return false; }
     if (unproven) markPdfTextLatency("detach.unproven");
     if (unprovenSaved) markPdfTextLatency("detach.unproven-saved");
@@ -23356,7 +23630,13 @@ export default function PdfPageWindow({
       frame: nativeTextStagedLineFrame(nativeListTextReturnFocusRef.current, selection.pageNumber),
       words: replacementText, before: wordsBeforeThisEdit });
     nativeListTextReturnFocusRef.current?.setAttribute(PDF_NATIVE_TEXT_STAGED_TEXT_ATTR, replacementText);
-    markPdfTextLatency("detach.begin");
+    // (For the walks: how many words the line read and reads now, whether it
+    // is queued behind another write, and whether the line's model or the
+    
+    // an edit of it queued a second behind another.)
+    markPdfTextLatency("detach.begin", { was: wordsBeforeThisEdit.split(/\s+/).filter(Boolean).length,
+      now: replacementText.split(/\s+/).filter(Boolean).length, queued: Boolean(queued), byModel: Boolean(lineReads),
+      rows: selection.items?.length ?? 1 });
     // (When the line was left: a conversion of it to a box before then is
     // not this finish's -- pdfNativeLineBecameBoxDuringFinish.)
     const finishBegunAt = Date.now();
@@ -23528,11 +23808,20 @@ export default function PdfPageWindow({
         // it leaves, as a line queued behind another line's write is. It was
         // refused as "no longer current" and the words dropped (rotation
         
+        // The same for a line opened and left while that write was still on
+        // its way (Rotate pressed, then the line typed in within the seconds
+        // the turn takes to be stored): its copy was opened on the bytes
+        // before the turn, the turn landed under it -- "PDF working session
+        // authority changed" -- and the words were carried to an opening the
+        // turned file refused, kept as a draft and not on the page (repro
+        
+        // and one after it, both gone; walks rw0574, rw0933, rw0964).
         let movedUnderneath = false;
+        const behindWrite = !document && !queued && Boolean(pendingNativeCrossTabMutationRef.current);
         if (!document) {
-          document = leaseSource ? await ensureNativeWorkingDocument(leaseSource, retainedBytes)
+          document = behindWrite ? null : leaseSource ? await ensureNativeWorkingDocument(leaseSource, retainedBytes)
             : queued ? nativeWorkingDocumentRef.current : await openNativeWorkingCopy(selection.sourceSha256, undefined, true);
-          if (!document && !leaseSource && !queued) {
+          if (!document && (!leaseSource || behindWrite) && !queued) {
             // (The staging this line claimed is let go meanwhile: that write
             // may wait for it -- a page turned is staged on the copy too.)
             nativeWorkingStagingRef.current = false;
@@ -23540,12 +23829,19 @@ export default function PdfPageWindow({
               (pendingNativeCrossTabMutationRef.current || nativeReceiptJournal.isBusy());) {
               await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
             }
+            // (The page shows that write's file a moment after it lands.)
+            if (behindWrite) {
+              for (const until = Date.now() + 30_000; mountedRef.current && Date.now() < until &&
+                nativeListTextRuntimeRef.current.sourceRiskSnapshot?.identity.sha256 === selection.sourceSha256;) {
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+              }
+            }
             nativeWorkingStagingRef.current = true;
             const shownNow = nativeListTextRuntimeRef.current.sourceRiskSnapshot?.identity.sha256;
             document = nativeWorkingDocumentRef.current ??
               (shownNow ? await openNativeWorkingCopy(shownNow, undefined, true) : null);
             movedUnderneath = Boolean(document?.canWrite() && document.getSnapshot().workingSha256 !== selection.sourceSha256);
-            markPdfTextLatency("detach.after-other-write", { opened: Boolean(document), moved: movedUnderneath });
+            markPdfTextLatency("detach.after-other-write", { opened: Boolean(document), moved: movedUnderneath, behind: behindWrite });
           }
         }
         markPdfTextLatency("detach.working-open", { ms: Math.round(performance.now() - openStartedAt), lease: Boolean(leaseSource) });
@@ -23579,7 +23875,9 @@ export default function PdfPageWindow({
             }
             if (!onHead) {
               reportOfficeExperience("pdf_long_way", { pageId, pageType: "pdf", code: "queued-line-lost" });
-              if (process.env.NODE_ENV !== "production") {
+              // (Also in a build made for measuring: the walks run one, and
+              
+              if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_MRAI_PDF_LATENCY === "1") {
                 const shownPage = rootRef.current?.querySelector(`.pdf-viewer__page[data-page-number="${nativeTextShownPageOf(selection.pageNumber) ?? selection.pageNumber}"]`);
                 markPdfTextLatency("detach.line-lost", { lineId: ownLineId, read: lastRead?.sourceSha256.slice(0, 8) ?? null,
                   head: document.getSnapshot().workingSha256.slice(0, 8), ms: Math.round(performance.now() - readStartedAt),
@@ -23589,6 +23887,37 @@ export default function PdfPageWindow({
             }
           }
           const headSha = document.getSnapshot().workingSha256;
+          // The line that id names there must be this line: it reads at least
+          // half of the words this edit began with. An id can name another
+          // line of the page after a write that set lines again (a substitute
+          // face, a box of rows): the words left were then staged ON THAT
+          // LINE -- its own words replaced by this line's, gone from the page
+          
+          // {was: 15, now: 16}, detach.staged {on: 8, now: 16}, a box of
+          // eight words lost; the rw0574 class). Not this line: not found by
+          // its id, and the words go the way of a line not found (by its
+          // words and place, or kept as its draft).
+          if (onHead) {
+            const began = new Set(wordsBeforeThisEdit.split(/\s+/u).filter(Boolean));
+            const there = (onHead.items?.length ? onHead.items.map((item) => item.str).join(" ") : onHead.item.str)
+              .split(/\s+/u).filter(Boolean);
+            const shared = there.filter((word) => began.has(word)).length;
+            // (Words written without blanks are one word each: such a line is
+            // read by its letters, at least half of the shorter one's.)
+            const letters = (text: string) => { const count = new Map<string, number>();
+              for (const letter of text.replace(/\s+/gu, "")) count.set(letter, (count.get(letter) ?? 0) + 1); return count; };
+            const beganLetters = letters(wordsBeforeThisEdit), thereLetters = letters(there.join(""));
+            let sharedLetters = 0, beganCount = 0, thereCount = 0;
+            for (const [letter, count] of beganLetters) { beganCount += count; sharedLetters += Math.min(count, thereLetters.get(letter) ?? 0); }
+            for (const count of thereLetters.values()) thereCount += count;
+            const sameByLetters = (began.size <= 1 || there.length <= 1) &&
+              sharedLetters * 2 >= Math.min(beganCount, thereCount || 1);
+            if (began.size > 0 && shared * 2 < Math.min(began.size, there.length || 1) && !sameByLetters) {
+              markPdfTextLatency("detach.on-head-other-line", { began: began.size, there: there.length, shared });
+              reportOfficeExperience("pdf_long_way", { pageId, pageType: "pdf", code: "queued-line-other" });
+              onHead = null;
+            }
+          }
           if (onHead) {
             // The file's page, as every selection the window stages names it.
             stageSelection = Object.freeze({ ...onHead, pageNumber: selection.pageNumber });
@@ -23723,7 +24052,9 @@ export default function PdfPageWindow({
           // Words alone: a step back or on of this operation is the line's.
           lineEdit.isOperation(id);
         }
-        markPdfTextLatency("detach.staged", { format: Boolean(formatDraft) });
+        markPdfTextLatency("detach.staged", { format: Boolean(formatDraft),
+          on: (stageSelection.item.str ?? "").split(/\s+/).filter(Boolean).length, rows: stageSelection.items?.length ?? 1,
+          now: replacementText.split(/\s+/).filter(Boolean).length });
         // In the page's queue of unsaved edits from here (kept past the tab
         // by lib/pdf/working-recovery-store): the typing draft is done.
         settleLeftTyping("placed");
@@ -23798,9 +24129,10 @@ export default function PdfPageWindow({
         }
         markPdfTextLatency("detach.failed", { error: String((error as Error)?.message ?? error).slice(0, 200) });
         // Not staged: its row is not this edit's to write (the words, kept,
-        // are written by their own edit when the line is opened again).
+        // are written by their own edit when the line is opened again) --
+        // withdrawn once they are; until then a carry leaves it pending (below).
         nativeDetachingEditIdsRef.current.delete(id);
-        void withdrawPdfPendingEdit(pageId, id);
+        let withdrawRow = true;
         // Written there again, as the reader would: the line opened once
         // nothing else is, the words put in and finished (a busy engine
         // failed this stage after 32 s; the words were kept only as a draft
@@ -23863,15 +24195,33 @@ export default function PdfPageWindow({
           // (keepNativeListTextTypingDraft); a carry that never goes in
           // leaves it kept for the next load.
           const carryGivenUp = settleLeftTyping("carried", wordsBeforeThisEdit);
-          carryNativeTextDraftRef.current(Object.freeze({ originalText: wordsBeforeThisEdit, value: replacementText,
+          // The edit's saved row stays pending until the carry is in its line
+          // (the line's own edit then writes the words, and the row goes):
+          // withdrawn as the stage failed, the words were in no row, no
+          // version and no file when the carry never went in -- the tab's
+          // own copy the only one, and another window had nothing to write
+          
+          // inspection was another version's). Left pending, another window
+          // or the server writes it once it is past its time; a carry still
+          // waiting then no longer finds its line as it read (exact words
+          // only, late), so the words are never written twice.
+          withdrawRow = false;
+          const carryPending = carryNativeTextDraftRef.current(Object.freeze({ originalText: wordsBeforeThisEdit, value: replacementText,
             selectionStart: replacementText.length, selectionEnd: replacementText.length, finish: true,
             finishInEditor: inEditor, until: now + 120_000, pageNumber: selection.pageNumber }), null,
-          carryGivenUp ? { onDone: (applied) => { if (!applied) carryGivenUp(); } } : undefined);
-          reopenNativeTextLineAtRef.current(selection.pageNumber, lineAt, undefined, { lineId: ownLineId });
+          { onDone: (applied) => { if (applied) void withdrawPdfPendingEdit(pageId, id); else carryGivenUp?.(); } });
+          // The line is opened again until it takes the words (as every other
+          // carry's reopen is, its 12 clicks and two minutes at most): one
+          // click, on whichever box lay at the point when the line's own was
+          // not on the page yet, opened a line that took nothing and closed
+          // clean, the words left waiting for a click of the reader's and
+          
+          reopenNativeTextLineAtRef.current(selection.pageNumber, lineAt, carryPending, { lineId: ownLineId });
         } else if (retainPdfNativeTextDraft({ pageId, lineKey, sourceSha256: selection.sourceSha256, text: replacementText,
           lineText: pdfNativeListTextTargetText(selection) })) {
           toast({ title: t("pdf.nativeTextEdit.draftRetained") });
         }
+        if (withdrawRow) void withdrawPdfPendingEdit(pageId, id);
       } finally {
         // Not written and not carried: kept for the next load to put back.
         settleLeftTyping("kept");
@@ -24378,6 +24728,11 @@ export default function PdfPageWindow({
   };
   nativeWorkingOpenRef.current = async (trigger, selection, activation, prepareOnly = false) => {
     const refused = (): PdfNativeTextEditActivationOutcome => ({status:"transient-refusal"});
+    // Nothing said and the press kept nowhere (handleOpenNativeListTextEdit).
+    const passing = (why: string): PdfNativeTextEditActivationOutcome => {
+      if (!prepareOnly) markPdfTextLatency("open.refused-passing", { why });
+      return {status:"transient-refusal",passing:true};
+    };
     const document = nativeWorkingDocumentRef.current;
     const snapshot = document?.getSnapshot();
     const pageHost = trigger?.closest<HTMLElement>(".pdf-viewer__page[data-page-number]");
@@ -24396,7 +24751,8 @@ export default function PdfPageWindow({
       !trigger?.isConnected || !rootRef.current?.contains(trigger) || !pageHost ||
       pdfPageHostFilePage(pageHost) !== String(selection.pageNumber) ||
       trigger.getAttribute("data-pdf-native-text-edit-box") !== "true" || nativeListTextPreflightBusyRef.current)
-      return refused();
+      return passing(!document?.canWrite() ? "copy-not-writable" : nativeListTextPreflightBusyRef.current ? "preflight"
+        : snapshot && snapshot.workingSha256 !== selection.sourceSha256 && !onShown ? "version" : "line");
     const active = nativeListTextEditorControllerRef.current;
     const local = nativeWorkingSelectionRef.current;
     if (local && samePdfNativeListTextTarget(local.selection, selection)) {
@@ -24447,7 +24803,7 @@ export default function PdfPageWindow({
       : null;
     const proofKey = readProofKey();
     const slot = nativeWorkingPreparedRef.current;
-    if (!preparationKey || !slot) return refused();
+    if (!preparationKey || !slot) return passing("preparation");
     // Taking over the line opened queued (below): the surface that box
     // opened on -- the page as staged, the line erased -- is this page's
     // too, and is kept; drawing it again cost Safari half a second of the
@@ -24540,6 +24896,63 @@ export default function PdfPageWindow({
     // depth, its proof was refused as 「PDF xref revision chain is
     // unsupported」, the line marked unsupported for good, the reader's
     
+    // A box pressed once opens selected as a block, and Backspace or Delete
+    // deletes the block (WPS). Pressed before the box is open -- it waits for
+    // room on the working copy (5 to 13 s), for the copy's author session
+    // (9 s under load) -- the key went to the page, to no one; the reader
+    // pressed the box again, which puts the caret in, and the key then took
+    
+    // again on the box's input once it is open and selected; a press made
+    // meanwhile is the reader doing something else. One keeper at a time: an
+    // opening made again for the same press (the room made) takes over the
+    // key the one before kept.
+    if (activation?.selectObject === true) {
+      // (`document` in this function is the working copy: the page's own is the window's.)
+      const pageDocument = window.document;
+      const before = nativeBlockDeleteKeepRef.current;
+      const keep = { asked: before?.asked === true, done: false, stop: () => undefined as void };
+      before?.stop();
+      nativeBlockDeleteKeepRef.current = keep;
+      const startedAt = Date.now();
+      const keepDelete = (event: KeyboardEvent) => {
+        if ((event.key !== "Backspace" && event.key !== "Delete") ||
+          event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing || !event.isTrusted) return;
+        const at = event.target;
+        if (at instanceof HTMLElement && (at.isContentEditable || at.matches("input, textarea, select"))) return;
+        if (at !== pageDocument.body && !rootRef.current?.contains(at instanceof Node ? at : null)) return;
+        keep.asked = true;
+        event.preventDefault();
+        event.stopPropagation();
+        markPdfTextLatency("open.block-delete-kept", { ms: Date.now() - startedAt });
+      };
+      const pressedElsewhere = (event: PointerEvent) => { if (Date.now() - startedAt > 400 && event.isTrusted) keep.stop(); };
+      keep.stop = () => {
+        if (keep.done) return;
+        keep.done = true;
+        pageDocument.removeEventListener("keydown", keepDelete, true);
+        window.removeEventListener("pointerdown", pressedElsewhere, true);
+        if (nativeBlockDeleteKeepRef.current === keep) nativeBlockDeleteKeepRef.current = null;
+      };
+      pageDocument.addEventListener("keydown", keepDelete, true);
+      window.addEventListener("pointerdown", pressedElsewhere, true);
+      const look = () => {
+        if (keep.done) return;
+        if (!mountedRef.current || Date.now() - startedAt > 150_000) { keep.stop(); return; }
+        const input = pageDocument.activeElement;
+        if (input instanceof HTMLTextAreaElement && input.getAttribute("data-pdf-native-text-inline-input") === "true" &&
+          rootRef.current?.contains(input)) {
+          const asked = keep.asked && input.getAttribute("data-pdf-native-text-object-selected") === "true";
+          keep.stop();
+          if (asked) {
+            markPdfTextLatency("open.block-delete-made", { ms: Date.now() - startedAt });
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", bubbles: true, cancelable: true }));
+          }
+          return;
+        }
+        window.setTimeout(look, 50);
+      };
+      window.setTimeout(look, 50);
+    }
     if (!adopting) {
       const exactNeedsRoom = async (copy: WorkingDocument): Promise<boolean> => {
         let bound: number | null = null;
@@ -24562,8 +24975,17 @@ export default function PdfPageWindow({
         markPdfTextLatency("open.revision-room", { stage: "wait" });
         // (Busy: a second press on the line meanwhile is not a second wait.)
         nativeListTextPreflightBusyRef.current = true; setNativeListTextPreflightBusy(true);
+        // Said once the wait is more than a moment (the words a line kept
+        // behind a save says): the press did nothing the reader could see
+        
+        let roomToast: ReturnType<typeof toast> | null = null;
+        const roomNotice = window.setTimeout(() => { roomToast = toast({ title: t("pdf.viewer.lineWaitsForSave") }); }, 1_200);
         try { await nativeWorkingRevisionRoomRef.current({ headRoom: true }); }
-        finally { nativeListTextPreflightBusyRef.current = false; setNativeListTextPreflightBusy(false); }
+        finally {
+          window.clearTimeout(roomNotice);
+          (roomToast as ReturnType<typeof toast> | null)?.dismiss();
+          nativeListTextPreflightBusyRef.current = false; setNativeListTextPreflightBusy(false);
+        }
         const copy = nativeWorkingDocumentRef.current;
         const moved = !copy || copy !== document || copy.getSnapshot().workingSha256 !== snapshot.workingSha256;
         const stillDeep = !moved && await exactNeedsRoom(document);
@@ -24683,7 +25105,8 @@ export default function PdfPageWindow({
         // adoption. Refused, that typing was dropped with the provisional
         // box and the line opened again under the reader's keys (the save
         // of the line before landing meanwhile: 「字体」 typed, gone).
-        (!localOpening && nativeListTextEditorControllerRef.current?.readDraft().dirty)) return refused();
+        (!localOpening && nativeListTextEditorControllerRef.current?.readDraft().dirty))
+        return controller.signal.aborted ? refused() : passing("stale");
       clearNativeListTextDialogPreviewSource();
       nativeListTextDialogLeaseRef.current = null;
       // Bound to the bytes it was proved on: the head, or the version the
@@ -25984,9 +26407,25 @@ export default function PdfPageWindow({
       nativeAuthorRecoveredBytesRef.current = null;
     };
   }, [pageId]);
+  const nativeAuthorRecoveryWaitRef = useRef<string | null>(null);
+  const textBoxPastPageSaidRef = useRef(new Set<string>());
+  /** Boxes with words a write of the page's boxes had no record for, said
+   * once as they stood (text-box.not-written). */
+  const textBoxUnwrittenSaidRef = useRef(new Set<string>());
   const recoverPendingNativeAuthor = useCallback(async (allowSave: boolean) => {
     if (nativeAuthorRecoveryRunRef.current || nativeListTextDialogLeaseRef.current ||
-      nativeReceiptJournal.getSnapshot().busy || !nativeListWritableRef.current()) return;
+      nativeReceiptJournal.getSnapshot().busy || !nativeListWritableRef.current()) {
+      // (For the walks: why a kept operation is not being answered, once a reason.)
+      const why = nativeAuthorRecoveryRunRef.current ? "running" : nativeListTextDialogLeaseRef.current ? "line-open"
+        : nativeReceiptJournal.getSnapshot().busy ? "journal-busy" : "not-writable";
+      if (why !== "running" && nativeAuthorRecoveryWaitRef.current !== why &&
+        nativeListAutosaveRef.current.getPendingAuthorOperation?.()) {
+        nativeAuthorRecoveryWaitRef.current = why;
+        markPdfTextLatency("author-recovery.waits", { why });
+      }
+      return;
+    }
+    nativeAuthorRecoveryWaitRef.current = null;
     const input = nativeListAutosaveRef.current.getPendingAuthorOperation?.();
     if (!input) return;
     // A chain save's hold (lib/pdf/native-chain-save) is answered from the
@@ -26086,6 +26525,10 @@ export default function PdfPageWindow({
       // server keeps, and the queue's copy of the edit goes with it (sent
       // again, it would be made twice).
       const writtenBeneath = { onServer: false };
+      // The record landed and a later save folded it into a consolidation
+      // that names it as its origin (or kept it under its id) on a version
+      // past the one it was planned on: landed, the queue's copy let go.
+      const landedFolded = { onServer: false };
       const recordOutputIsPublished = async () => {
         const listed = await apiGet<{ items: Array<{ version_kind?: string; metadata_json?: Record<string, unknown> | null }> }>(
           `/api/v1/resources/${recovery.source.resourceId}/versions`).catch(() => null);
@@ -26192,6 +26635,21 @@ export default function PdfPageWindow({
           superseded.onServer = true;
           return {status:"superseded"};
         }
+        // The record on the server's journal past its version -- under its id,
+        // or as the origin of a consolidation another window made on the
+        // version it left -- and the journal is no longer the one it stood
+        // on: the save landed (its answer lost to a request the client had
+        // stopped waiting for) and was folded in since. None of the answers
+        // above names that, and it was "unconfirmed" for good: the queue's
+        // three edits retried every few seconds for minutes and across two
+        
+        // server, a peer's consolidation two minutes later).
+        if (Number(server.content_version) > Number(source.content_version) &&
+          !pdfNativeTransactionValueMatches(recovery.previousJournal,readPdfNativeTransactionCollection(server.content_json)) &&
+          pdfNativeQueueLeadingOnServer(readPdfNativeTransactionCollection(server.content_json), [input.id]).length === 1) {
+          landedFolded.onServer = true;
+          return {status:"landed"};
+        }
         if (!pdfNativeTransactionValueMatches(recovery.previousJournal,readPdfNativeTransactionCollection(server.content_json))) return null;
         // No saved native marker means the original version only. A prior
         // export requires its real matching receipt and current metadata.
@@ -26212,6 +26670,22 @@ export default function PdfPageWindow({
           
           if (patchback && patchback.resourceId === recovery.source.resourceId &&
             Number(server.content_version) > Number(source.content_version)) {
+            superseded.onServer = true;
+            return {status:"superseded"};
+          }
+          // The same, where the later version's own write into the file
+          // failed on the server: the page carries that failure and no
+          // receipt to read an authority from, and with none the record was
+          // never answered -- 「保存结果仍待核验」 every two minutes for the rest
+          
+          // writer refused a box of the later version, seventeen answers
+          // "unconfirmed" in seventeen minutes). The record's base is refused
+          // from then on all the same: superseded, and the page's own notice
+          // of the write that failed is what is left to act on.
+          const failedLater = readPdfPatchbackReceiptSnapshot(server);
+          if (!patchback && failedLater?.status === "failed" && failedLater.resourceId === recovery.source.resourceId &&
+            Number(server.content_version) > Number(source.content_version)) {
+            markPdfTextLatency("author-recovery.superseded-by-failed-write", { version: Number(server.content_version) });
             superseded.onServer = true;
             return {status:"superseded"};
           }
@@ -26276,6 +26750,11 @@ export default function PdfPageWindow({
           result = await handle.reconcile(prepare);
         }
       }
+      
+      // hold never answered after a reload, its queue asked for again every
+      // two seconds for seventeen minutes, nothing saved after it.)
+      markPdfTextLatency("author-recovery.answer", { status: result.status, refused: refusal.onServer, landed: landedFolded.onServer,
+        superseded: superseded.onServer, unwritten: Boolean(unwritten.marker), beneath: writtenBeneath.onServer });
       if (result.status === "accepted") {
         if (nativeUnwrittenOnServerRef.current?.id === input.id) nativeUnwrittenOnServerRef.current = null;
       } else if (unwritten.marker && nativeUnwrittenOnServerRef.current?.id !== input.id) {
@@ -26283,12 +26762,13 @@ export default function PdfPageWindow({
       } else if (!unwritten.marker && result.status === "retryable" && nativeUnwrittenOnServerRef.current?.id === input.id) {
         nativeUnwrittenOnServerRef.current = null;
       }
-      if (result.status === "accepted" && writtenBeneath.onServer) {
+      if (result.status === "accepted" && (writtenBeneath.onServer || landedFolded.onServer)) {
         const queue = nativeWorkingDocumentRef.current;
         if (queue?.getSnapshot().pendingOperationIds[0] === input.id) queue.letGoLeading([input.id]);
-        markPdfTextLatency("working.written-beneath", { edits: 1 });
+        markPdfTextLatency(landedFolded.onServer ? "working.landed-folded" : "working.written-beneath", { edits: 1 });
       }
-      if (result.status === "accepted" && (refusal.onServer || superseded.onServer || writtenBeneath.onServer)) {
+      if (result.status === "accepted" && (refusal.onServer || superseded.onServer || writtenBeneath.onServer ||
+        landedFolded.onServer)) {
         pdfNativeTransactionsRef.current = readPdfNativeTransactionCollection(result.savedPage.content_json);
         nativeListPageSnapshotRef.current = result.savedPage;
         nativeTextAuthorAttemptRef.current = null;
@@ -26356,6 +26836,7 @@ export default function PdfPageWindow({
           : t("pdf.pageWindow.saveResultStillNeedsVerification")});
       }
     } catch(error) {
+      markPdfTextLatency("author-recovery.failed", { error: pdfDevErrorText(error).slice(0, 160) });
       // In the reader's words: a raw message put the source read's English
       
       setNativeAuthorRecoveryStatus({id:input.id,busy:false,message:pdfErrorText(error,t,
@@ -28044,6 +28525,7 @@ export default function PdfPageWindow({
           console.warn("[pdf-content-append] declined", { reason });
         }
         nativeContentAppendDeclinedRef.current = reason;
+        markPdfTextLatency("append.declined", { reason: reason.slice(0, 120) });
         return null;
       };
       nativeContentAppendDeclinedRef.current = null;
@@ -28054,8 +28536,6 @@ export default function PdfPageWindow({
       // Under a working lease: planned on the copy's head and staged there.
       const stageOnCopy = async (group: NonNullable<ReturnType<typeof nativeWorkingEditGroups.forLease>>,
         lease: PdfNativeReceiptMutationLease): Promise<PdfNativeContentAppendHistorySeed | null> => {
-        if (pageTransformsRef.current.some((transform) => transform.page === uploadPageNumber &&
-          normalizeRotation(transform.rotation) !== 0)) return decline("pending-page-rotation");
         // Opened under this append's own lease: without it the copy was
         // refused as "a write in flight" (the append's own) on every page
         // whose copy no earlier edit had opened, and a shape pasted onto
@@ -28074,6 +28554,12 @@ export default function PdfPageWindow({
         let asOne: Uint8Array | null = null;
         try {
           const geometry = await nativePlannersRef.current.readPdfNativeVectorPageGeometry(headBytes, input.pageNumber);
+          // A turn the copy's bytes do not carry yet would misplace the
+          // block; one they carry is the geometry's own (a saved turn stays
+          // named by the page: pdfNativeContentAppendTurnIsPending).
+          if (pdfNativeContentAppendTurnIsPending(pageTransformsRef.current, uploadPageNumber, geometry)) {
+            return decline("pending-page-rotation");
+          }
           const request = await input.buildRequest(geometry);
           if (!request) return decline("no-request");
           const loadFont = async () => {
@@ -28211,17 +28697,6 @@ export default function PdfPageWindow({
       ) {
         return decline("busy-or-stale-lease");
       }
-      // A page rotation the reader applied but the PDF does not carry yet
-      // would misplace the block; let the annotation path handle it.
-      if (
-        pageTransformsRef.current.some(
-          (transform) =>
-            transform.page === uploadPageNumber &&
-            normalizeRotation(transform.rotation) !== 0,
-        )
-      ) {
-        return decline("pending-page-rotation");
-      }
       nativeVectorGeometryBusyRef.current = true;
       setNativeVectorGeometryBusy(true);
       let authority: PdfNativeListTextSourceAuthority | null = null;
@@ -28262,6 +28737,11 @@ export default function PdfPageWindow({
           authority.bytes,
           input.pageNumber,
         );
+        // A page rotation the reader applied but the PDF does not carry yet
+        // would misplace the block; let the annotation path handle it.
+        if (pdfNativeContentAppendTurnIsPending(pageTransformsRef.current, uploadPageNumber, geometry)) {
+          return decline("pending-page-rotation");
+        }
         const request = await input.buildRequest(geometry);
         if (!request) return decline("no-request");
         const payload = {
@@ -36633,7 +37113,11 @@ export default function PdfPageWindow({
     const depths = nativeWorkingXrefDepthsRef.current;
     const depth = pdfDepthAfterOneAppendedRevision(depths.get(source.sourceSha256), output, sourceBytes.length) ??
       await nativePlannersRef.current.readMraiNativePdfXrefSectionCount(output);
-    if (!Number.isSafeInteger(depth) || depth < 2 || depth > 32) {
+    // (The parser's own bound, one no reader meets: it was a literal 32 here,
+    // and with the copy free to grow past it every save of a deeper copy was
+    // refused, again at each retry, the queue held for good -- trials of
+    
+    if (!Number.isSafeInteger(depth) || depth < 2 || depth > MRAI_NATIVE_MAX_XREF_SECTIONS) {
       throw new Error("The PDF edit's bytes could not be checked before saving.");
     }
     depths.delete(outputSha256);
@@ -36684,15 +37168,37 @@ export default function PdfPageWindow({
     while (!nativeWorkingCanPublishRef.current(input.record.id)) {
       if (!nativeListWritableRef.current() || Date.now() >=
         (pendingNativeCrossTabMutationRef.current || stillReading() ? directWriteDeadline : deadline)) {
-        if (process.env.NODE_ENV !== "production") {
+        if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_MRAI_PDF_LATENCY === "1") {
           // A local edit that cannot be published stays "unsaved" with no
           // other trace; name what refused it so a walkthrough can see it.
-          console.warn("[pdf-working] publish authority unavailable " + JSON.stringify({
-            writable: nativeListWritableRef.current(),
+          
+          // behind three edits whose save met this, and no word of why.)
+          const decision = readNativeCrossTabMutationAuthority(nativeWorkingPublicationInvocation(input.record.id),
+            undefined).decision;
+          // (The decision first: a console shows an object's first five
+          
+          // two walks where the five read writable and said nothing more.)
+          // (And the decision of the set the window holds now: the one above
+          // is read through the reader of the render this publication began
+          // in, which a rebind retires -- it reads registryStale for good,
+          
+          const nowDecision = readNativeCrossTabMutationAuthorityRef.current(
+            nativeWorkingPublicationInvocation(input.record.id), undefined).decision;
+          markPdfTextLatency("working.publish-authority-unavailable", {
+            now: nowDecision.reasonKey ?? (nowDecision.enabled ? "enabled" : null),
+            reason: decision.reasonKey ?? null, enabled: decision.enabled,
             pendingCrossTabMutation: Boolean(pendingNativeCrossTabMutationRef.current),
-            decision: readNativeCrossTabMutationAuthority(nativeWorkingPublicationInvocation(input.record.id),
-              undefined).decision,
-          }).slice(0, 600));
+            canPublish: nativeWorkingCanPublishRef.current(input.record.id),
+            writable: nativeListWritableRef.current(), workspace: hasWorkspaceWriteAuthority(),
+            pageKnown: nativeTextPageWriteAuthorityRef.current.known, pageWritable: nativeTextPageWriteAuthorityRef.current.writable,
+            readOnly: nativeListAutosaveRef.current.readOnly });
+          if (process.env.NODE_ENV !== "production") {
+            console.warn("[pdf-working] publish authority unavailable " + JSON.stringify({
+              writable: nativeListWritableRef.current(),
+              pendingCrossTabMutation: Boolean(pendingNativeCrossTabMutationRef.current),
+              decision,
+            }).slice(0, 600));
+          }
         }
         throw new Error("The PDF save authority is unavailable; local edits are retained.");
       }
@@ -37038,7 +37544,7 @@ export default function PdfPageWindow({
     const settled = acknowledgements as PdfWorkingSaveAcknowledgement[] | null;
     trace("settled", { accepted, written: settled?.length ?? 0, nothingWritten, peerMoved, answered,
       ms: Math.round(performance.now() - startedAt) });
-    if (peerMoved as boolean) throw new Error(PDF_WORKING_PEER_VERSION_FAILURE);
+    if (peerMoved as boolean) { markPdfTextLatency("working.chain-peer-moved", { sent: records.length }); throw new Error(PDF_WORKING_PEER_VERSION_FAILURE); }
     if (nothingWritten) throw unavailable();
     if (!accepted || !settled?.length) {
       throw new Error("The queued PDF save is not confirmed; local edits are retained.");
@@ -37080,6 +37586,8 @@ export default function PdfPageWindow({
       (Array.isArray(pageJournal) && pageJournal.length > 0 ? null : nativeListTextRuntimeRef.current.dataItemSha256) ??
       "").toLowerCase();
     if (/^[0-9a-f]{64}$/.test(pageSourceSha256) && pageSourceSha256 !== baseSource.sourceSha256.toLowerCase()) {
+      markPdfTextLatency("working.publish-behind", { base: baseSource.sourceSha256.slice(0, 8), page: pageSourceSha256.slice(0, 8),
+        via: readCurrentNativeReceipt()?.outputSha256 ? "receipt" : "upload" });
       if (process.env.NODE_ENV !== "production") {
         console.debug("[pdf-working] publish base behind the page", { record: record.id,
           base: baseSource.sourceSha256.slice(0, 8), page: pageSourceSha256.slice(0, 8) });
@@ -37405,6 +37913,26 @@ export default function PdfPageWindow({
     const document = nativeWorkingDocumentRef.current;
     const snapshot = document?.getSnapshot();
     if (!document || !snapshot || snapshot.saving || snapshot.pendingOperationIds[0] !== refusal.transactionId) return;
+    // Refused only for the file it stood on ("source_identity_stale"), the
+    // page now on a newer one (a consolidation of the chain, this window's
+    // own as it opened, written while the line was being opened on the
+    // bytes before it): not a refusal of the edit. The queue is stood on the
+    // page's version and each edit planned again there, its line found by
+    // its id, as behind a peer's save -- once; refused so again, it goes as
+    // before. Let go, the word typed went into no file, kept only as a draft
+    
+    // open-time consolidation v41 -> v42, the line opened on v41's bytes).
+    if (refusal.code === "source-identity-stale" && !nativeStaleRefusalRebasedRef.current.has(refusal.transactionId)) {
+      const pageSha = (readCurrentNativeReceipt()?.outputSha256 ??
+        nativeListTextRuntimeRef.current.sourceRiskSnapshot?.identity.sha256 ?? "").toLowerCase();
+      if (/^[0-9a-f]{64}$/.test(pageSha) && pageSha !== snapshot.savedSource.sourceSha256.toLowerCase() &&
+        document.namePeerVersion()) {
+        nativeStaleRefusalRebasedRef.current.add(refusal.transactionId);
+        nativeWorkingPublicationRef.current = null;
+        markPdfTextLatency("working.stale-refusal-rebase", { edits: snapshot.pendingOperationIds.length });
+        return;
+      }
+    }
     // The edits queued behind the refused one are not the server's to refuse
     // with it: the refused edit goes with the rest of its action, and the
     // others are planned again on the page as the server put it back -- each
@@ -37428,7 +37956,8 @@ export default function PdfPageWindow({
       for (const id of refusedIds) void withdrawPdfPendingEdit(pageId, id);
       nativeWorkingPublicationRef.current = null;
       markPdfTextLatency("working.refused-let-go", { edits: refusedIds.length,
-        left: document.getSnapshot().pendingOperationIds.length, inARow: nativeRefusedInARowRef.current });
+        left: document.getSnapshot().pendingOperationIds.length, inARow: nativeRefusedInARowRef.current,
+        typed: refusedWords.typed, kept: refusedWords.kept });
       if (process.env.NODE_ENV !== "production") {
         console.debug("[pdf-working] refused edit let go " + JSON.stringify({ edits: refusedIds.length,
           left: document.getSnapshot().pendingOperationIds.length }));
@@ -37458,6 +37987,8 @@ export default function PdfPageWindow({
     // page's next opening said once more that it was not written.
     for (const id of snapshot.pendingOperationIds) void withdrawPdfPendingEdit(pageId, id);
     retireNativeWorkingDocument({ discardPending: true });
+    markPdfTextLatency("working.refused-queue-dropped", { edits: snapshot.pendingOperationIds.length,
+      typed: refusedWords.typed + restWords.typed, kept: refusedWords.kept + restWords.kept });
     if (putConvertedBoxesBackAsDrafts(convertedBoxes, refusal.message)) return;
     toast({
       title: refusal.message,
@@ -37469,15 +38000,31 @@ export default function PdfPageWindow({
    * line's draft on the page then shown (the line reopens with it); the
    * boxes lines of them became are handed back to be drafts again
    * (putConvertedBoxesBackAsDrafts). */
-  const keepWordsOfNativeEditsLetGo = (ids: readonly string[], savedSha256: string) => {
+  const keepWordsOfNativeEditsLetGo = (ids: readonly string[], savedSha256: string,
+    /** False: the saved version holds the edits' work already ("already
+     * there"): nothing is kept of them, as nothing was lost. */
+    keepOptions?: Readonly<{ retain?: boolean }>) => {
+    const retain = keepOptions?.retain !== false;
     let retained = false;
     // The boxes lines of these edits became (their delete and their text go
     // with them): each is put back as the unsaved draft it was.
     const convertedBoxes = new Map<string, PdfTextBoxEdit>();
     const convertedLines = nativeRefusedConversionLinesRef.current;
     let words: string | null = null;
+    /** Edits that carried typed words, and those whose words stay (a draft
+     * of their line, or the box they became): the let-go's mark says both. */
+    let typed = 0, keptEdits = 0;
     for (const id of ids) {
       const kept = nativeWorkingHistoryRef.current.get(id);
+      // The queue's own account of what the edit typed: a line left before
+      // its proof came is staged with no history here, and its words went
+      // with the edit -- nothing kept, nothing said of them. And the line
+      // as the queue found it again on the saved version (a typed line the
+      // version then did not take): the draft is kept for the line there.
+      // (Not an Undo or Redo of a saved step, which types nothing of the
+      // reader's now, nor a line made a box, whose words the box keeps.)
+      const queued = nativeWorkingHistoryStepsRef.current.has(id) || nativeConvertedBoxesStagedRef.current.has(id)
+        ? null : nativeWorkingDocumentRef.current?.pendingTypedWords(id) ?? null;
       // A line the other window changed the same words of: the words are
       // kept for the line as it reads on the saved version (its place and
       // words there), so opening it there shows them. Kept for the line as
@@ -37485,20 +38032,32 @@ export default function PdfPageWindow({
       // otherwise now).
       const conflict = nativeWorkingLineConflictsRef.current.get(id);
       nativeWorkingLineConflictsRef.current.delete(id);
-      const selection = conflict?.selection ?? kept?.proof.evidence.selection;
-      const text = conflict?.words ?? kept?.replacementText;
-      if (typeof text === "string") words = text;
-      if (selection && typeof text === "string" && retainPdfNativeTextDraft({ pageId, lineKey: pdfNativeListTextTargetKey(selection),
-        sourceSha256: savedSha256, text,
-        lineText: pdfNativeListTextTargetText(selection) })) retained = true;
-      const converted = nativeConvertedBoxesStagedRef.current.get(id);
+      const onSaved = conflict ? null : queued?.onSaved ?? null;
+      const selection = conflict?.selection ?? onSaved?.selection ?? kept?.proof.evidence.selection ?? queued?.selection;
+      const text = conflict?.words ?? onSaved?.replacementText ?? kept?.replacementText ?? queued?.replacementText;
+      if (typeof text === "string") { words = joinPdfLetGoWords(words, text); typed += 1; }
+      let keptThis = false;
+      // (Kept on the bytes its line was read from: the saved version's for a
+      // conflict read there, the edit's own otherwise. An edit let go because
+      // its line was not found again was kept as if made on the saved
+      // version, and the line reopened there with it as it stood -- without
+      // the other window's word, which leaving it then wrote away: rw0563.)
+      if (retain && selection && typeof text === "string" && retainPdfNativeTextDraft({ pageId, lineKey: pdfNativeListTextTargetKey(selection),
+        sourceSha256: conflict ? savedSha256 : onSaved ? onSaved.sourceSha256 : selection.sourceSha256, text,
+        lineText: pdfNativeListTextTargetText(selection) })) { retained = true; keptThis = true; }
+      // (A box whose line the other window changed meanwhile is not put back:
+      // its words are kept as that line's draft above, with the other
+      // window's -- put back, its Save deleted that window's line; rx0707.)
+      const converted = retain && !(conflict && keptThis) ? nativeConvertedBoxesStagedRef.current.get(id) : undefined;
       if (converted) {
+        keptThis = true;
         convertedBoxes.set(converted.box.id, converted.box);
         if (converted.line) convertedLines.set(converted.box.id, converted.line);
       }
       nativeConvertedBoxesStagedRef.current.delete(id);
+      if (keptThis) keptEdits += 1;
     }
-    return { retained, convertedBoxes, words };
+    return { retained, convertedBoxes, words, typed, kept: keptEdits };
   };
   
 
@@ -37588,7 +38147,13 @@ export default function PdfPageWindow({
       ids.push(id);
     }
     // (Read before the edits leave the queue: their history goes with them.)
-    const { retained, convertedBoxes, words } = keepWordsOfNativeEditsLetGo(ids, snapshot.savedSource.sourceSha256);
+    // Already there (the saved version holds the edit's work): no draft is
+    // kept of it. Kept, it was a stale draft of the line -- its words already
+    // in the file -- that a later opening of that line merged in again (one
+    // word twice) and opened dirty, and leaving it wrote that over the words
+    
+    const { retained, convertedBoxes, words, typed, kept } = keepWordsOfNativeEditsLetGo(ids,
+      snapshot.savedSource.sourceSha256, { retain: !snapshot.unplannableHeadDone });
     // An Undo or Redo of a saved step staged on the copy: what it restores
     // was changed on the saved version meanwhile. The journal's place has not
     // moved (it moves when the step's save lands), so the step stays where it
@@ -37602,7 +38167,11 @@ export default function PdfPageWindow({
       markPdfTextLatency("working.let-go", { edits: ids.length, failure: "already-there" });
       return;
     }
-    markPdfTextLatency("working.let-go", { edits: ids.length, failure: String(snapshot.failure ?? "").slice(0, 80) });
+    // (`typed`: edits of them that carried the reader's words; `kept`: those
+    // whose words stay as their line's draft or the box they became; `said`:
+    // the words are shown in the notice. typed above kept, nothing said: lost.)
+    markPdfTextLatency("working.let-go", { edits: ids.length, failure: String(snapshot.failure ?? "").slice(0, 80),
+      typed, kept, said: words !== null });
     reportOfficeExperience("pdf_long_way", { pageId, pageType: "pdf", code: "edit-let-go" });
     if (process.env.NODE_ENV !== "production") {
       console.debug("[pdf-working] let go " + JSON.stringify({ edits: ids.length,
@@ -37753,6 +38322,8 @@ export default function PdfPageWindow({
       const deadline = Date.now() + 20_000;
       while (Number(nativeListPageSnapshotRef.current?.content_version ?? 0) < version) {
         if (Date.now() > deadline || nativeWorkingDocumentRef.current !== document || !mountedRef.current) {
+          markPdfTextLatency("working.peer-rebase-declined", { why: "page-not-refreshed", version,
+            page: Number(nativeListPageSnapshotRef.current?.content_version ?? 0) });
           if (process.env.NODE_ENV !== "production") {
             console.debug("[pdf-working] peer version: page not refreshed", { version,
               accepted: nativeListPageSnapshotRef.current?.content_version ?? null, defer: ordinaryPeerBlockReasonRef.current() });
@@ -37766,10 +38337,37 @@ export default function PdfPageWindow({
     const saved = document.getSnapshot().savedSource;
     if (!receipt?.outputSha256 || !receipt.resourceVersionId || receipt.resourceId !== saved.resourceId ||
       receipt.outputSha256.toLowerCase() === saved.sourceSha256) {
+      const alreadyOn = Boolean(receipt?.outputSha256 && receipt.resourceVersionId && receipt.resourceId === saved.resourceId &&
+        receipt.outputSha256.toLowerCase() === saved.sourceSha256);
+      markPdfTextLatency("working.peer-rebase-declined", { why: alreadyOn ? "already-on" : "no-receipt", version,
+        receipt: receipt?.outputSha256?.slice(0, 8) ?? null, saved: saved.sourceSha256.slice(0, 8),
+        pending: document.getSnapshot().pendingOperationIds.length });
       if (process.env.NODE_ENV !== "production") {
         console.debug("[pdf-working] peer version: no newer receipt " + JSON.stringify({ version,
           page: nativeListPageSnapshotRef.current?.content_version ?? null, receipt: receipt?.outputSha256?.slice(0, 8) ?? null,
           saved: saved.sourceSha256.slice(0, 8) }));
+      }
+      // The queue already stands on the version the page names (rebased on
+      // it by an earlier try, then failed again before the server answered):
+      // there is no newer version to stand on, and named "peer-version" it
+      // was never sent again -- every retry asked for a rebase, was told
+      // there was none, and the edits stayed queued until a reload let them
+      
+      // every 120 s with no request). Its failure is let go against the page
+      // as the server has it (none of the queue's records there), and the
+      // queue is sent: the server says whether it is behind.
+      if (alreadyOn && document.getSnapshot().pendingOperationIds.length &&
+        document.getSnapshot().failure === PDF_WORKING_PEER_VERSION_FAILURE && !document.getSnapshot().saving) {
+        try {
+          document.confirmUnchangedBaseline(saved, server as Parameters<WorkingDocument["confirmUnchangedBaseline"]>[1]);
+          markPdfTextLatency("working.peer-already-on", { pending: document.getSnapshot().pendingOperationIds.length });
+          await document.flush();
+          return document.getSnapshot().pendingOperationIds.length === 0;
+        } catch (error) {
+          markPdfTextLatency("working.peer-already-on-failed", {
+            message: (error instanceof Error ? error.message : String(error)).slice(0, 120) });
+          return false;
+        }
       }
       return false;
     }
@@ -37778,7 +38376,10 @@ export default function PdfPageWindow({
     let bytes: Uint8Array | null = null;
     try {
       bytes = await loadPdfNativeSavedVersionBytes(next);
-      if (!bytes || nativeWorkingDocumentRef.current !== document) return false;
+      if (!bytes || nativeWorkingDocumentRef.current !== document) {
+        markPdfTextLatency("working.peer-rebase-declined", { why: bytes ? "copy-replaced" : "no-bytes" });
+        return false;
+      }
       // The version the queue now stands on, named as an accepted save's
       // is (its ticket, the bytes inspected): the reader shows the copy, and
       // only a working stage may replace that, so the reader's refresh never
@@ -37819,7 +38420,11 @@ export default function PdfPageWindow({
         console.debug("[pdf-working] rebase " + JSON.stringify({ why: "peer-version", keepPending: true, taken,
           to: next.sourceSha256.slice(0, 8), pending: document.getSnapshot().pendingOperationIds.length }));
       }
-      if (!taken) return false;
+      if (!taken) {
+        markPdfTextLatency("working.peer-rebase-declined", { why: "not-taken",
+          failure: document.getSnapshot().failure?.slice(0, 40) ?? null, saving: document.getSnapshot().saving });
+        return false;
+      }
       // Stood on the version the page shows now (a reload may have brought
       // it past the one read above).
       if (nativeWorkingPeerRebaseRef.current === document) {
@@ -37983,9 +38588,23 @@ export default function PdfPageWindow({
     // here and landed after all, or the same edits written there by another
     // tab or the server's own writer): acknowledged, or let go as the
     
+    // (Not where the server's page is exactly this window's own held save:
+    // its journal, and its file written from that record. That is the save,
+    // answered by its own recovery below -- its Undo kept, the version it
+    // wrote adopted. Let go here as landed elsewhere, a save stored with its
+    // file write lost, then written by the repair on the page's next
+    // version, took the working copy with it: the next line pressed was
+    // refused, 未保存 behind it.)
     if (!snapshot.saving && snapshot.pendingOperationIds.length) {
       const server = await notebookSDK.getPage(pageId).catch(() => null);
-      if (server && nativeWorkingDocumentRef.current === document &&
+      const held = nativeListAutosaveRef.current.getPendingAuthorOperation?.();
+      const own = held && !held.chain && held.id === snapshot.pendingOperationIds[0]
+        ? readPdfNativeAuthorRecovery(held, pageId) : null;
+      const receipt = server ? readPdfNativeListTextPatchbackAuthority(readPdfPatchbackReceiptSnapshot(server)) : null;
+      const ownSave = Boolean(own && server && receipt?.resourceId === own.source.resourceId &&
+        receipt.outputSha256 === own.outputSha256 &&
+        pdfNativeTransactionCollectionMatches(own.journal as JsonValue, server.content_json));
+      if (server && nativeWorkingDocumentRef.current === document && !ownSave &&
         pdfNativeQueueLeadingOnServer(readPdfNativeTransactionCollection(server.content_json),
           snapshot.pendingOperationIds).length &&
         await settleNativeQueueHeadOnServer(document, server)) return "landed";
@@ -38090,6 +38709,20 @@ export default function PdfPageWindow({
     return document.getSnapshot().failure ? null : "cleared";
   };
   retryNativeWorkingSaveRef.current = async () => {
+    // (For the walks: what each try of a failed queue met and how it ended.)
+    const before = nativeWorkingDocumentRef.current;
+    const met = before ? { failure: String(before.getSnapshot().failure ?? "").slice(0, 100), canWrite: before.canWrite(),
+      busy: nativeReceiptJournal.getSnapshot().busy, pending: before.getSnapshot().pendingOperationIds.length,
+      saving: before.getSnapshot().saving, held: Boolean(nativeListAutosaveRef.current.getPendingAuthorOperation?.()) } : null;
+    let saved: boolean | "threw" = "threw";
+    try { saved = await retryNativeWorkingSaveOnce(); return saved; }
+    finally {
+      const after = nativeWorkingDocumentRef.current?.getSnapshot();
+      markPdfTextLatency("working.retry", { ...(met ?? { document: false }), saved,
+        left: after?.pendingOperationIds.length ?? null, still: String(after?.failure ?? "").slice(0, 100) });
+    }
+  };
+  const retryNativeWorkingSaveOnce = async (): Promise<boolean> => {
     const document = nativeWorkingDocumentRef.current;
     if (process.env.NODE_ENV !== "production") {
       console.debug("[pdf-working] retry " + JSON.stringify({ document: Boolean(document), canWrite: document?.canWrite() ?? null,
@@ -38182,8 +38815,16 @@ export default function PdfPageWindow({
     nativeWorkingSnapshot.failure && nativeWorkingSnapshot.pendingOperationIds.length);
   const [nativeWorkingRetryTick, setNativeWorkingRetryTick] = useState(0);
   const nativeWorkingRetryAttemptRef = useRef(0);
+  
+
+
+
+
+
+
+  const nativeWorkingRetryDueRef = useRef(0);
   useEffect(() => {
-    if (!nativeWorkingFailureActive) { nativeWorkingRetryAttemptRef.current = 0; return; }
+    if (!nativeWorkingFailureActive) { nativeWorkingRetryAttemptRef.current = 0; nativeWorkingRetryDueRef.current = 0; return; }
     // (Six seconds after the first look: a write the server lost to its
     // worker is run again there two seconds after the save, and read here.)
     const delays = [3_000, 6_000, 10_000, 30_000, 60_000, 120_000];
@@ -38193,13 +38834,17 @@ export default function PdfPageWindow({
       timer = 0;
       if (cancelled) return;
       nativeWorkingRetryAttemptRef.current += 1;
+      nativeWorkingRetryDueRef.current = 0;
       void retryNativeWorkingSaveRef.current().then((saved) => {
         if (!cancelled && !saved) setNativeWorkingRetryTick((tick) => tick + 1);
       }, () => { if (!cancelled) setNativeWorkingRetryTick((tick) => tick + 1); });
     };
     const schedule = (ms: number) => { if (!timer) timer = window.setTimeout(retry, ms); };
-    schedule(delays[Math.min(nativeWorkingRetryAttemptRef.current, delays.length - 1)]);
-    const soon = () => { if (timer) window.clearTimeout(timer); timer = 0; schedule(1_000); };
+    if (!nativeWorkingRetryDueRef.current) {
+      nativeWorkingRetryDueRef.current = Date.now() + delays[Math.min(nativeWorkingRetryAttemptRef.current, delays.length - 1)];
+    }
+    schedule(Math.max(0, nativeWorkingRetryDueRef.current - Date.now()));
+    const soon = () => { if (timer) window.clearTimeout(timer); timer = 0; nativeWorkingRetryDueRef.current = Date.now() + 1_000; schedule(1_000); };
     window.addEventListener("online", soon);
     // (A session signed in again beside the held window: what failed with it goes now -- SignedOutNotice.)
     window.addEventListener(AUTH_SESSION_RESTORED_EVENT, soon);
@@ -38396,7 +39041,7 @@ export default function PdfPageWindow({
       if (!authority) {
         settleRestoring();
         const tries = (nativeWorkingRestoreFailuresRef.current += 1);
-        markPdfTextLatency("working.restore-skipped", { why: "authority", tries });
+        markPdfTextLatency("working.restore-skipped", { why: "authority", tries, refusal: authorityRefusal });
         if (process.env.NODE_ENV !== "production") {
           console.debug("[pdf-working] held queue: page source not read " + JSON.stringify({ tries,
             sha: workingRestoreSha?.slice(0, 8) ?? null, patchback: runtime.patchback?.outputSha256?.slice(0, 8) ?? null,
@@ -39472,6 +40117,7 @@ export default function PdfPageWindow({
         frame: Boolean(nativeTextParagraphFrameRef.current), paragraphSettings: Boolean(paragraphChanges),
         layout: Boolean(layoutDraft) });
       markPdfTextLatency("edit.path", { at: "commit", path: editPath });
+      nativeListTextEditorCommittedRef.current = true;
       nativeTextCommitPathRef.current = editPath;
       nativeLineConversionRefusedRef.current = false;
       // Words of a complex script typed into a line of the page (Arabic,
@@ -39500,8 +40146,15 @@ export default function PdfPageWindow({
       
       if (!propertiesUnchanged && !moveChanged && pdfNativeTextHandoffWrapRight(nativeTextHandoffFrameRef.current,
         nativeListTextInitialLayoutRef.current?.box ?? null) !== null) {
-        const layout = layoutDraft ?? nativeListTextEditorControllerRef.current?.readDraft().layout ??
-          readNativeLineLayoutBaseRef.current();
+        const ownLayout = layoutDraft ?? nativeListTextEditorControllerRef.current?.readDraft().layout ?? null;
+        const base = ownLayout ?? readNativeLineLayoutBaseRef.current();
+        // (With no box draft of its own, the line's layout is the first
+        // letter's, handed over: the box stands as the editor shows it, in
+        // the formats of the draft.)
+        const layout = ownLayout ? { ...ownLayout, ...pdfNativeDraftBoxRules(propertyDraft, replacementText) }
+          : (base ? pdfNativeHandedOverBoxLayout({ layout: base, text: replacementText,
+          draft: propertyDraft, proof: proof?.properties ?? null,
+          shown: nativeListTextEditorControllerRef.current?.readBoxFrame?.() ?? null }) : null);
         // The formats of part of the words, from the line editor's draft, as
         
         const runs = layout && !layout.runs?.length && propertyDraft && proof?.properties
@@ -42873,7 +43526,7 @@ export default function PdfPageWindow({
       const copy = Uint8Array.from(bytes);
       window.setTimeout(() => {
         void Promise.resolve().then(() => nativePlannersRef.current.readMraiNativePdfXrefSectionCount(copy)).then((depth) => {
-          if (Number.isSafeInteger(depth) && depth >= 1 && depth <= 31 && !depths.has(sourceSha256)) {
+          if (Number.isSafeInteger(depth) && depth >= 1 && depth <= MRAI_NATIVE_MAX_XREF_SECTIONS - 1 && !depths.has(sourceSha256)) {
             depths.set(sourceSha256, depth);
             while (depths.size > 32) depths.delete(depths.keys().next().value!);
           }
@@ -43793,6 +44446,17 @@ export default function PdfPageWindow({
     const writingLine = { key: pdfNativeListTextTargetKey(selection), lineId: ownLineId,
       words: typedText ?? null, stagedHead: null as string | null };
     nativeRowFormatWritingLineRef.current = writingLine;
+    // The line model reads this line as the words retyped from now on (a
+    // format alone: as the page shows it). Left as it was, its record from
+    // the line's last ordinary finish stood: the line pressed again while
+    // another edit staged opened with that record's words -- three edits of
+    
+    // q20hpv q21kue q23tzr in no file; a record read by its id first since).
+    const modelLineKey = pdfNativeListTextTargetKey(selection);
+    if (typedText !== undefined) {
+      nativeLineModel.edited({ key: modelLineKey, lineId: ownLineId, frame: null, words: typedText,
+        before: proof.evidence.originalDisplayText ?? null });
+    } else nativeLineModel.dropped(modelLineKey, ownLineId);
     /** The box opened on the line meanwhile: on the revision the write
      * staged, or -- nothing written -- on the page as shown, as any line. */
     const settleReopenedLine = (written: boolean) => {
@@ -43914,6 +44578,8 @@ export default function PdfPageWindow({
         
         // stay a draft the line opens with), never written later by the server.
         if (savedRowId && !rowWritten) void withdrawPdfPendingEdit(pageId, savedRowId);
+        // Nothing written: the line reads as the page shows it.
+        if (!rowWritten) nativeLineModel.dropped(modelLineKey, ownLineId);
         setNativePendingEditsSavedTick((tick) => tick + 1);
         dropGhost();
         if (claimed) nativeDetachedFinishPageRef.current = null;
@@ -44090,7 +44756,18 @@ export default function PdfPageWindow({
       nativeTextCommitPathRef.current = null;
       try {
         accepted = await executeNativeTextCommit(replacementText, propertyDraft, layoutDraft, paragraphChanges);
-        markPdfTextLatency("commit.returned", { accepted });
+        // (For the walks: a refused commit names what the editor's write
+        
+        // second in 50 ms, and no mark said why.)
+        if (accepted) markPdfTextLatency("commit.returned", { accepted });
+        else {
+          const decision = readNativeTextCommitDecision();
+          const head = nativeWorkingDocumentRef.current?.getSnapshot();
+          markPdfTextLatency("commit.returned", { accepted, path: nativeTextCommitPathRef.current,
+            why: decision.enabled ? null : decision.reasonKey,
+            onHead: head ? head.workingSha256 === nativeWorkingSelectionRef.current?.sourceSha256 : null,
+            saving: head?.saving ?? null, queued: head?.pendingOperationIds.length ?? null, failure: Boolean(head?.failure) });
+        }
       } finally {
         nativeTextKeepRulesRef.current = [];
         nativeTextParagraphFrameRef.current = null;
@@ -44426,6 +45103,8 @@ export default function PdfPageWindow({
   /** Waits (up to 15 s) until the source the reader shows is no longer
    * `previous`: a run is proven against the shown source, which turns to a
    * write's revision a moment after the write is accepted. */
+  /** Why the working copy last declined a line's delete (stageNativeWorkingTextDelete), null when it took it. */
+  const lastStageDeleteDeclineRef = useRef<string | null>(null);
   const awaitReaderSourceAfter = useCallback(async (previous: string | null): Promise<boolean> => {
     for (let waited = 0; waited < 15_000; waited += 250) {
       if ((nativeListTextRuntimeRef.current.sourceRiskSnapshot?.identity.sha256 ?? null) !== previous) return true;
@@ -44466,8 +45145,10 @@ export default function PdfPageWindow({
   ): Promise<boolean | null> => {
     const decline = (why: string) => {
       markPdfTextLatency("stage.delete.declined", { why });
+      lastStageDeleteDeclineRef.current = why;
       return null;
     };
+    lastStageDeleteDeclineRef.current = null;
     const action = nativeWorkingEditGroups.forLease(actionLease);
     if (nativeWorkingStagingRef.current ||
       !(remembered ? nativeListWritableRef.current() : nativeListTextDialogWriteAuthorityIsCurrent())) {
@@ -44954,9 +45635,37 @@ export default function PdfPageWindow({
     for (let waited = 0; waited < 3_000 && nativeWorkingStagingRef.current; waited += 100) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
     }
+    // Why a delete that is not written was not: for the walks, and for the
+    // words said (a copy that only was not ready is not a text that cannot
+    // be read).
+    let momentary = false;
     if (!lease && nativeWorkingSelectionRef.current) {
-      const staged = await stageNativeWorkingTextDelete();
+      let staged = await stageNativeWorkingTextDelete();
+      // The copy was not ready for it at that moment -- an edit before it
+      // still being staged, the head moved on under the open line (the line
+      // is proved again on the new head by itself), the copy taking a file
+      // the server rewrote. The delete waits for it, as a line pressed does,
+      // and is asked again: it was given up at once, the line promoted to a
+      // direct write that needs the very bytes the copy had just left, and
+      // the reader told 「这段文字在文件中的绘制方式无法读出」 of text that
+      
+      // after another).
+      // ("unproven": the line's proof is still on its way -- the key came a
+      // fifth of a second after the press that opened it, owner-1213 k2.)
+      const MOMENTARY = new Set(["staging-or-authority", "write", "revision", "moved", "copy", "document", "unproven"]);
+      for (const until = Date.now() + 20_000; !staged && nativeWorkingSelectionRef.current && mountedRef.current &&
+        MOMENTARY.has(lastStageDeleteDeclineRef.current ?? "") && Date.now() < until;) {
+        momentary = true;
+        markPdfTextLatency("delete.asked-again", { why: lastStageDeleteDeclineRef.current });
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
+        for (let waited = 0; waited < 3_000 && nativeWorkingStagingRef.current; waited += 100) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+        }
+        if (!nativeWorkingSelectionRef.current) break;
+        staged = await stageNativeWorkingTextDelete();
+      }
       if (staged) return stagedAsOneStep();
+      momentary = momentary && MOMENTARY.has(lastStageDeleteDeclineRef.current ?? "");
       if (await promoteWorkingSelectionToSaved()) {
         lease = nativeListTextDialogLeaseRef.current;
         proof = nativeListTextDialogProofRef.current;
@@ -44982,7 +45691,9 @@ export default function PdfPageWindow({
     
     const fallbackText = proof?.fallbackText ?? null;
     if (!lease) {
-      toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
+      markPdfTextLatency("delete.not-written", { why: "no-lease", declined: lastStageDeleteDeclineRef.current, momentary });
+      // (The copy was only busy: said as that, the line as it was.)
+      toast({ title: t(momentary ? "pdf.pageWindow.editNotSavedTryAgain" : "pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
       return false;
     }
     // A line with no proof of its own run (it failed, or is not in yet) is
@@ -45213,6 +45924,7 @@ export default function PdfPageWindow({
         console.debug("[pdf-text-delete] unproven line", { removed, coveredByBox: Boolean(before) });
       }
       if (!removed) {
+        markPdfTextLatency("delete.not-written", { why: "site-1" });
         toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
         return false;
       }
@@ -45247,6 +45959,7 @@ export default function PdfPageWindow({
         if (process.env.NODE_ENV !== "production") {
           console.warn("[pdf-text-delete] covering box not removed", { message: error instanceof Error ? error.message : String(error) });
         }
+        markPdfTextLatency("delete.not-written", { why: "site-2" });
         toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
         return false;
       }
@@ -45260,6 +45973,7 @@ export default function PdfPageWindow({
       // The run is read again from the revision the box's removal made.
       if (!(await awaitNativeVectorWriteSettled(null, PDF_CROSS_TAB_COMMANDS.textObjectDeleteCommit))) {
         stage("settle-failed");
+        markPdfTextLatency("delete.not-written", { why: "site-3" });
         toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
         return false;
       }
@@ -45284,6 +45998,7 @@ export default function PdfPageWindow({
         const removedShows = await deleteLineShows(true);
         stage("line-shows", { deleted: removedShows });
         if (!removedShows) {
+          markPdfTextLatency("delete.not-written", { why: "site-4" });
           toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
           return false;
         }
@@ -45297,6 +46012,7 @@ export default function PdfPageWindow({
     if (!runSpan) {
       
       if (!(await deleteLineShows())) {
+        markPdfTextLatency("delete.not-written", { why: "site-5" });
         toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
         return false;
       }
@@ -45347,6 +46063,7 @@ export default function PdfPageWindow({
         }
         if (!nativeTextRulesNotCarriedRef.current) {
           if (nativeTextObjectDeleteRefusedRef.current) {
+            markPdfTextLatency("delete.not-written", { why: "site-6" });
             toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
           }
           nativeTextObjectDeleteRefusedRef.current = false;
@@ -45358,6 +46075,7 @@ export default function PdfPageWindow({
       // writes of their own first (the rule writer is gone): the delete is
       // said not written, the line as it was.
       if (drawn.length) {
+        markPdfTextLatency("delete.not-written", { why: "site-7" });
         toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
         return false;
       }
@@ -45415,6 +46133,7 @@ export default function PdfPageWindow({
     ));
     if (!runDeleted) {
       if (nativeTextObjectDeleteRefusedRef.current || before) {
+        markPdfTextLatency("delete.not-written", { why: "site-8" });
         toast({ title: t("pdf.pageWindow.textDeleteNotWritten"), variant: "destructive" });
       }
       nativeTextObjectDeleteRefusedRef.current = false;
@@ -47758,8 +48477,9 @@ export default function PdfPageWindow({
   )
     ? pdfNativeTransactionsRef.current.length
     : 0;
+  // (One below what a chain holds; it read 31 while a chain held 32.)
   const nativeListTextHistoryCapacityAvailable =
-    nativeListTextTransactionCount < 31;
+    nativeListTextTransactionCount < MRAI_NATIVE_MAX_XREF_SECTIONS - 1;
   /** Where Undo and Redo stand counting the steps staged on the working
    * copy and not saved yet: the journal's cursor moved by each of them.
    * Null while the copy holds anything else unsaved (an edit, a failure):
@@ -48105,7 +48825,8 @@ export default function PdfPageWindow({
     if (nativeWorkingStagingRef.current) return "copy-staging";
     if (viewerNativeFormPendingRef.current) return "form-pending";
     // The history's own capacity, as the direct replay reads it.
-    if ((Array.isArray(pdfNativeTransactionsRef.current) ? pdfNativeTransactionsRef.current.length : 0) >= 31) return "history-full";
+    if ((Array.isArray(pdfNativeTransactionsRef.current) ? pdfNativeTransactionsRef.current.length : 0) >=
+      MRAI_NATIVE_MAX_XREF_SECTIONS - 1) return "history-full";
     // The shown revision's inspection is read again after every save (the
     // page's version moved); meanwhile an open copy -- opened on a safe
     // inspection, holding only this window's own revisions since -- still
@@ -48329,6 +49050,12 @@ export default function PdfPageWindow({
     // and the copy to take the rewritten file (rw0222: the Undo after a line
     // refused at that depth failed).
     else await nativeWorkingRevisionRoomRef.current({ headRoom: true });
+    // A write of the page's author session on its way (a box's text-box
+    // write) is waited for before the step is read and planned, not after:
+    // planned first, the step met a copy that write had moved and failed at
+    // its staging -- a page delete's Undo, the page left deleted with its
+    
+    try { await awaitNativeWorkingAuthorSession(); } catch { return notStaged("author-session-busy"); }
     const runtime = nativeListTextRuntimeRef.current;
     const document = await openNativeWorkingCopy(nativeWorkingDocumentRef.current?.getSnapshot().workingSha256 ??
       runtime.sourceRiskSnapshot?.identity.sha256 ?? "");
@@ -48418,6 +49145,17 @@ export default function PdfPageWindow({
       }
       const handed = drawn && host?.isConnected ? drawn : null;
       await awaitNativeWorkingAuthorSession();
+      // (A write that began meanwhile may have moved the copy: the step is
+      // not staged on bytes it was not planned on -- moved, the press is
+      // taken up again on the copy as it is, not failed.)
+      const settled = document.getSnapshot();
+      if (!document.canWrite() || settled.workingRevision !== input.snapshot.workingRevision ||
+        settled.workingSha256 !== input.snapshot.workingSha256 || nativeListTextEditorControllerRef.current) {
+        if (handed) { handed.canvas.remove(); handed.canvas.width = 0; handed.canvas.height = 0; }
+        putRowsBack();
+        done("moved");
+        return null;
+      }
       nativeWorkingHistoryStepsRef.current.set(id, { entryId: input.entryId, direction, applied: false });
       const fromUrl = currentNativeWorkingDisplayKeyRef.current ?? nativeTextViewerSourceGenerationRef.current.previewUrl;
       nativeWorkingDisplayHeldRef.current = Boolean(handed);
@@ -48719,8 +49457,9 @@ export default function PdfPageWindow({
       try { outcome = await document.replanUndoneLast(); } catch { outcome = "none"; }
       markPdfTextLatency("held-text.replan", { id, outcome });
       if (outcome === "unplannable") {
-        const { retained, convertedBoxes } = keepWordsOfNativeEditsLetGo([id], document.getSnapshot().workingSha256);
+        const { retained, convertedBoxes, typed, kept } = keepWordsOfNativeEditsLetGo([id], document.getSnapshot().workingSha256);
         document.discardUndoneLast(id);
+        markPdfTextLatency("working.let-go", { edits: 1, failure: "redo-unplannable", typed, kept, said: false });
         const title = t("pdf.pageWindow.historyRedoRefusedTitle");
         if (!putConvertedBoxesBackAsDrafts(convertedBoxes, title)) {
           toast({ title, ...(retained ? { description: t("pdf.nativeTextEdit.draftRetained") } : {}),
@@ -49342,9 +50081,19 @@ export default function PdfPageWindow({
       if (failed && failed.getSnapshot().failure && failed.getSnapshot().pendingOperationIds.length &&
         !nativeListTextEditorControllerRef.current) {
         try {
-          const settled = failed.getSnapshot().failure === PDF_WORKING_PEER_VERSION_FAILURE
+          let settled = failed.getSnapshot().failure === PDF_WORKING_PEER_VERSION_FAILURE
             ? ((await rebaseNativeWorkingQueueOnPeerVersionRef.current(failed)) ? "landed" : null)
             : await settleFailedNativeWorkingQueueRef.current(failed);
+          // The settling itself found the page on another version (its
+          // failure named so, nothing of the queue there): the queue is stood
+          // on that version now, as the press above would have done, so the
+          // edit is taken back here as any held edit. Left to the queue's
+          // retry three seconds later, the press fell through to a server
+          // Undo that could not run, and the retry saved the very edit it was
+          
+          if (settled === null && failed.getSnapshot().failure === PDF_WORKING_PEER_VERSION_FAILURE) {
+            settled = (await rebaseNativeWorkingQueueOnPeerVersionRef.current(failed)) ? "landed" : null;
+          }
           markPdfTextLatency("history.failed-settled", { settled: String(settled), failure: String(failed.getSnapshot().failure ?? "") });
           if (process.env.NODE_ENV !== "production") {
             console.debug("[pdf-history] failed queue settled for undo " + JSON.stringify({ settled }));
@@ -49513,9 +50262,35 @@ export default function PdfPageWindow({
       nativeUndoPressWaitingRef.current = false;
     }
   }, [t]);
+  
+
+
+
+
+
+
+  const keepKeyboardAfterHistoryStep = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const owner = root.ownerDocument;
+    if (!root.contains(owner.activeElement)) return;
+    let looks = 0;
+    const look = () => {
+      if (!mountedRef.current || rootRef.current !== root) return;
+      const active = owner.activeElement;
+      if (!active || active === owner.body || !active.isConnected) {
+        root.focus({ preventScroll: true });
+        markPdfTextLatency("history.focus-kept", { looks });
+      }
+      looks += 1;
+      if (looks < 20) window.setTimeout(look, 100);
+    };
+    window.setTimeout(look, 0);
+  }, []);
   const executeNativeUndo = useCallback(
     () => {
       markPdfTextLatency("history.press", { direction: "undo" });
+      keepKeyboardAfterHistoryStep();
       if (dataItemId && nativeHistoryChainRef.current.depth === 0 && withdrawQueuedPdfMarkup(dataItemId)) {
         markPdfTextLatency("history.markup-withdrawn", { direction: "undo" });
         return Promise.resolve(true);
@@ -49552,7 +50327,7 @@ export default function PdfPageWindow({
         }
       }));
     },
-    [awaitConversionBoxOnCopy, dataItemId, holdCopyWriteOnItsWay, queueNativeHistory, runNativeUndoNow],
+    [awaitConversionBoxOnCopy, dataItemId, holdCopyWriteOnItsWay, keepKeyboardAfterHistoryStep, queueNativeHistory, runNativeUndoNow],
   );
   executeNativeUndoRef.current = executeNativeUndo;
   const runNativeRedoNow = useCallback(
@@ -49634,6 +50409,7 @@ export default function PdfPageWindow({
   const executeNativeRedo = useCallback(
     () => {
       markPdfTextLatency("history.press", { direction: "redo" });
+      keepKeyboardAfterHistoryStep();
       if (!dataItemId) return holdCopyWriteOnItsWay(queueNativeHistory("redo", runNativeRedoNow));
       nativeHistoryBarriersRef.current.redo += 1;
       return holdCopyWriteOnItsWay(enqueuePdfMarkupHistoryStep(dataItemId, async () => {
@@ -49657,7 +50433,7 @@ export default function PdfPageWindow({
         }
       }));
     },
-    [dataItemId, holdCopyWriteOnItsWay, queueNativeHistory, runNativeRedoNow],
+    [dataItemId, holdCopyWriteOnItsWay, keepKeyboardAfterHistoryStep, queueNativeHistory, runNativeRedoNow],
   );
   const saveAuthorityOwner = useMemo(
     () =>
@@ -52005,6 +52781,16 @@ export default function PdfPageWindow({
     },
     [findRenderedPdfCanvas, nativePageSizes],
   );
+  /** A box's page, its size as it is shown (a turned box grows by it). */
+  const textBoxPageShown = useCallback(
+    (box: Readonly<{ page?: unknown; insertedPageId?: string }>): { width: number; height: number } | null => {
+      const size = insertedTextBoxPageSize(insertedPagesRef.current, box) ?? resolveNativeTextBoxPageSize(Number(box.page));
+      if (!size) return null;
+      return Number(size.rotation ?? 0) % 180 === 0
+        ? { width: size.width, height: size.height } : { width: size.height, height: size.width };
+    },
+    [resolveNativeTextBoxPageSize],
+  );
   /**
    * The page's box records and boxes as a write that turns its pages to
    * `transforms` carries them (pdf/window/textBoxRecordRefit.ts): a record's
@@ -54013,8 +54799,40 @@ export default function PdfPageWindow({
               // reader's own, or the retry of the save that was refused.
               recordFits: (record) => {
                 const pageSize = insertedTextBoxPageSize(insertedPagesRef.current, record) ?? resolveNativeTextBoxPageSize(record.page - 1);
+                // (For the walks: a turned box that stands past its page's
+                
+                if (pageSize && record.angle && !record.deleted) {
+                  const quarter = ((Number(pageSize.rotation ?? 0) % 180) + 180) % 180 === 90;
+                  const shownWidth = quarter ? pageSize.height : pageSize.width;
+                  const shownHeight = quarter ? pageSize.width : pageSize.height;
+                  const bounds = rotatedBoundingBox({ x: record.x * shownWidth, y: record.y * shownHeight,
+                    width: record.width * shownWidth, height: record.height * shownHeight }, record.angle);
+                  const past = Math.max(-bounds.x, -bounds.y, bounds.x + bounds.width - shownWidth,
+                    bounds.y + bounds.height - shownHeight);
+                  const key = `${record.id}:${record.angle}:${Math.round(bounds.x)}:${Math.round(bounds.y)}`;
+                  if (past > 1 && !textBoxPastPageSaidRef.current.has(key)) {
+                    textBoxPastPageSaidRef.current.add(key);
+                    markPdfTextLatency("text-box.past-page", { id: record.id.slice(-8), angle: record.angle,
+                      turn: Number(pageSize.rotation ?? 0), past: Math.round(past),
+                      frame: [record.x, record.y, record.width, record.height].map((value) => Math.round(value * 1000) / 1000).join(",") });
+                  }
+                }
                 return !pageSize || managedNativeTextBoxRowPlanFitsPage(record, pageSize);
               },
+              // A box that stands past its page's edge altogether is written
+              // on the page: a turned one where its record can hold it, by
+              // its own axes (fitTurnedBoxOnPage); any other moved in whole.
+              fitFrame: (edit) => {
+                const turn = boxQuarterTurn(Number(edit.angle ?? 0));
+                const pageSize = turn
+                  ? insertedTextBoxPageSize(insertedPagesRef.current, edit) ?? resolveNativeTextBoxPageSize(Number(edit.page)) : null;
+                const frame = { x: Number(edit.x), y: Number(edit.y), width: Number(edit.width), height: Number(edit.height) };
+                if (!turn || !pageSize) return null;
+                const quarter = ((Number(pageSize.rotation ?? 0) % 180) + 180) % 180 === 90;
+                return fitTurnedBoxOnPage(frame, turn, quarter ? pageSize.height : pageSize.width,
+                  quarter ? pageSize.width : pageSize.height);
+              },
+              pageShown: textBoxPageShown,
             },
           );
           // (As above: the committed state's identity is this same draft.)
@@ -54077,13 +54895,49 @@ export default function PdfPageWindow({
           if (grownHeights?.size) {
             const grown = nextTextBoxEdits.map((edit) => {
               const height = grownHeights.get(edit.id);
-              return height === undefined ? edit : { ...edit, ...pdfTextBoxGrownFrame(edit, height) };
+              return height === undefined ? edit : { ...edit, ...pdfTextBoxGrownFrame(edit, height, textBoxPageShown(edit)) };
             });
             if (textBoxEditsRef.current === nextTextBoxEdits) {
               textBoxEditsRef.current = grown;
               setTextBoxEdits(grown);
             }
             nextTextBoxEdits = grown;
+          }
+          // So is a frame the write moved onto the page (a box that stood
+          // past the page's edge altogether had no record: fittedFrames).
+          const fittedFrames = reconciled.fittedFrames;
+          if (fittedFrames?.size) {
+            const fitted = nextTextBoxEdits.map((edit) => {
+              const frame = fittedFrames.get(edit.id);
+              if (!frame) return edit;
+              markPdfTextLatency("text-box.fitted-on-page", { id: edit.id.slice(-8), why: "no-frame",
+                from: [edit.x, edit.y, edit.width, edit.height].map((value) => Math.round(Number(value) * 1000) / 1000).join(","),
+                to: [frame.x, frame.y, frame.width, frame.height].map((value) => Math.round(value * 1000) / 1000).join(",") });
+              return { ...edit, ...frame };
+            });
+            if (textBoxEditsRef.current === nextTextBoxEdits) {
+              textBoxEditsRef.current = fitted;
+              setTextBoxEdits(fitted);
+            }
+            nextTextBoxEdits = fitted;
+          }
+          // A box with words that this write has no record for is said, once
+          // for the box as it stands: left out with nothing said, its words
+          // were in no file and the window read unsaved for good (rw0678,
+          
+          // below.)
+          const unwritten = reconciled.unwrittenIds.filter((id) => {
+            const edit = nextTextBoxEdits.find((entry) => entry.id === id);
+            if (!edit || (edit.runs?.length ?? 0) > 0 || Boolean(edit.officeFamily) ||
+              previousTextBoxEdits.includes(edit)) return false;
+            const key = `${id}:${edit.page}:${edit.x}:${edit.y}:${edit.width}:${edit.height}:${edit.text}`;
+            if (textBoxUnwrittenSaidRef.current.has(key)) return false;
+            textBoxUnwrittenSaidRef.current.add(key);
+            return true;
+          });
+          if (unwritten.length) {
+            markPdfTextLatency("text-box.not-written", { ids: unwritten.map((id) => id.slice(-8)).join(",") });
+            if (!options?.quiet) toast({ variant: "destructive", title: t("pdf.pageWindow.textBackgroundSaveFailed") });
           }
         }
         // A box with part of its text formatted, or set in an Office family,
@@ -55232,6 +56086,17 @@ export default function PdfPageWindow({
         const textBoxWriterAllowed = textBoxWriter.enabled ||
           ((action !== undefined || options?.joinsStepOf !== undefined) &&
             PDF_NATIVE_WORKING_EDIT_WAITS.has(textBoxWriter.reasonKey ?? ""));
+        // A box turned a quarter and nothing else the page text cannot keep
+        // is page text too, set along the box (appendText: its own axes). A
+        // line of a page turned by its /Rotate is turned with the page, and
+        // set again there at a size its run could not take it became a box
+        // at that angle: only the text-box writer took it, as a picture of
+        // its words no reader of the file's text finds, in a frame kept
+        // upright and clipped to the page as it is shown -- 293 pt past the
+        // page's foot, or not written at all with its line already deleted
+        
+        // upright page was page text (below).
+        const quarterTurned = !formula && Boolean(boxQuarterTurn(edit.angle));
         // The box of a line that became it, bold and nothing else the page
         // text cannot keep: written as page text with its bold stroked, an
         // edit of the working copy as the line's delete is, and taken back
@@ -55244,12 +56109,12 @@ export default function PdfPageWindow({
         // bold stroked, as a bold line of the page is, opened again by the
         
         const boldAsPageText = !formula && edit.bold === true &&
-          !pdfCreatedTextBoxNeedsTextBoxWriter({ ...edit, bold: false });
+          !pdfCreatedTextBoxNeedsTextBoxWriter({ ...edit, bold: false, ...(quarterTurned ? { angle: 0 } : {}) });
         // (A face the append cannot set -- a family picked for the box, a
         // converted line's serif or mono -- is a format too: the append sets
         // the bundled sans only.)
         const formatted = formula || pdfCreatedTextBoxFaceNeedsWriter(edit) ||
-          (!boldAsPageText && pdfCreatedTextBoxNeedsTextBoxWriter(edit));
+          (!boldAsPageText && pdfCreatedTextBoxNeedsTextBoxWriter(quarterTurned ? { ...edit, angle: 0 } : edit));
         // A surface painting the original upload (the version holds managed
         // text boxes) would not show page text appended to the version: the
         // new box stays a text box beside the others, as they are shown.
@@ -55274,6 +56139,19 @@ export default function PdfPageWindow({
           const requestFor = (words: string, startX: number, own: boolean) =>
             async (geometry: PdfNativeContentAppendPageGeometry): Promise<PdfNativeContentAppendRequest | null> => {
               const size = pdfNativeContentAppendDisplaySize(geometry);
+              // A box turned a quarter is set along itself: its frame and
+              // the page read in the box's own axes (the page turned back
+              // with it), where it is upright -- its room, its rows and its
+              // place on the page are read there as an upright box's are.
+              // (Words set where other words start are an upright box's.)
+              const axes = pdfNativeContentAppendBoxAxes(geometry, edit);
+              if (!axes || (axes.turn !== 0 && !own)) return null;
+              const turned = axes.turn !== 0;
+              const ownSize = turned ? pdfNativeContentAppendDisplaySize(axes.geometry) : size;
+              const boxStartX = turned ? Math.min(1, Math.max(0, axes.rect.x)) : startX;
+              const boxTop = turned ? axes.rect.y : edit.y;
+              const boxWidth = turned ? axes.rect.x + axes.rect.width - boxStartX : edit.width;
+              // (The letters are a share of the page's height as it is shown.)
               const fontSizePoints = Math.max(
                 1,
                 (edit.fontSize ?? DEFAULT_NEW_BOX_FONT_SIZE) * size.height,
@@ -55290,8 +56168,11 @@ export default function PdfPageWindow({
               // bundled face the append draws them in. Written as one line,
               
               const lines = (() => {
-                if (own && laidOutText !== text) return laidOutText;
-                const room = Math.max(0, Math.min(startX + edit.width, 1) - startX) * size.width;
+                // (A turned box's rows are broken here: the frame it is drawn
+                // in while it is a box is its record's, kept upright.)
+                if (own && !turned && laidOutText !== text) return laidOutText;
+                const within = Math.max(0, Math.min(boxStartX + boxWidth, 1) - boxStartX) * ownSize.width;
+                const room = turned && !(within > fontSizePoints) ? (1 - boxStartX) * ownSize.width : within;
                 if (!measures || !(room > 0)) return words;
                 return wrapPdfContentAppendTextByMeasure(words, room, measure);
               })();
@@ -55320,19 +56201,19 @@ export default function PdfPageWindow({
               // face's ascent and descent are more than a line height.)
               const reach = pdfContentAppendBlockHeight(rows.length, fontSizePoints, lineHeightPoints,
                 shapedLines ? PDF_CONTENT_APPEND_SHAPED_FACE_EM : PDF_CONTENT_APPEND_FACE_EM);
-              const placed = fitPdfContentAppendBlockOnPage({ x: startX, top: edit.y,
-                width: widest / size.width, height: reach / size.height });
+              const placed = fitPdfContentAppendBlockOnPage({ x: boxStartX, top: boxTop,
+                width: widest / ownSize.width, height: reach / ownSize.height });
               if (!placed) {
                 noPlaceOnPage = true;
                 markPdfTextLatency("append.no-place-on-page", { rows: rows.length, widest: Math.round(widest) });
                 return null;
               }
               if (placed.moved) {
-                markPdfTextLatency("append.kept-on-page", { rows: rows.length,
-                  dx: Math.round((placed.x - startX) * size.width), dy: Math.round((placed.top - edit.y) * size.height) });
+                markPdfTextLatency("append.kept-on-page", { rows: rows.length, ...(turned ? { turn: axes.turn } : {}),
+                  dx: Math.round((placed.x - boxStartX) * ownSize.width), dy: Math.round((placed.top - boxTop) * ownSize.height) });
               }
               const origin = pdfNativeContentAppendDisplayPoint(
-                geometry,
+                axes.geometry,
                 placed.x,
                 placed.top,
               );
@@ -55348,7 +56229,7 @@ export default function PdfPageWindow({
                     { r: 0, g: 0, b: 0 },
                   x: origin.x,
                   top: origin.y,
-                  rotation: geometry.rotation,
+                  rotation: axes.geometry.rotation,
                   lineHeightPoints,
                   ...(boldAsPageText ? { bold: true } : {}),
                 },
@@ -55475,6 +56356,26 @@ export default function PdfPageWindow({
           }
           markPdfTextLatency("append.rest-waited", { staged: staged === true });
         }
+        // A turn of the page the copy's bytes do not carry yet (the reader's
+        // rotation still being saved) holds page text back for a moment, not
+        // for good: the box waits for the turn to land and is page text then.
+        // Given to the text-box writer at once, a line that became a box as
+        // a page was being turned was a FreeText drawn from a picture, its
+        // line already deleted: thirteen words in no reader of the file's
+        
+        // edits). A minute; then the text-box writer has them, as before.
+        if (staged === false && nativeContentAppendDeclinedRef.current === "pending-page-rotation" && !options?.keepBox) {
+          let tries = 0;
+          for (const until = Date.now() + 60_000; staged === false && Date.now() < until && mountedRef.current;) {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
+            const now = textBoxEditsRef.current.find((entry) => entry.id === id && entry.page === pageIndex);
+            if (!now || now.deleted || now.text !== edit.text || !nativeTextDraftIdsRef.current.has(id)) break;
+            tries += 1;
+            staged = await stageAppend();
+            if (staged === false && nativeContentAppendDeclinedRef.current !== "pending-page-rotation") break;
+          }
+          markPdfTextLatency("append.turn-waited", { staged: staged === true, tries });
+        }
         
         // queue as AutoSave says): nothing written, the box stays a draft.
         if (options?.keepBox) return staged === true;
@@ -55540,6 +56441,32 @@ export default function PdfPageWindow({
             });
           }
           if (fallback.enabled) {
+            // A box turned a quarter that only the text-box writer keeps (a
+            // face or a format of its own) is written where its record can
+            // hold it (fitTurnedBoxOnPage): as it was set, its frame was
+            // clipped to another box past the page's edge, or dropped from
+            // the write with its line already deleted, the window reading
+            
+            {
+              const standing = textBoxEditsRef.current.find((entry) => entry.id === id && entry.page === pageIndex) ?? null;
+              const turn = standing && !standing.deleted ? boxQuarterTurn(standing.angle) : null;
+              const pageSize = standing && turn
+                ? insertedTextBoxPageSize(insertedPagesRef.current, standing) ?? resolveNativeTextBoxPageSize(pageIndex) : null;
+              if (standing && turn && pageSize) {
+                const quarter = ((Number(pageSize.rotation ?? 0) % 180) + 180) % 180 === 90;
+                const fitted = fitTurnedBoxOnPage(standing, turn, quarter ? pageSize.height : pageSize.width,
+                  quarter ? pageSize.width : pageSize.height);
+                if (fitted.x !== standing.x || fitted.y !== standing.y || fitted.width !== standing.width ||
+                  fitted.height !== standing.height) {
+                  markPdfTextLatency("text-box.fitted-on-page", { id: id.slice(-8), turn,
+                    from: [standing.x, standing.y, standing.width, standing.height].map((value) => Math.round(value * 1000) / 1000).join(","),
+                    to: [fitted.x, fitted.y, fitted.width, fitted.height].map((value) => Math.round(value * 1000) / 1000).join(",") });
+                  const refitted = textBoxEditsRef.current.map((entry) => entry === standing ? { ...standing, ...fitted } : entry);
+                  textBoxEditsRef.current = refitted;
+                  setTextBoxEdits(refitted);
+                }
+              }
+            }
             // The box is new to the page: commit it as the one undoable
             // FreeText step the Add Text route always wrote, keeping the
             // draft on a refused receipt (recordTextBoxHistory's contract).
@@ -55678,6 +56605,7 @@ export default function PdfPageWindow({
       persistNativeContentAppend,
       pushNativeContentAppendJournal,
       readNativeVectorGeometryDisabledReason,
+      resolveNativeTextBoxPageSize,
       runNativeWorkingEdit,
       t,
     ],
@@ -55707,7 +56635,10 @@ export default function PdfPageWindow({
   // standard face: runTextFormatHandoff's pressTypedFormat). With no words
   // selected a press is the whole line's; the words typed on take it from
   // the character before them.
-  const pressCreatedBoxFormats = useCallback(async (formats: CreatedBoxNativeFormats) => {
+  // `keys`: Bold, Italic and Underline pressed on the words while the
+  // stand-in held them, each on the letters it was pressed over.
+  const pressCreatedBoxFormats = useCallback(async (formats: CreatedBoxNativeFormats | null,
+    keys?: Readonly<{ field: HTMLTextAreaElement; presses: readonly StandInFormatPress[] }>) => {
     const until = async <T,>(read: () => T | null | undefined | false, ms: number): Promise<T | null> => {
       const end = Date.now() + ms;
       for (;;) {
@@ -55722,7 +56653,7 @@ export default function PdfPageWindow({
       const current = live()?.readFormat();
       return current && current.fontSize != null && current.proven !== false ? current : null;
     }, 15_000);
-    const actions = format ? createdBoxNativeFormatActions(formats, format.pageHeightPoints) : [];
+    const actions = format && formats ? createdBoxNativeFormatActions(formats, format.pageHeightPoints) : [];
     if (process.env.NODE_ENV !== "production") {
       console.info("[pdf-content-append] created box formats", { formats, actions: actions.length, proven: Boolean(format) });
     }
@@ -55737,6 +56668,21 @@ export default function PdfPageWindow({
         return;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 0));
+    }
+    if (!keys) return;
+    const { field, presses } = keys;
+    const frameDrawn = () => new Promise((resolve) => window.setTimeout(resolve, 40));
+    for (const press of presses) {
+      const before = { start: field.selectionStart, end: field.selectionEnd };
+      field.setSelectionRange(press.start, press.end);
+      await frameDrawn();
+      const applied = await until(() => live()?.applyRibbonAction({ type: "toggle", control: press.control }) || null, 3_000);
+      await frameDrawn();
+      field.setSelectionRange(before.start, before.end);
+      if (!applied) {
+        if (mountedRef.current) toast({ description: t("pdf.nativeTextEdit.formatNotApplied") });
+        return;
+      }
     }
   }, [t]);
 
@@ -55815,6 +56761,8 @@ export default function PdfPageWindow({
     // The stand-in: the box's place and type, the paper behind it (the words
     // written are painted under it a moment later), its own caret and IME.
     const frame = node.getBoundingClientRect();
+    // The page's words beside the box, before its own are among them.
+    const standingTexts = pdfNativeTextOpenerRef.current?.textsNear?.(frame) ?? null;
     const look = window.getComputedStyle(node);
     // The box's face, read now: `look` is live, and reads empty once the box
     // has left the document (it goes a few lines below).
@@ -55867,8 +56815,19 @@ export default function PdfPageWindow({
       abort.abort();
       document.removeEventListener("pointerdown", onPressElsewhere, true);
     };
+    // Bold, Italic and Underline pressed on the stand-in (a plain field, which
+    // has none of them) are the line's: kept with the letters they were
+    // pressed over and pressed there once the line editor holds the words.
+    // They were dropped: a word typed, selected and made bold within the
+    
+    const keyPresses: StandInFormatPress[] = [];
+    let finishWhenFormatted = false;
     const onPressElsewhere = (event: PointerEvent) => {
-      if (event.target !== field) leave();
+      if (event.target === field) return;
+      // Left with formats still to press: the line is opened, formatted and
+      // finished as a press outside it finishes it.
+      if (keyPresses.length > 0 && !handedOver) finishWhenFormatted = true;
+      else leave();
     };
     document.addEventListener("pointerdown", onPressElsewhere, true);
     field.addEventListener("blur", (event) => {
@@ -55887,6 +56846,16 @@ export default function PdfPageWindow({
     });
     field.addEventListener("keydown", (event) => {
       if (event.key === "Escape") leave();
+      const control = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
+        ? STAND_IN_FORMAT_KEYS[event.key.toLowerCase()] : undefined;
+      if (!control || handedOver) return;
+      event.preventDefault();
+      const start = field.selectionStart ?? 0;
+      const end = field.selectionEnd ?? start;
+      const same = keyPresses.findIndex((press) => press.control === control && press.start === start && press.end === end);
+      // (Pressed again on the same letters: taken back.)
+      if (same >= 0) keyPresses.splice(same, 1);
+      else keyPresses.push({ control, start, end });
     });
     // An input method's composition in the stand-in is the stand-in's until
     // it is set: handed over in the middle of one, the letters it had not set
@@ -56099,7 +57068,13 @@ export default function PdfPageWindow({
               mirror();
               nativeField.addEventListener("input", mirror);
               nativeField.addEventListener("blur", dropStandIn);
-              if (carriedFormats) void pressCreatedBoxFormats(carriedFormats);
+              if (carriedFormats || keyPresses.length > 0) {
+                // (The stand-in's letters, where they stand in the line.)
+                const shift = (nativeField.selectionStart ?? 0) - start;
+                void pressCreatedBoxFormats(carriedFormats, keyPresses.length > 0 ? { field: nativeField,
+                  presses: keyPresses.map((press) => ({ ...press, start: press.start + shift, end: press.end + shift })) } : undefined)
+                  .then(() => finishWhenFormatted ? nativeListTextEditorControllerRef.current?.finish() : undefined);
+              }
               // A safety net only: the editor leaving (its blur) drops it too.
               standInTimer = window.setTimeout(dropStandIn, 20_000);
               // Judged from the next frame on: the marks the editor had for
@@ -56128,6 +57103,7 @@ export default function PdfPageWindow({
             });
           },
           abort.signal,
+          standingTexts,
         ) : false;
         if (process.env.NODE_ENV !== "production") {
           console.info("[pdf-content-append] created box handoff", { id, opened, left, written: written.slice(0, 20) });
@@ -56138,7 +57114,7 @@ export default function PdfPageWindow({
         createdTextTypingRef.current = opened ? beginPdfCreatedTextTyping(firstWordsOp, written) : null;
         // The line editor never held it: its formats were not pressed (the
         // words are written plain); said, never dropped silently.
-        if (!opened && carriedFormats) toast({ description: t("pdf.nativeTextEdit.formatNotApplied") });
+        if (!opened && (carriedFormats || keyPresses.length > 0)) toast({ description: t("pdf.nativeTextEdit.formatNotApplied") });
         if (createdTextTypingRef.current) {
           pdfCreatedTextTypingOpened(createdTextTypingRef.current, readOpenNativeTextLine());
         }
@@ -62504,6 +63480,9 @@ export default function PdfPageWindow({
         held: previous?.held ?? 0, transforms, base: previous ? previous.base : pageTransformsRef.current,
         insertedTurns };
       rotationShownAheadRef.current = ahead;
+      // Kept for the tab until written: a reload while the write waits
+      // (behind a failing save, a minute and more) puts it back.
+      if (pageId) keepPdfTurnsAhead(pageId, { transforms: ahead.transforms, base: ahead.base });
       pageTransformsRef.current = transforms;
       setPageTransforms(transforms);
       const writeShownTurns = (unstarted = 0) => {
@@ -62630,8 +63609,41 @@ export default function PdfPageWindow({
       };
       writeShownTurns();
     },
-    [currentInsertedPage, runPdfPageOperations, t],
+    [currentInsertedPage, pageId, runPdfPageOperations, t],
   );
+  // The turns kept for a reload follow the write: what is still ahead of it
+  // after each write (a press written, the base moved on), none once held
+  // or put back.
+  useEffect(() => {
+    if (!pageId) return;
+    const ahead = rotationShownAheadRef.current;
+    if (ahead && ahead.generation > ahead.held) keepPdfTurnsAhead(pageId, { transforms: ahead.transforms, base: ahead.base });
+    else clearPdfTurnsAhead(pageId);
+  }, [pageId, rotationWriteTick]);
+  // Turns pressed before a reload and never written: pressed again here, once
+  // the page is read and may be written, on the page as it holds them -- not
+  // where the page holds a turn another window made since (it stands), nor
+  
+  const turnsAheadRestoredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pageId || turnsAheadRestoredRef.current === pageId || autosave.loading || !workspaceWritable ||
+      autosave.readOnly || pdfPageCount === 0) return;
+    const content = livePageRef.current?.id === pageId ? livePageRef.current.content_json : null;
+    if (!content || typeof content !== "object") return;
+    turnsAheadRestoredRef.current = pageId;
+    const kept = readPdfTurnsAhead(pageId);
+    if (!kept) return;
+    const presses = pdfTurnsToRestore(getPageTransforms(content as Record<string, unknown>), kept);
+    if (!presses || presses.length === 0 || presses.some((press) => press.page > pdfPageCount)) {
+      clearPdfTurnsAhead(pageId);
+      markPdfTextLatency("rotation.kept-not-restored", { why: presses === null ? "turned-since" : presses.length ? "pages" : "landed" });
+      return;
+    }
+    markPdfTextLatency("rotation.restored-after-reload", { pages: presses.length });
+    for (const press of presses) {
+      rotatePages({ direction: press.direction, scope: "page", rangeSpec: String(press.page), pages: [press.page] });
+    }
+  }, [autosave.loading, autosave.readOnly, pageId, pdfPageCount, rotatePages, workspaceWritable]);
 
   // With imported pages in the document (or the outline holding page
   // structure) the source rotations and sizes are not taken over, but the
@@ -68070,6 +69082,9 @@ export default function PdfPageWindow({
             ribbonSaveStatus={windowShownSaveStatus}
             ribbonSaveStatusLabel={windowSaveStatusLabel}
             annotationContextWritable={workspaceWritable && !autosave.readOnly}
+            annotationContextWritePending={!readInRanges && workspaceMe.error === null &&
+              (workspaceMe.loading || (workspaceWritable && autosave.isLocalAuthorityPending)) &&
+              !(pageWritable.known && !pageWritable.writable)}
             nativeAnnotationWriteGeneration={`${pageId}:${dataItemId ?? "none"}:${nativeAnnotationAuthorityGenerationRef.current.generation}:${nativeAnnotationHostGeneration}`}
             // Copied or imported pages do not take the page commands away:
             // they are settled into ordinary pages as a command runs
@@ -68768,6 +69783,7 @@ export default function PdfPageWindow({
           nativeParagraphBlockOffers,
           selectWholeNativeTextParagraph,
           retainNativeListTextDraft,
+          keepWordsTypedDuringNativeCommit,
           keepNativeListTextTypingDraft,
           exitReaderContentEditMode,
           requestReaderHandTool,

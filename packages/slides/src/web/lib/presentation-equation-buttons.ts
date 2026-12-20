@@ -54,6 +54,7 @@ export interface PresentationEquationSpan {
   readonly end: number;
   readonly latex: string;
   readonly display: boolean;
+  readonly wordsFont?: string;
 }
 
 /** The result of putting an equation in: the box, and the run's offsets. */
@@ -64,7 +65,11 @@ export interface PresentationEquationEdit<Block extends PresentationTextBlock = 
 }
 
 function runMathOf(equation: PresentationEquation): RunMath {
-  return equation.display ? { latex: equation.latex, display: true } : { latex: equation.latex };
+  return {
+    latex: equation.latex,
+    ...(equation.display ? { display: true } : {}),
+    ...(equation.wordsFont ? { wordsFont: equation.wordsFont } : {}),
+  };
 }
 
 /** `runs` with `[from, to)` turned into ONE run carrying `math`. */
@@ -125,7 +130,8 @@ export function presentationEquationSpans(block: PresentationTextBlock): Present
     for (const run of runs ?? []) {
       const end = cursor + run.text.length;
       if (runCarriesMath(run) && run.math) {
-        spans.push({ start: cursor, end, latex: run.math.latex, display: run.math.display === true });
+        const { latex, display, wordsFont } = run.math;
+        spans.push({ start: cursor, end, latex, display: display === true, ...(wordsFont ? { wordsFont } : {}) });
       }
       cursor = end;
     }
@@ -256,7 +262,7 @@ export function textBlockWithEquationReplaced<Block extends PresentationTextBloc
   return textBlockWithEquationAt(
     block,
     { start: span.start, end: span.end },
-    { ...equation, display: equation.display ?? span.display },
+    { wordsFont: current.wordsFont, ...equation, display: equation.display ?? span.display },
   );
 }
 

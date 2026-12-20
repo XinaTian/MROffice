@@ -5,6 +5,7 @@
  */
 import { captureSavedPageHotCacheScope, isSavedPageHotCacheScopeCurrent } from "@mrnote/core/web/lib/saved-page-hot-cache.ts";
 import type { PdfWorkingRecovery } from "./native-working-session";
+import { MRAI_NATIVE_MAX_XREF_SECTIONS } from "@mrnote/core/web/lib/pdf/engine/native/xref-section-limit.ts";
 import { createIndexedDbPdfWorkingRecoveryShadow, type PdfWorkingRecoveryShadow,
   type PdfWorkingRecoveryShadowRecord } from "./working-recovery-shadow";
 
@@ -660,7 +661,13 @@ export function createPdfWorkingRecoveryTab(env: {
           value.pageId !== input.pageId || value.dataItemId !== input.dataItemId ||
           value.recovery?.schemaVersion !== "mrai.pdf-working-recovery.v1" ||
           value.recovery.pageId !== input.pageId || !Array.isArray(value.recovery.operations) ||
-          value.recovery.operations.length > 32) throw new Error("PDF local recovery identity is invalid.");
+          // (As many edits as a chain holds revisions -- it was a literal 32,
+          // the old chain's length: the thirty-third edit held unsaved could
+          // not be kept, was refused by the copy for it, and went unwritten
+          // -- AutoSave off, forty blocks deleted before one Save, trial
+          
+          // times. The queue's own bound is what it weighs: MAX_SERIALIZED_CHARS.)
+          value.recovery.operations.length > MRAI_NATIVE_MAX_XREF_SECTIONS) throw new Error("PDF local recovery identity is invalid.");
         // This shape check is not native authority. Restoration independently
         // proves every recipe against its real saved source and output hash.
         return value.recovery as PdfWorkingRecovery;

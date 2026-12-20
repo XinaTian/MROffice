@@ -3,25 +3,9 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/**
- * A perspective text shadow on words that are not warped: Text Effects >
- * Shadow > Perspective (`a:outerShdw` with `@sx`/`@sy`/`@kx`/`@ky`, Word's
- * `w14:shadow`) is a copy of the words, scaled and skewed about one of the
- * nine anchors of the text box, moved by its offset, blurred and tinted
- * (`office_text_paint.SHADOW_TRANSFORM_KEYS`). CSS's `drop-shadow` can only
- * move a copy, so such a shadow was drawn as a halo round the words.
- *
- * Shared by the deck (`PresentationTextVisual`, a text box or placeholder's
- * `textPaint`) and the document (`documentShapeExtension`, a WordArt shape's
- * `textPaint`): the words stay the page's own DOM (measured, selected,
- * edited, read aloud); a canvas BEHIND them paints only the shadow, from the
- * glyphs as laid out (`collectTextWarpGlyphs`) and the warp painter's own
- * shadow geometry (`textWarpShadowMatrix` / `textWarpShadowAnchor`); its anchor is on the words' own bounds, as Windows
- * PowerPoint casts it. A shadow with no transform stays the paint's `drop-shadow`
- * (`officeTextPaintCss`), pixel for pixel as before.
- */
-
+import { POWERPOINT_SHADOW_BLUR_DEVIATION } from "./office-shadow-effects";
 import { officeTextShadowTransformed } from "./office-text-paint";
+import { powerPointTextShadowScale } from "./presentation/powerpoint-text-shadow-scale";
 import {
   collectTextWarpGlyphs,
   textWarpShadowAnchor,
@@ -43,6 +27,34 @@ export interface TextShadowCopyInput {
   readonly originX: number;
   readonly originY: number;
   readonly shadow: TextWarpShadow;
+  /** PowerPoint's rule: a copy a line. */
+  readonly eachLine?: boolean;
+}
+
+/** What one copy is cast from: the words of it, the shadow as far as their size takes it, its Gaussian's deviation, px. */
+export interface TextShadowCast {
+  readonly glyphs: readonly TextWarpGlyph[];
+  readonly shadow: TextWarpShadow;
+  readonly deviation: number;
+}
+
+/** The copies a box of words casts: one of them all, or one a line at the size of the line's largest words. */
+export function officeTextShadowCasts(glyphs: readonly TextWarpGlyph[], shadow: TextWarpShadow, eachLine: boolean): TextShadowCast[] {
+  if (!eachLine) return [{ glyphs, shadow, deviation: shadow.blur }];
+  const lines = new Map<number, TextWarpGlyph[]>();
+  for (const glyph of glyphs) {
+    const line = lines.get(glyph.line);
+    if (line) line.push(glyph);
+    else lines.set(glyph.line, [glyph]);
+  }
+  return [...lines.values()].map((line) => {
+    const scale = powerPointTextShadowScale(Math.max(...line.map((glyph) => glyph.fontSize)) * 0.75);
+    return {
+      glyphs: line,
+      shadow: { ...shadow, offsetX: shadow.offsetX * scale, offsetY: shadow.offsetY * scale },
+      deviation: shadow.blur * scale * POWERPOINT_SHADOW_BLUR_DEVIATION,
+    };
+  });
 }
 
 /**
@@ -56,6 +68,11 @@ export function paintOfficeTextShadowCopy(canvas: HTMLCanvasElement, input: Text
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, canvas.width, canvas.height);
   if (!input.glyphs.length || input.width <= 0 || input.height <= 0) return true;
+  return officeTextShadowCasts(input.glyphs, input.shadow, input.eachLine === true)
+    .map((cast) => paintShadowCast(canvas, context, input, cast)).every(Boolean);
+}
+
+function paintShadowCast(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D, input: TextShadowCopyInput, cast: TextShadowCast): boolean {
   const s = input.scale;
   const layer = canvas.ownerDocument.createElement("canvas");
   layer.width = canvas.width;
@@ -64,7 +81,7 @@ export function paintOfficeTextShadowCopy(canvas: HTMLCanvasElement, input: Text
   if (!layerContext) return false;
   layerContext.setTransform(s, 0, 0, s, input.originX * s, input.originY * s);
   layerContext.fillStyle = input.shadow.color;
-  for (const glyph of input.glyphs) {
+  for (const glyph of cast.glyphs) {
     layerContext.font = glyph.font;
     // The silhouette: where the glyph IS, whatever it is painted with.
     layerContext.fillText(glyph.text, glyph.x, glyph.baseline);
@@ -80,10 +97,10 @@ export function paintOfficeTextShadowCopy(canvas: HTMLCanvasElement, input: Text
   // (61 pt) perspective shadow alike, against the words' bottom-left
   
   // Upper Right / Lower Left at 192 dpi).
-  const [a, b, c, d, e, f] = officeTextShadowCopyTransform(input.shadow, officeTextShadowWordBounds(input.glyphs));
+  const [a, b, c, d, e, f] = officeTextShadowCopyTransform(cast.shadow, officeTextShadowWordBounds(cast.glyphs));
   context.save();
   context.globalAlpha = input.shadow.opacity;
-  if (input.shadow.blur > 0) context.filter = `blur(${input.shadow.blur * s}px)`;
+  if (cast.deviation > 0) context.filter = `blur(${cast.deviation * s}px)`;
   // The box-space transform, on the canvas: device px from the box's origin.
   const ox = input.originX * s;
   const oy = input.originY * s;
@@ -134,30 +151,43 @@ export function officeTextShadowCopyBleed(
   glyphs: readonly TextWarpGlyph[],
   width: number,
   height: number,
+  eachLine = false,
 ): number {
-  const [left, top, right, bottom] = officeTextShadowWordBounds(glyphs);
-  const [a, b, c, d, e, f] = officeTextShadowCopyTransform(shadow, [left, top, right, bottom]);
   let reach = 0;
-  for (const [x, y] of [[left, top], [right, top], [left, bottom], [right, bottom]]) {
-    const tx = a * x + c * y + e;
-    const ty = b * x + d * y + f;
-    reach = Math.max(reach, -tx, tx - width, -ty, ty - height);
+  for (const cast of officeTextShadowCasts(glyphs, shadow, eachLine)) {
+    const [left, top, right, bottom] = officeTextShadowWordBounds(cast.glyphs);
+    const [a, b, c, d, e, f] = officeTextShadowCopyTransform(cast.shadow, [left, top, right, bottom]);
+    for (const [x, y] of [[left, top], [right, top], [left, bottom], [right, bottom]]) {
+      const tx = a * x + c * y + e;
+      const ty = b * x + d * y + f;
+      reach = Math.max(reach, -tx, tx - width, -ty, ty - height);
+    }
   }
   return Math.ceil(Math.max(0, reach) + shadow.blur * 2);
 }
 
 export const TEXT_SHADOW_COPY_ATTRIBUTE = "data-office-text-shadow-copy";
 
-export interface TextShadowCopyOptions {
-  /** The element whose words cast the shadow (untouched). */
+/** What a copy of the words behind them is painted from: the text box, inside its insets, on the canvas. */
+export interface TextCopyBox {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly originX: number;
+  readonly originY: number;
+}
+
+interface TextCopyHost {
+  /** The element whose words are copied (untouched). */
   readonly source: HTMLElement;
-  /**
-   * The element the canvas goes into, under its content (it is made its own
-   * stacking context while the canvas is there). The canvas is laid over the
-   * source's box.
-   */
+  
+
+
+
+
+
+
   readonly host: HTMLElement;
-  readonly shadow: TextWarpShadow;
   /**
    * The text box the anchor is on: the source by default, or the frame the
    * source sits in when the source is shrink-wrapped to its lines (a deck's
@@ -168,23 +198,55 @@ export interface TextShadowCopyOptions {
   readonly insetsFromPadding?: boolean;
 }
 
+export interface TextShadowCopyOptions extends TextCopyHost {
+  readonly shadow: TextWarpShadow;
+  readonly eachLine?: boolean;
+}
+
 /**
  * Keep a canvas behind `source`'s words painted with their perspective
- * shadow. Repaints on resize, on font load and when the words change.
- * Returns the disposer.
+ * shadow. Returns the disposer.
  */
-export function attachOfficeTextShadowCopy(options: TextShadowCopyOptions): () => void {
-  const { source, host, shadow } = options;
+export function attachOfficeTextShadowCopy({ shadow, eachLine, ...host }: TextShadowCopyOptions): () => void {
+  return attachOfficeTextCopy({
+    ...host,
+    attribute: TEXT_SHADOW_COPY_ATTRIBUTE,
+    collect: (source) => collectTextWarpGlyphs(source),
+    bleed: (glyphs, width, height) => officeTextShadowCopyBleed(shadow, glyphs, width, height, eachLine),
+    paint: (canvas, glyphs, box) => {
+      paintOfficeTextShadowCopy(canvas, { ...box, glyphs, shadow, eachLine });
+    },
+  });
+}
+
+/**
+ * Keep a canvas behind `source`'s words painted with a copy of them (their
+ * perspective shadow, their reflection). Repaints on resize, on font load and
+ * when the words change. Returns the disposer.
+ */
+export function attachOfficeTextCopy<Glyph extends TextWarpGlyph>(options: TextCopyHost & {
+  readonly attribute: string;
+  readonly collect: (source: HTMLElement) => Glyph[];
+  /** How far past the text box the copy reaches, CSS px. */
+  readonly bleed: (glyphs: readonly Glyph[], width: number, height: number) => number;
+  readonly paint: (canvas: HTMLCanvasElement, glyphs: readonly Glyph[], box: TextCopyBox) => void;
+}): () => void {
+  const { source, host } = options;
   const document = host.ownerDocument;
   const view = document.defaultView;
   if (!view) return () => {};
   const canvas = document.createElement("canvas");
-  canvas.setAttribute(TEXT_SHADOW_COPY_ATTRIBUTE, "");
+  canvas.setAttribute(options.attribute, "");
   canvas.setAttribute("aria-hidden", "true");
-  Object.assign(canvas.style, { position: "absolute", pointerEvents: "none", zIndex: "-1" });
+  const placed = source.parentElement === host ? view.getComputedStyle(source) : null;
+  const under = placed !== null && /relative|absolute|fixed|sticky/.test(placed.position);
+  Object.assign(canvas.style, { position: "absolute", pointerEvents: "none", zIndex: under ? placed.zIndex : "-1" });
   const previousIsolation = host.style.isolation;
-  host.style.isolation = "isolate";
-  host.prepend(canvas);
+  if (under) host.insertBefore(canvas, source);
+  else {
+    host.style.isolation = "isolate";
+    host.prepend(canvas);
+  }
   let frame = 0;
   const paint = () => {
     frame = 0;
@@ -205,13 +267,13 @@ export function attachOfficeTextShadowCopy(options: TextShadowCopyOptions): () =
     const boxWidth = width - insets.left - insets.right;
     const boxHeight = height - insets.top - insets.bottom;
     const sourceBounds = source.getBoundingClientRect();
-    const glyphs = collectTextWarpGlyphs(source).map((glyph) => ({
+    const glyphs = options.collect(source).map((glyph) => ({
       ...glyph,
       // Into the text box's coordinates.
       x: glyph.x + (sourceBounds.left - bounds.left) / zoom - insets.left,
       baseline: glyph.baseline + (sourceBounds.top - bounds.top) / zoom - insets.top,
     }));
-    const bleed = officeTextShadowCopyBleed(shadow, glyphs, boxWidth, boxHeight);
+    const bleed = options.bleed(glyphs, boxWidth, boxHeight);
     // Wherever the canvas's containing block is: measure where (0, 0) lands
     // and move by the difference.
     Object.assign(canvas.style, { left: "0px", top: "0px" });
@@ -225,14 +287,12 @@ export function attachOfficeTextShadowCopy(options: TextShadowCopyOptions): () =
     const pixelHeight = Math.ceil((height + bleed * 2) * scale);
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    paintOfficeTextShadowCopy(canvas, {
+    options.paint(canvas, glyphs, {
       width: boxWidth,
       height: boxHeight,
-      glyphs,
       scale,
       originX: insets.left + bleed,
       originY: insets.top + bleed,
-      shadow,
     });
   };
   const schedule = () => {

@@ -272,6 +272,113 @@ export function resizeBoxFromItsStart(
 }
 
 /**
+ * A turned box given a new size in its own axes. `next` is `start` resized as
+ * if it were upright (a side moved, the others kept); a box turns about its
+ * centre, so that move of the centre is turned too -- or the side that was to
+ * stay would move: a box turned a quarter, made taller, slid sideways by half
+ * of what it grew.
+ */
+export function turnedBoxReshaped<T extends BoxRectLike>(
+  start: Readonly<BoxRectLike>,
+  next: T,
+  angle: number | undefined | null,
+  pageWidth: number,
+  pageHeight: number,
+): T {
+  const turn = normalizeBoxAngle(angle);
+  if (turn === 0 || !(pageWidth > 0) || !(pageHeight > 0)) return next;
+  const from = boxCentre(start);
+  const to = boxCentre(next);
+  const moved = rotatePointAround(
+    { x: (to.x - from.x) * pageWidth, y: (to.y - from.y) * pageHeight }, { x: 0, y: 0 }, turn);
+  return {
+    ...next,
+    x: from.x + moved.x / pageWidth - next.width / 2,
+    y: from.y + moved.y / pageHeight - next.height / 2,
+  };
+}
+
+/** The room a box has to be resized in, as the sides of its upright frame. */
+export interface BoxRoom { left: number; top: number; right: number; bottom: number }
+
+/**
+ * How far each side of a turned box may be drawn out: along its own axes from
+ * its centre to the page's edge (an upright box: the page, 0 to 1). Never
+ * nearer than the side already stands, so a first pull does not snap it in.
+ */
+export function turnedBoxRoom(
+  rect: Readonly<BoxRectLike>,
+  angle: number | undefined | null,
+  pageWidth: number,
+  pageHeight: number,
+): BoxRoom {
+  const turn = normalizeBoxAngle(angle);
+  if (turn === 0 || !(pageWidth > 0) || !(pageHeight > 0)) return { left: 0, top: 0, right: 1, bottom: 1 };
+  const centre = boxCentre(rect);
+  const at = { x: centre.x * pageWidth, y: centre.y * pageHeight };
+  const reach = (ownX: number, ownY: number): number => {
+    const along = rotatePointAround({ x: ownX, y: ownY }, { x: 0, y: 0 }, turn);
+    const toX = Math.abs(along.x) < 1e-9 ? Infinity : ((along.x > 0 ? pageWidth : 0) - at.x) / along.x;
+    const toY = Math.abs(along.y) < 1e-9 ? Infinity : ((along.y > 0 ? pageHeight : 0) - at.y) / along.y;
+    return Math.max(0, Math.min(toX, toY));
+  };
+  return {
+    left: Math.min(rect.x, centre.x - reach(-1, 0) / pageWidth),
+    top: Math.min(rect.y, centre.y - reach(0, -1) / pageHeight),
+    right: Math.max(rect.x + rect.width, centre.x + reach(1, 0) / pageWidth),
+    bottom: Math.max(rect.y + rect.height, centre.y + reach(0, 1) / pageHeight),
+  };
+}
+
+
+
+
+
+
+
+
+
+
+
+
+export function fitTurnedBoxOnPage(
+  rect: Readonly<BoxRectLike>,
+  turn: BoxQuarterTurn,
+  pageWidth: number,
+  pageHeight: number,
+): BoxRectLike {
+  if (turn === 0 || !(pageWidth > 0) || !(pageHeight > 0) ||
+    ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || !(rect.width > 0) || !(rect.height > 0)) {
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+  const own = boxRectInOwnAxes(rect, turn, pageWidth, pageHeight);
+  // (From its start to the page's far edge, as a frame resized is kept
+  // there -- resizeBoxFromItsStart; a start too near that edge to leave it a
+  // third of the page moves in instead.)
+  const room = 1 - Math.max(0, own.x);
+  const ownWidth = Math.min(own.width, room >= 1 / 3 ? room : 1);
+  const ownHeight = Math.min(own.height, 1);
+  const kept = boxRectFromOwnAxes({ x: own.x, y: own.y, width: ownWidth, height: ownHeight }, turn, pageWidth, pageHeight);
+  // Half of what it spans across and down the page as it is turned (its
+  // sides swapped on a quarter turn).
+  const quarter = turn % 180 !== 0;
+  const halfX = (quarter ? kept.height * pageHeight / pageWidth : kept.width) / 2;
+  const halfY = (quarter ? kept.width * pageWidth / pageHeight : kept.height) / 2;
+  const within = (centre: number, half: number) => half >= 0.5 ? 0.5 : Math.min(1 - half, Math.max(half, centre));
+  const centreX = within(kept.x + kept.width / 2, halfX);
+  const centreY = within(kept.y + kept.height / 2, halfY);
+  const fitted = {
+    x: centreX - kept.width / 2,
+    y: centreY - kept.height / 2,
+    width: kept.width,
+    height: kept.height,
+  };
+  // (A box that already stands so is given back as it is, to the digit.)
+  const same = (["x", "y", "width", "height"] as const).every((key) => Math.abs(fitted[key] - rect[key]) < 1e-9);
+  return same ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : fitted;
+}
+
+/**
  * The corners of a box as the page shows it -- fractions of the page, its
  * width and height along its own axes (a fraction of the page's width and of
  * its height), turned by `angle` about its centre -- in the page's pixels

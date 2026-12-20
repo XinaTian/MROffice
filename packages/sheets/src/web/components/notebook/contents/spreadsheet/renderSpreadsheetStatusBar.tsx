@@ -66,6 +66,8 @@ export interface RenderSpreadsheetStatusBarInputs {
   tiledCalculatesOnSave: boolean;
   backgroundPlanBusy: boolean;
   endMode: boolean;
+   
+  lineEditCommandHeld?: boolean;
   editingCell: { sheetId: string; row: number; col: number; mode?: "enter" | "edit"; multiline?: boolean; rich?: boolean; } | null;
   executeVisibleCommand: (controlId: string) => Promise<boolean>;
   explicitCalculationBusy: boolean;
@@ -89,7 +91,7 @@ export interface RenderSpreadsheetStatusBarInputs {
 }
 
 /** Moved verbatim from SpreadsheetWindow's JSX: a render function (not a component), so the element tree React reconciles is unchanged. */
-export function renderSpreadsheetStatusBar({ activeCell, activeCellDisplayLabel, chromeReveal = false, backgroundCalculation, tiledCalculatesOnSave, backgroundPlanBusy, editingCell, endMode, executeVisibleCommand, explicitCalculationBusy, exportStatus, exportWarmup, filterVisibility, macroRecording, openRecordMacroDialog, renderSpreadsheetZoomDial, selectionStatisticsSource, sheet, spreadsheetViewMode: windowViewMode, stopMacroRecording, t, validatedDraftPending, validationAlert, visibleCommandState, workbookDate1904 }: RenderSpreadsheetStatusBarInputs) {
+export function renderSpreadsheetStatusBar({ activeCell, activeCellDisplayLabel, chromeReveal = false, backgroundCalculation, tiledCalculatesOnSave, backgroundPlanBusy, editingCell, endMode, lineEditCommandHeld = false, executeVisibleCommand, explicitCalculationBusy, exportStatus, exportWarmup, filterVisibility, macroRecording, openRecordMacroDialog, renderSpreadsheetZoomDial, selectionStatisticsSource, sheet, spreadsheetViewMode: windowViewMode, stopMacroRecording, t, validatedDraftPending, validationAlert, visibleCommandState, workbookDate1904 }: RenderSpreadsheetStatusBarInputs) {
   
   const spreadsheetViewMode = windowViewMode;
   // Excel's status bar, left to right: the mode, End, macro recording, the cell, the selection's statistics and
@@ -118,6 +120,17 @@ export function renderSpreadsheetStatusBar({ activeCell, activeCellDisplayLabel,
             data-testid="spreadsheet-end-mode-status"
           >
             {t("spreadsheet.cellMode.endMode")}
+          </span>
+        ) : null}
+        {
+}
+        {lineEditCommandHeld ? (
+          <span
+            role="status"
+            className="shrink-0 text-xs font-medium text-slate-600"
+            data-testid="spreadsheet-line-edit-command-held"
+          >
+            {t("spreadsheet.tiledWorkbook.lineEditCommandHeld")}
           </span>
         ) : null}
         {/* Excel's macro recording button at the status bar's left end: a

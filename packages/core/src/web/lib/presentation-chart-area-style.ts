@@ -768,7 +768,7 @@ export function normalizePresentationChartSliceStyles(
       (record.seriesIndex !== undefined && record.seriesIndex === 0) ||
       (explosion !== undefined &&
         (!Number.isInteger(explosion) ||
-          (explosion as number) < 1 ||
+          (explosion as number) < 0 ||
           (explosion as number) > MAX_PRESENTATION_CHART_POINT_EXPLOSION)) ||
       (fill === undefined &&
         outline === undefined &&
@@ -776,9 +776,12 @@ export function normalizePresentationChartSliceStyles(
         explosion === undefined &&
         marker === undefined &&
         // A point's own effects alone (a funnel stage's glow or inner
-        // shadow, X-051) are a paint of its own.
+        // shadow, X-051) are a paint of its own; so is the picture that
+        
         !shapePaint?.glow &&
         !shapePaint?.innerShadow &&
+        !shapePaint?.shadow &&
+        !shapePaint?.fillPicture &&
         !shapePaint?.softEdge &&
         !shapePaint?.bevel &&
         !shapePaint?.format3d) ||

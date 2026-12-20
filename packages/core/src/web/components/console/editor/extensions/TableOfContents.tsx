@@ -25,17 +25,29 @@ import { NodeViewWrapper } from "@tiptap/react";
 import { reactNodeViewWithLivePosition } from "./reactNodeViewPosition";
 import { useEditorSurfaceEditable } from "../useEditorSurfaceEditable";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { closeHistory } from "@tiptap/pm/history";
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import {
   memo,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type CSSProperties,
+  type ReactElement,
 } from "react";
+import { insideEditablePreviewLayer } from "../../../../lib/document-import/editable-first-pages";
+import { watchIslandDraft, type IslandDraft } from "../../../../lib/editor/island-draft";
+import {
+  HELD_KEYS_ISLAND_EVENT,
+  previewIslandsHeld,
+  type HeldIslandReplay,
+  type HeldKey,
+} from "../../../../lib/editor/held-keys";
 import { sameJsonData, sameJsonValue } from "../../../../lib/same-json-value";
 import { useTranslations } from "../../../../../host/next-intl";
 import { headingStyleCss, normalizeHeadingStyles } from "../../../../lib/document-heading-styles";
@@ -600,7 +612,424 @@ type TocEntryContentProps = {
   onEditEntry?: (anchorId: string, text: string) => void;
   /** Each keystroke in the entry: its leader is laid out again. Stable. */
   onTextInput?: () => void;
+  /** The caret left the entry (after its last writing). Stable. */
+  onEntryLeft?: () => void;
+  /** Undo or Redo pressed with the caret in the entry, its typing written
+   * first: the document's own, never the browser's for the entry's text. Stable. */
+  onEntryHistory?: (redo: boolean) => void;
+  /** False where the entry is not opened for typing though the document is
+   * editable: an import's first pages (lib/editor/held-keys, the island's
+   * keys are the window's until the page's editor types them here). */
+  entryEditable?: boolean;
 };
+
+/**
+ * What an entry last wrote to the document, by its label: typing that rests
+ * is written (below), and the leaving of the entry writes only what was not
+ * written yet. Absent: what the entry is drawn with.
+ */
+const tocEntryWritten = new WeakMap<HTMLElement, string>();
+
+/** `window.__docsIslandCommitPerKeyOff = true`: typing that rests in an entry
+ * is not written; it is when the entry is left (blur, Enter, Escape) as
+ * before, and when the page is hidden, closed or saved or the entry goes. */
+function tocEntryWritesAtRest(): boolean {
+  return !(typeof window !== "undefined" &&
+    (window as Window & { __docsIslandCommitPerKeyOff?: boolean }).__docsIslandCommitPerKeyOff === true);
+}
+
+/** Counts only, never the words (`window.__docsIslandTrace`). */
+function tocIslandTrace(step: string): void {
+  if (typeof window === "undefined") return;
+  const holder = window as Window & { __docsIslandTrace?: string[] };
+  (holder.__docsIslandTrace ??= []).push(`${Math.round(performance.now())}:${step}`);
+  if (holder.__docsIslandTrace.length > 80) holder.__docsIslandTrace.shift();
+}
+
+/** Writes the entry's typed text to the document unless it is what the entry
+ * last wrote (or, never written, what it is drawn with: `drawn`). */
+function writeTocEntryLabel(label: HTMLElement, drawn: string, write: (text: string) => void): boolean {
+  const typed = sanitizeTocEntryText(label.textContent ?? "");
+  if (typed === (tocEntryWritten.get(label) ?? drawn)) return false;
+  tocEntryWritten.set(label, typed);
+  write(typed);
+  return true;
+}
+
+/** The caret of `label` after `offset` characters of its text. */
+function placeTocEntryCaret(label: HTMLElement, offset: number): void {
+  const doc = label.ownerDocument;
+  const selection = doc.getSelection();
+  if (!selection) return;
+  const range = doc.createRange();
+  const walker = doc.createTreeWalker(label, 4 /* NodeFilter.SHOW_TEXT */);
+  let left = Math.max(0, offset);
+  let last: Text | null = null;
+  let placed = false;
+  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+    last = text;
+    if (left <= text.data.length) {
+      range.setStart(text, left);
+      placed = true;
+      break;
+    }
+    left -= text.data.length;
+  }
+  if (!placed) {
+    if (last) range.setStart(last, last.data.length);
+    else range.selectNodeContents(label);
+  }
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+/** One edit at the caret of `label`, as the keyboard makes it: by the browser's
+ * own editing where it has one (an `input` event of its own), else on the text
+ * with the `input` event told. */
+function editTocEntryAtCaret(label: HTMLElement, edit: { insert: string } | { remove: "back" | "forward" }): void {
+  const doc = label.ownerDocument;
+  const command = "insert" in edit ? "insertText" : edit.remove === "back" ? "delete" : "forwardDelete";
+  try {
+    if (typeof doc.execCommand === "function" && doc.execCommand(command, false, "insert" in edit ? edit.insert : undefined)) return;
+  } catch {
+    // no editing of its own here: on the text below
+  }
+  const selection = doc.getSelection();
+  if (!selection || selection.rangeCount === 0 || !label.contains(selection.anchorNode)) return;
+  const range = selection.getRangeAt(0);
+  const caretAt = (node: globalThis.Node, at: number) => {
+    const caret = doc.createRange();
+    caret.setStart(node, at);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+  };
+  if (!range.collapsed) range.deleteContents();
+  const node = range.startContainer;
+  const at = range.startOffset;
+  if ("insert" in edit) {
+    if (node.nodeType === 3) {
+      (node as Text).insertData(at, edit.insert);
+      caretAt(node, at + edit.insert.length);
+    } else {
+      const text = doc.createTextNode(edit.insert);
+      node.insertBefore(text, node.childNodes[at] ?? null);
+      caretAt(text, edit.insert.length);
+    }
+  } else {
+    if (node.nodeType !== 3) return;
+    const text = node as Text;
+    if (edit.remove === "back" ? at === 0 : at >= text.data.length) return;
+    const from = edit.remove === "back" ? at - 1 : at;
+    text.deleteData(from, 1);
+    caretAt(text, from);
+  }
+  const Input = doc.defaultView?.InputEvent ?? doc.defaultView?.Event;
+  if (Input) label.dispatchEvent(new Input("input", { bubbles: true }));
+}
+
+/**
+ * One stay in an entry (the caret coming to its leaving) is one step of Undo,
+ * however many times its typing rested and was written meanwhile. The stay's
+ * first writing opens a step of its own (`time` null: the transaction's time
+ * is the stay's); each later one carries that time, so the document's history
+ * keeps it with the first (same node, no time between them).
+ */
+export function tocEntryEditTransaction(
+  state: EditorState,
+  pos: number,
+  attrs: Record<string, unknown>,
+  stayTime: number | null,
+): Transaction {
+  const tr = stayTime === null ? closeHistory(state.tr) : state.tr.setTime(stayTime);
+  return tr.setNodeMarkup(pos, undefined, attrs);
+}
+
+/**
+ * Dispatches a writing of an entry as `tocEntryEditTransaction` makes it, for
+ * the shared document's Undo too (its manager, where the page has one): the
+ * stay's first writing ends what it was capturing, each later one is captured
+ * with it whatever time the typing rested between them. Returns the stay's
+ * time (the first writing's).
+ */
+export function dispatchTocEntryEdit(
+  view: { state: EditorState; dispatch: (tr: Transaction) => void },
+  pos: number,
+  attrs: Record<string, unknown>,
+  stayTime: number | null,
+): number {
+  const tr = tocEntryEditTransaction(view.state, pos, attrs, stayTime);
+  const manager = yUndoPluginKey.getState(view.state)?.undoManager as
+    | { stopCapturing: () => void; captureTimeout: number }
+    | undefined;
+  if (stayTime === null || !manager) {
+    manager?.stopCapturing();
+    view.dispatch(tr);
+    return stayTime ?? tr.time;
+  }
+  const timeout = manager.captureTimeout;
+  manager.captureTimeout = Number.POSITIVE_INFINITY;
+  try {
+    view.dispatch(tr);
+  } finally {
+    manager.captureTimeout = timeout;
+  }
+  return stayTime;
+}
+
+/** The entry was left: what is typed next, anywhere, is a step of its own. */
+export function endTocEntryStay(state: EditorState): void {
+  (yUndoPluginKey.getState(state)?.undoManager as { stopCapturing: () => void } | undefined)?.stopCapturing();
+}
+
+let lastTocNotReady = "";
+
+/** Whether `label` is drawn where a reader sees it (it can take the focus). */
+function tocEntryShown(label: HTMLElement): boolean {
+  try {
+    const check = (label as HTMLElement & { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean }).checkVisibility;
+    if (typeof check === "function") return check.call(label, { visibilityProperty: true });
+    return (label.ownerDocument.defaultView?.getComputedStyle(label).visibility ?? "visible") !== "hidden";
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Types `keys`, held by the window while the first pages of an import showed
+ * this entry (lib/editor/held-keys), into the entry after `offset` characters:
+ * the entry takes the focus with its caret there, each key is typed as the
+ * keyboard types it (so the entry's own writing of each key runs), and what
+ * stands in the entry is written through `write` -- a change of the document
+ * made by its author, as typing here is. The caret stays after the last key.
+ */
+export function typeHeldKeysIntoTocEntry(
+  label: HTMLElement,
+  offset: number,
+  keys: readonly HeldKey[],
+  drawn: string,
+  write: (text: string) => void,
+): number {
+  if (!label.isContentEditable) {
+    // The page turned editable this moment and the entry is not drawn so yet
+    // (it is at the next render): opened now, the keys typed after these have
+    // their place at once.
+    try {
+      label.contentEditable = "plaintext-only";
+    } catch {
+      label.contentEditable = "true";
+    }
+    if (label.contentEditable !== "plaintext-only" && label.contentEditable !== "true") label.setAttribute("contenteditable", "true");
+  }
+  // Not shown yet (the page's first layout holds its sheets hidden): nothing
+  // hidden takes the focus. -2: the page is still opening, the caller holds
+  // the keys and asks again, and the entry's own time has not begun.
+  if (label.isConnected && !tocEntryShown(label)) {
+    if (lastTocNotReady !== "hidden") tocIslandTrace("toc-entry-replay not-ready hidden");
+    lastTocNotReady = "hidden";
+    return -2;
+  }
+  label.focus({ preventScroll: true });
+  placeTocEntryCaret(label, Math.min(offset, (label.textContent ?? "").length));
+  // The entry has the keyboard and the caret, or nothing is typed and nothing
+  
+  // 119, live build of this change: the entry was not drawn typable at the
+  // hand-over, twelve keys were counted as typed with its text unchanged, and
+  // they and the forty-three after them were nowhere.
+  const doc = label.ownerDocument;
+  const caretIn = () => {
+    const selection = doc.getSelection();
+    return doc.activeElement === label && !!selection && selection.rangeCount > 0 && label.contains(selection.anchorNode);
+  };
+  if (!label.isConnected || !caretIn()) {
+    // Why, once for each different reason (asked again every 50 ms).
+    const active = doc.activeElement;
+    let shown = "?";
+    try {
+      shown = doc.defaultView?.getComputedStyle(label).visibility ?? "?";
+    } catch {
+      // no style here
+    }
+    const why = `toc-entry-replay not-ready connected=${label.isConnected} editable=${label.isContentEditable} active=${active === label ? "entry" : active === doc.body || !active ? "body" : active.tagName.toLowerCase()} shown=${shown} boxes=${label.getClientRects().length}`;
+    if (why !== lastTocNotReady) tocIslandTrace(why);
+    lastTocNotReady = why;
+    return -1;
+  }
+  lastTocNotReady = "";
+  // A key is typed when the entry's text changed with it; the first that
+  // changes nothing ends the run here (the keys from it on are the body's).
+  let done = 0;
+  let typed = 0;
+  for (const key of keys) {
+    if (key.kind === "text") {
+      if (key.text.length > 0) {
+        const before = label.textContent ?? "";
+        editTocEntryAtCaret(label, { insert: key.text });
+        if ((label.textContent ?? "") === before) break;
+        typed += key.text.length;
+      }
+    } else if (key.kind === "backspace") editTocEntryAtCaret(label, { remove: "back" });
+    else if (key.kind === "delete") editTocEntryAtCaret(label, { remove: "forward" });
+    // Enter, Tab, an arrow or a shortcut held with them: an entry is one line
+    // and leaving it would send the keys after it nowhere; the typing stays.
+    done += 1;
+    // This key is in (typed once, never again); the caret gone from the entry
+    // after it (the entry drawn anew under the typing) ends the run.
+    if (!caretIn()) break;
+  }
+  const wrote = writeTocEntryLabel(label, drawn, write);
+  tocIslandTrace(`toc-entry-replay keys=${typed} done=${done}/${keys.length} wrote=${wrote}`);
+  return done;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function tocRowPressedOffWords(event: Event): HTMLElement | null {
+  const press = event as MouseEvent;
+  if (event.type !== "mousedown" || press.button !== 0 || press.metaKey || press.ctrlKey || press.shiftKey || press.altKey) return null;
+  const target = event.target;
+  if (!(target instanceof Element)) return null;
+  if (target.closest("[data-toc-entry-text]") || target.closest(`[${TOC_CONTROL_TAB_ATTR}]`)) return null;
+  return tocEntryOpenForTyping(target.closest<HTMLElement>(`[${TOC_ROW_ID_ATTR}]`));
+}
+
+/** The row's entry, when it is open for typing. */
+function tocEntryOpenForTyping(row: Element | null | undefined): HTMLElement | null {
+  const label = row?.querySelector<HTMLElement>("[data-toc-entry-text][contenteditable]") ?? null;
+  return label && label.getAttribute("contenteditable") !== "false" ? label : null;
+}
+
+
+
+
+
+
+
+
+
+
+
+export function takeTocRowPressOffWords(event: Event): boolean {
+  const label = tocRowPressedOffWords(event);
+  if (!label) return false;
+  event.preventDefault();
+  label.focus({ preventScroll: true });
+  placeTocEntryCaret(label, (label.textContent ?? "").length);
+  tocIslandTrace("toc-row-press entry-end");
+  return true;
+}
+
+/** A click is a press let go within this many pixels of where it went down
+ * (more is a drag: the reader selecting, as everywhere in the document). */
+const TOC_CLICK_SLOP_PX = 3;
+
+// The plain press inside a table and outside its rows that is still down: the
+// entry whose line is nearest to it, and where it went down.
+let tocPressOutsideRows: { label: HTMLElement; x: number; y: number } | null = null;
+// The click just taken for an entry (the editor is told not to read it too).
+let tocClickOutsideRowsTaken = false;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function noteTocPressOutsideRows(event: Event): void {
+  tocPressOutsideRows = null;
+  tocClickOutsideRowsTaken = false;
+  const press = event as MouseEvent;
+  if (event.type !== "mousedown" || press.button !== 0 || press.detail > 1 || press.metaKey || press.ctrlKey || press.shiftKey || press.altKey) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest("[data-toc-entry-text]") || target.closest(`[${TOC_CONTROL_TAB_ATTR}]`) || target.closest(`[${TOC_ROW_ID_ATTR}]`)) return;
+  const table = target.closest<HTMLElement>(".note-editor-toc");
+  if (!table) return;
+  let nearest: HTMLElement | null = null;
+  let nearestBy = Infinity;
+  for (const candidate of Array.from(table.querySelectorAll<HTMLElement>(`[${TOC_ROW_ID_ATTR}]`))) {
+    const label = tocEntryOpenForTyping(candidate);
+    if (!label) continue;
+    const box = candidate.getBoundingClientRect();
+    const by = press.clientY < box.top ? box.top - press.clientY : press.clientY > box.bottom ? press.clientY - box.bottom : 0;
+    if (by < nearestBy) {
+      nearest = label;
+      nearestBy = by;
+    }
+  }
+  if (nearest) tocPressOutsideRows = { label: nearest, x: press.clientX, y: press.clientY };
+}
+
+/**
+ * The press `noteTocPressOutsideRows` remembered, let go: where it went down
+ * (a click) the nearest entry takes the focus -- from wherever the browser
+ * had moved it -- with the caret after its last character; moved (a drag) it
+ * is the reader's selection and nothing is done. True when taken.
+ */
+export function takeTocClickOutsideRows(event: Event): boolean {
+  const press = tocPressOutsideRows;
+  tocPressOutsideRows = null;
+  const up = event as MouseEvent;
+  if (!press || event.type !== "mouseup" || up.button !== 0 || up.detail > 1) return false;
+  if (Math.abs(up.clientX - press.x) > TOC_CLICK_SLOP_PX || Math.abs(up.clientY - press.y) > TOC_CLICK_SLOP_PX) return false;
+  const { label } = press;
+  if (!label.isConnected || !label.hasAttribute("contenteditable") || label.getAttribute("contenteditable") === "false") return false;
+  label.focus({ preventScroll: true });
+  placeTocEntryCaret(label, (label.textContent ?? "").length);
+  tocClickOutsideRowsTaken = true;
+  tocIslandTrace("toc-row-press nearest-entry-end");
+  return true;
+}
+
+/** The editor's reading of a press: a row's, off its words, is the entry's;
+ * a click in the table outside its rows is the nearest entry's, and is not
+ * read by the editor as a click on the table (which selects it as a node). */
+export const tocRowPressPlugin = () => new Plugin({
+  key: new PluginKey("tocRowPressOffWords"),
+  props: {
+    handleDOMEvents: {
+      mousedown: (view, event) => {
+        if (!view.editable) return false;
+        if (takeTocRowPressOffWords(event)) return true;
+        noteTocPressOutsideRows(event);
+        return false;
+      },
+      mouseup: (view, event) => {
+        if (view.editable) takeTocClickOutsideRows(event);
+        return false;
+      },
+    },
+    handleClick: () => {
+      const taken = tocClickOutsideRowsTaken;
+      tocClickOutsideRowsTaken = false;
+      return taken;
+    },
+  },
+});
 
 /**
  * One entry's text, leader and page number. The table renders every entry on
@@ -609,10 +1038,11 @@ type TocEntryContentProps = {
  * commits. An entry whose heading, look and page number are what they were is
  * not rendered again (its handlers are stable: they reach the table's latest).
  */
-const TocEntryContent = memo(TocEntryContentImpl, (previous, next) =>
+export const TocEntryContent = memo(TocEntryContentImpl, (previous, next) =>
   previous.pageLabel === next.pageLabel &&
   previous.fallback === next.fallback &&
   Boolean(previous.onEditEntry) === Boolean(next.onEditEntry) &&
+  (previous.entryEditable !== false) === (next.entryEditable !== false) &&
   previous.onTextInput === next.onTextInput &&
   sameJsonValue(previous.heading, next.heading) &&
   sameJsonValue(previous.settings, next.settings));
@@ -624,29 +1054,132 @@ function TocEntryContentImpl({
   pageLabel,
   onEditEntry,
   onTextInput,
+  onEntryLeft,
+  onEntryHistory,
+  entryEditable,
 }: TocEntryContentProps) {
-  const onEditText = onEditEntry ? (text: string) => onEditEntry(heading.id, text) : undefined;
-  return (
-    <>
-      {heading.number ? (
-        <span className="note-editor-toc__number" data-testid="document-toc-number">
-          {heading.number}
-        </span>
-      ) : null}
+  const drawn = heading.text || fallback;
+  const opened = Boolean(onEditEntry) && entryEditable !== false;
+  // Read by the handlers of a label kept as it was drawn (below): the latest.
+  const latest = useRef({ drawn, onEditEntry, id: heading.id, onTextInput, onEntryLeft, onEntryHistory });
+  latest.current = { drawn, onEditEntry, id: heading.id, onTextInput, onEntryLeft, onEntryHistory };
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  /** The entry is being typed into: it holds words React did not draw. */
+  const typing = useRef(false);
+  /** What the entry read when the caret came: Escape puts it back. */
+  const textAtFocus = useRef<string | null>(null);
+  const draft = useRef<IslandDraft | null>(null);
+  const keptLabel = useRef<ReactElement | null>(null);
+  /** Counts the label's drawings anew after Undo or Redo pressed in it. */
+  const drawnAnew = useRef(0);
+  const caretBack = useRef(false);
+  useLayoutEffect(() => {
+    if (!caretBack.current) return;
+    caretBack.current = false;
+    const anew = labelRef.current;
+    if (!anew || !anew.isConnected) return;
+    anew.focus({ preventScroll: true });
+    placeTocEntryCaret(anew, (anew.textContent ?? "").length);
+  });
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0);
+  // An entry was written to the document only when it was left (blur). Typed
+  // into and then never left -- the window closed, the page reloaded, the view
+  // taken down with the caret in it -- its words were in no transaction and in
+  
+  // footer's draft is (lib/editor/island-draft): when the typing rests, when
+  // the page is hidden, closed or saved, and when the entry goes. Not with
+  // each key: a key would write the whole table's entries again.
+  const write = useCallback((): boolean => {
+    const label = labelRef.current;
+    const { onEditEntry: edit, id, drawn: now } = latest.current;
+    if (!label || !edit) return false;
+    try {
+      return writeTocEntryLabel(label, now, (text) => edit(id, text));
+    } catch {
+      // The editor went first: nothing left to write into.
+      return false;
+    }
+  }, []);
+  useLayoutEffect(() => {
+    // Drawn from the document again: what it is drawn with is what it wrote.
+    if (!typing.current && labelRef.current) tocEntryWritten.delete(labelRef.current);
+  });
+  // The entry going with words in it (a composition never committed, or the
+  // switch off): written while the editor is still there.
+  useLayoutEffect(() => () => {
+    if (typing.current) write();
+    if (draft.current) latest.current.onEntryLeft?.();
+    draft.current?.stop();
+    draft.current = null;
+  }, [write]);
+  const watch = useCallback((label: HTMLElement): IslandDraft =>
+    (draft.current ??= watchIslandDraft(label, () => (typing.current ? write() : false),
+      { idleWrites: tocEntryWritesAtRest })), [write]);
+  const label = (
       <span
+        // eslint-disable-next-line react-hooks/refs -- render state of this entry only
+        key={drawnAnew.current}
+        ref={labelRef}
         className="note-editor-toc__entry-label"
         data-toc-entry-text=""
-        contentEditable={onEditText ? "plaintext-only" : undefined}
+        contentEditable={opened ? "plaintext-only" : undefined}
         suppressContentEditableWarning
         spellCheck={false}
-        onInput={onTextInput}
-        onKeyDown={
-          onEditText
+        onFocus={
+          onEditEntry
             ? (event) => {
+                textAtFocus.current = event.currentTarget.textContent ?? "";
+                watch(event.currentTarget);
+              }
+            : undefined
+        }
+        onCompositionStart={onEditEntry ? (event) => watch(event.currentTarget).composing(true) : undefined}
+        onCompositionEnd={
+          onEditEntry
+            ? (event) => {
+                typing.current = true;
+                watch(event.currentTarget).composing(false);
+              }
+            : undefined
+        }
+        onInput={(event) => {
+          latest.current.onTextInput?.();
+          if (!latest.current.onEditEntry) return;
+          typing.current = true;
+          watch(event.currentTarget).typed();
+        }}
+        onKeyDown={
+          onEditEntry
+            ? (event) => {
+                const letter = event.key.toLowerCase();
+                if ((event.metaKey || event.ctrlKey) && !event.altKey && (letter === "z" || letter === "y") &&
+                    latest.current.onEntryHistory && !event.nativeEvent.isComposing) {
+                  // Undo with the caret in the entry is the document's: what
+                  // is typed here is written first, then the whole stay is
+                  // taken back as one step. The browser's own undo of the
+                  // entry's text knows nothing of the document's history (it
+                  // took words back that a save still held).
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const redo = letter === "y" || event.shiftKey;
+                  if (typing.current) write();
+                  draft.current?.stop();
+                  draft.current = null;
+                  latest.current.onEntryLeft?.();
+                  latest.current.onEntryHistory(redo);
+                  // Drawn from the document anew, as Undo left it (a label
+                  // typed into holds words React did not draw: it is another
+                  // element now), the caret put back in it.
+                  typing.current = false;
+                  drawnAnew.current += 1;
+                  caretBack.current = true;
+                  drawAgain();
+                  return;
+                }
                 if (event.key === "Enter" || event.key === "Escape") {
                   event.preventDefault();
                   if (event.key === "Escape") {
-                    event.currentTarget.textContent = heading.text || fallback;
+                    event.currentTarget.textContent = textAtFocus.current ?? latest.current.drawn;
                   }
                   event.currentTarget.blur();
                 }
@@ -654,10 +1187,17 @@ function TocEntryContentImpl({
             : undefined
         }
         onBlur={
-          onEditText
-            ? (event) => {
-                const typed = sanitizeTocEntryText(event.currentTarget.textContent ?? "");
-                if (typed !== (heading.text || fallback)) onEditText(typed);
+          onEditEntry
+            ? () => {
+                write();
+                draft.current?.stop();
+                draft.current = null;
+                latest.current.onEntryLeft?.();
+                if (typing.current) {
+                  // Drawn from the document again (its text as written).
+                  typing.current = false;
+                  drawAgain();
+                }
               }
             : undefined
         }
@@ -677,6 +1217,22 @@ function TocEntryContentImpl({
             ))
           : heading.text || fallback}
       </span>
+  );
+  // While it is typed into, the label is the one drawn before the typing (the
+  // same element: React leaves its text alone). Drawn again when the typing
+  // is written, its text was set anew and the caret fell to the entry's start.
+  // eslint-disable-next-line react-hooks/refs -- the kept element is render state of this entry only
+  const shownLabel = typing.current && keptLabel.current ? keptLabel.current : label;
+  // eslint-disable-next-line react-hooks/refs
+  keptLabel.current = shownLabel;
+  return (
+    <>
+      {heading.number ? (
+        <span className="note-editor-toc__number" data-testid="document-toc-number">
+          {heading.number}
+        </span>
+      ) : null}
+      {shownLabel}
       {settings.showPageNumbers && !heading.noPage && !tocLevelOmitsPageNumber(settings, heading.level) ? (
         // The tab and the page number travel together: they never part
         // across a line.
@@ -734,6 +1290,36 @@ export function nativeParagraphCss(attrs: Record<string, unknown> | undefined): 
 }
 
 /**
+ * A native row's runs. A row holding an in-line equation, imported as the
+ * one Word field it is (docx reading 605: the equation is an item of the
+ * field's result), gives its result's words as the text runs they were
+ * before, so the row is drawn as it was.
+ */
+function nativeRowRuns(node: Record<string, unknown>): Record<string, unknown>[] {
+  const content = Array.isArray(node.content) ? (node.content as Record<string, unknown>[]) : [];
+  return content.flatMap((item) => {
+    const attrs = (item?.attrs ?? {}) as { preservedField?: { result?: unknown }; runStyle?: unknown };
+    const result = item?.type === "documentField" ? attrs.preservedField?.result : null;
+    if (!Array.isArray(result) || !result.some((part) => part && typeof part === "object" && "math" in part)) return [item];
+    return result
+      .filter((part): part is { text: string; style?: unknown } => typeof (part as { text?: unknown })?.text === "string")
+      .map(({ text, style }) => {
+        const look = { ...((attrs.runStyle ?? {}) as object), ...((style ?? {}) as object) } as Record<string, unknown>;
+        return {
+          type: "text",
+          text,
+          marks: [
+            ...(look.bold === true ? [{ type: "bold" }] : []),
+            ...(look.italic === true ? [{ type: "italic" }] : []),
+            ...(typeof look.fontFamily === "string" ? [{ type: "fontFamily", attrs: { family: /^[\w-]+$|["',]/.test(look.fontFamily) ? look.fontFamily : `"${look.fontFamily}"` } }] : []),
+            ...(typeof look.fontSize === "number" ? [{ type: "fontSize", attrs: { size: `${look.fontSize}px` } }] : []),
+          ],
+        };
+      });
+  });
+}
+
+/**
  * A native row's left indent and its words' toggles, as Word draws the row:
  * the TOC N paragraph style's indent and its bold, italic, All Caps and
  * Small Caps (corpus R11-D12: TOC 1 bold capitals, TOC 2 small capitals
@@ -768,8 +1354,7 @@ function nativeRowCss(node: Record<string, unknown>, attrs: Record<string, unkno
   if (stop !== null && stop - indentPt > 0.5) {
     (css as Record<string, string>)["--toc-row-tab-size"] = `${Math.round((stop - indentPt) * 100) / 100}pt`;
   }
-  const content = Array.isArray(node.content) ? (node.content as Record<string, unknown>[]) : [];
-  const run = content.find((item) => item && item.type === "text");
+  const run = nativeRowRuns(node).find((item) => item && item.type === "text");
   const marks = Array.isArray(run?.marks) ? (run?.marks as Record<string, unknown>[]) : [];
   for (const mark of marks) {
     const value = ((mark?.attrs ?? {}) as Record<string, unknown>).value;
@@ -858,8 +1443,7 @@ function nativeRunCss(node: Record<string, unknown> | undefined): CSSProperties 
  * the table's metrics (its rows stand Calibri 11 pt apart).
  */
 function nativeRowFontSizeCss(node: Record<string, unknown>): CSSProperties {
-  const content = Array.isArray(node.content) ? (node.content as Record<string, unknown>[]) : [];
-  const words = content.find((item) => {
+  const words = nativeRowRuns(node).find((item) => {
     if (!item || item.type !== "text" || typeof item.text !== "string" || !item.text.trim()) return false;
     const marks = Array.isArray(item.marks) ? (item.marks as Record<string, unknown>[]) : [];
     return !marks.some((mark) => mark?.type === "tocEntryPage");
@@ -1455,20 +2039,113 @@ function TableOfContentsView(props: NodeViewProps) {
   // selected, or one of its entries being typed into.
   const [entryFocused, setEntryFocused] = useState(false);
   const tabActive = editable && (props.selected || entryFocused);
+  /** The entry being typed into that has written, and its first writing's time. */
+  const entryStayRef = useRef<{ id: string; time: number } | null>(null);
   const handleEntryEdit = useCallback(
     (anchorId: string, text: string) => {
       const current = (cachedHeadings ?? renderSnapshot.headings).map((heading) =>
         heading.id === anchorId ? { ...heading, text: text.slice(0, 500) } : heading,
       );
-      props.updateAttributes({ cachedEntries: current });
+      // One stay in an entry is one step of Undo (tocEntryEditTransaction).
+      const pos = typeof props.getPos === "function" ? props.getPos() : undefined;
+      const at = typeof pos === "number" && !editor.isDestroyed ? editor.state.doc.nodeAt(pos) : null;
+      if (typeof pos !== "number" || !at || at.type !== node.type) {
+        props.updateAttributes({ cachedEntries: current });
+        return;
+      }
+      const stay = entryStayRef.current?.id === anchorId ? entryStayRef.current : null;
+      const time = dispatchTocEntryEdit(editor.view, pos, { ...at.attrs, cachedEntries: current }, stay?.time ?? null);
+      entryStayRef.current = { id: anchorId, time };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cachedHeadings, renderSnapshot.headings, props.updateAttributes],
+    [cachedHeadings, renderSnapshot.headings, props.updateAttributes, props.getPos, editor, node.type],
   );
+  const stableEntryHistory = useCallback((redo: boolean) => {
+    if (editor.isDestroyed) return;
+    const commands = editor.commands as unknown as { undo?: () => boolean; redo?: () => boolean };
+    if (redo) commands.redo?.();
+    else commands.undo?.();
+  }, [editor]);
+  const stableEntryLeft = useCallback(() => {
+    if (!entryStayRef.current) return;
+    entryStayRef.current = null;
+    if (!editor.isDestroyed) endTocEntryStay(editor.state);
+  }, [editor]);
 
   const handleEntryEditRef = useRef(handleEntryEdit);
   handleEntryEditRef.current = handleEntryEdit;
   const stableEntryEdit = useCallback((anchorId: string, text: string) => handleEntryEditRef.current(anchorId, text), []);
+
+  // In an import's first pages an entry is not opened for typing: it writes to
+  // the document only through this view's editor, which goes without a blur
+  
+  // import-speed 110 K4). The press says where (DocxFirstPagesPreview), the
+  // window holds the keys, and the page's table types them into the same
+  // entry (below). `window.__docsPreviewIslandsHeldOff`: as before.
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const [entriesHeld, setEntriesHeld] = useState(false);
+  useLayoutEffect(() => {
+    const held = previewIslandsHeld() && insideEditablePreviewLayer(wrapperRef.current);
+    setEntriesHeld((current) => (current === held ? current : held));
+  });
+  const getPosRef = useRef(props.getPos);
+  getPosRef.current = props.getPos;
+  const nodeSizeRef = useRef(node.nodeSize);
+  nodeSizeRef.current = node.nodeSize;
+  const drawnHeadingsRef = useRef<readonly TocHeading[]>([]);
+  drawnHeadingsRef.current = allHeadings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  useEffect(() => {
+    if (editor.isDestroyed) return undefined;
+    const dom = editor.view.dom;
+    const onHeldKeys = (event: Event) => {
+      const replay = (event as CustomEvent<HeldIslandReplay | undefined>).detail;
+      const wrapper = wrapperRef.current;
+      if (!replay || replay.taken || replay.target.kind !== "toc" || !wrapper) return;
+      if (insideEditablePreviewLayer(wrapper)) return;
+      const id = replay.target.id;
+      const row = Array.from(wrapper.querySelectorAll<HTMLElement>(`[${TOC_ROW_ID_ATTR}]`))
+        .find((candidate) => candidate.getAttribute(TOC_ROW_ID_ATTR) === id);
+      const label = row?.querySelector<HTMLElement>("[data-toc-entry-text]") ?? null;
+      const heading = drawnHeadingsRef.current.find((candidate) => candidate.id === id);
+      // The page does not take input yet (read-only as it opens): an owner
+      // silent here left the keys to be typed at the document's start when it
+      // does, not in the entry pressed. The window holds on and asks again.
+      if (!editor.isEditable) {
+        replay.wait = true;
+        replay.opening = true;
+        return;
+      }
+      // This table has no such entry (now, or yet -- its headings may not be
+      // read): the window holds on for the entry's time. Past it the keys are
+      // kept and shown to insert or copy; they are never typed in the body by
+      // themselves (lib/editor/held-keys keepIslandKeys).
+      if (!label || !heading) {
+        replay.wait = true;
+        return;
+      }
+      const done = typeHeldKeysIntoTocEntry(
+        label,
+        replay.target.offset,
+        replay.keys,
+        heading.text || tRef.current("toc.untitled"),
+        (text) => stableEntryEdit(id, text),
+      );
+      // The entry is there and did not take the caret (not drawn typable yet):
+      // the window holds on and asks again; nothing is taken and nothing lost.
+      if (done < 0) {
+        replay.wait = true;
+        // Not shown yet: the page's opening, not the entry's time.
+        if (done === -2) replay.opening = true;
+        return;
+      }
+      replay.taken = true;
+      replay.typed = done;
+    };
+    dom.addEventListener(HELD_KEYS_ISLAND_EVENT, onHeldKeys);
+    return () => dom.removeEventListener(HELD_KEYS_ISLAND_EVENT, onHeldKeys);
+  }, [editor, stableEntryEdit]);
 
   const handleEntryClick = useCallback(
     (anchorId: string) => {
@@ -1508,6 +2185,7 @@ function TableOfContentsView(props: NodeViewProps) {
 
   return (
     <NodeViewWrapper
+      ref={wrapperRef}
       className="note-editor-toc"
       data-testid="document-toc"
       data-show-page-numbers={settings.showPageNumbers ? "true" : "false"}
@@ -1663,7 +2341,10 @@ function TableOfContentsView(props: NodeViewProps) {
                     fallback={t("toc.untitled")}
                     pageLabel={pageLabelOf(heading)}
                     onEditEntry={editable ? stableEntryEdit : undefined}
+                    entryEditable={!entriesHeld}
                     onTextInput={stableRelayoutLeaders}
+                    onEntryLeft={stableEntryLeft}
+                    onEntryHistory={stableEntryHistory}
                   />
                 </span>
               )}
@@ -1864,6 +2545,10 @@ const TableOfContents = Node.create<{
         (event.target.closest("[data-toc-entry-text][contenteditable]") !== null ||
           event.target.closest(`[${TOC_CONTROL_TAB_ATTR}]`) !== null),
     });
+  },
+
+  addProseMirrorPlugins() {
+    return [tocRowPressPlugin()];
   },
 
   addKeyboardShortcuts() {

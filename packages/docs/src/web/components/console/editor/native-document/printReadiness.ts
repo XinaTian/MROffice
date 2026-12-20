@@ -22,6 +22,17 @@ const PRINT_SOURCE_QUIET_MS = 300;
  * unavailable: its two automatic retries, each with a 15 s deadline. */
 export const PRINT_FONT_PLAN_RETRY_GRACE_MS = 45_000;
 const PRINT_DIALOG_DELAY_MS = 100;
+/** Sent to the editor's root by a print that finds the font plan
+ * unavailable: the page's plan (useDocumentDisplayFonts) is asked again. */
+export const DOCUMENT_DISPLAY_FONT_RETRY_EVENT = "mrn-document-display-fonts-retry";
+
+
+
+
+
+export function documentFontPlanRecoveryOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsFontPlanRecoveryOff?: boolean }).__docsFontPlanRecoveryOff === true;
+}
 
 export type PrintReadinessErrorCode =
   | "aborted"
@@ -321,6 +332,7 @@ export function waitForDocumentPrintSource(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let readySamples = 0;
     let unavailableSince: number | null = null;
+    let retryAsked = false;
     // The pages still being drawn (a text box's tab stops sized after its
     
     let lastChange = Date.now();
@@ -357,6 +369,13 @@ export function waitForDocumentPrintSource(
       // own print of the app that followed gave 10 pages for 5.
       const now = Date.now();
       if (state === "unavailable") {
+        // Asked once more by the print itself, before the grace runs out: a
+        // plan stuck "unavailable" for good (font-characters-unstable, after
+        // its own retries) otherwise ended every print of the page.
+        if (unavailableSince === null && !retryAsked && !documentFontPlanRecoveryOff()) {
+          retryAsked = true;
+          root.dispatchEvent(new CustomEvent(DOCUMENT_DISPLAY_FONT_RETRY_EVENT));
+        }
         unavailableSince ??= now;
         if (now - unavailableSince >= PRINT_FONT_PLAN_RETRY_GRACE_MS || now >= deadline) {
           return finish(new PrintReadinessError("font-load", "Document display fonts are unavailable."));

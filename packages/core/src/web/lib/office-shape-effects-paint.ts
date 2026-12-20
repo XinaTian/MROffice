@@ -42,7 +42,9 @@ import {
 import {
   isOfficePictureEffectPreset,
   officePictureEffectPresetEffects,
+  officePictureEffectPresetParts,
 } from "./office-picture-effect-presets";
+import { LIGHT_DIRECTION_DEG, obliqueDepthOffset, turnedDepthOffset, WALL_AMBIENT, WALL_LIGHTS } from "./office-depth-direction";
 import { officeShadowCss, officeShadowSilhouette, type OfficeShadowEffect } from "./office-shadow-effects";
 
 const EMU_PER_PX = 9_525;
@@ -72,6 +74,8 @@ export interface OfficeShapeEffectsPaint {
   readonly primitives: readonly OfficeShapeEffectPrimitive[];
   /** CSS filter functions after the SVG filter (outer shadow, glow). */
   readonly cssFilters: readonly string[];
+  /** The glow among them, as it is cast by a Perspective shadow's silhouette (`officeShapeGlowFilters`). */
+  readonly glow?: { readonly blur: number; readonly alpha: number };
   readonly silhouette: OfficeShapeShadowSilhouette | null;
   /** `-webkit-box-reflect`, or "". */
   readonly reflect: string;
@@ -121,6 +125,16 @@ export function officeShapeShadowDropShadow(
   // drop-shadow() takes the blur radius CSS reads as twice the deviation.
   const radius = blurDeviation === 0.25 ? px(shadow.blurRad) / 2 : Math.round(px(shadow.blurRad) * 2 * blurDeviation * 100) / 100;
   return `drop-shadow(${x}px ${y}px ${radius}px ${rgba(shadow.color, shadow.alpha)})`;
+}
+
+
+
+
+
+export function officeShapeGlowFilters(paint: OfficeShapeEffectsPaint, hex: string): string {
+  if (!paint.glow) return "";
+  const cast = `drop-shadow(0 0 ${paint.glow.blur}px ${rgba(hex, paint.glow.alpha)})`;
+  return `${cast} ${cast}`;
 }
 
 /** The opacity a Perspective shadow's silhouette is drawn at (its colour's alpha). */
@@ -205,6 +219,14 @@ const MATERIAL_SHINE: Readonly<Partial<Record<OfficeMaterialPreset, Readonly<Par
   metal: { threePt: [1.0043, 4.9], balanced: [0.9953, 9.0], soft: [1.0117, 1.1], twoPt: [0.9860, 7.9] },
   softmetal: { threePt: [1.0472, 7.9], balanced: [1.0583, 12.0], soft: [1.0218, 4.0], twoPt: [1.0426, 9.3] },
 };
+
+
+
+
+
+
+
+const MATERIAL_OPACITY: Readonly<Partial<Record<OfficeMaterialPreset, number>>> = { powder: 0.5, translucentPowder: 0.7, clear: 0.1 };
  
 const MATERIAL_WASH: Readonly<Partial<Record<OfficeMaterialPreset, Readonly<Partial<Record<OfficeLightRig, readonly number[]>>>>>> = {
   powder: {
@@ -265,13 +287,17 @@ const WIREFRAME_FACE = 166;
 
 
 
-function officeFaceLight(material: string | undefined, rig: string | undefined): { scale: Rgb; offset: Rgb } {
+function officeFaceLight(material: string | undefined, rig: string | undefined): { scale: Rgb; offset: Rgb; opacity?: number } {
   const lightRig = (rig && rig in RIG_FACE_SCALE ? rig : "threePt") as OfficeLightRig;
   const preset = (material ?? "warmMatte") as OfficeMaterialPreset;
   if (preset === "legacyWireframe") return { scale: [0, 0, 0], offset: [WIREFRAME_FACE, WIREFRAME_FACE, WIREFRAME_FACE] };
   if (preset === "flat") return { scale: RIG_FACE_SCALE.flat!, offset: [0, 0, 0] };
   const wash = MATERIAL_WASH[preset]?.[lightRig];
-  if (wash) return { scale: [wash[0]!, wash[1]!, wash[2]!], offset: [wash[3]!, wash[4]!, wash[5]!] };
+  if (wash) {
+    const opacity = MATERIAL_OPACITY[preset] ?? 1;
+    const through = 255 * (1 - opacity);
+    return { scale: [wash[0]!, wash[1]!, wash[2]!], offset: [wash[3]! - through, wash[4]! - through, wash[5]! - through], opacity };
+  }
   const rigScale = RIG_FACE_SCALE[lightRig]!;
   // Matte, Dark Edge and Soft Edge shine not at all; a material not measured
   // (a legacy one) shines as warm matte does.
@@ -286,11 +312,6 @@ const scaled = (r: number, g: number, b: number): FaceRows => [
   [0, g, 0, 0, 0],
   [0, 0, b, 0, 0],
 ];
-/** Where `ST_LightRigDirection` puts the light, clockwise from the top. */
-const LIGHT_DIRECTION_DEG: Readonly<Record<string, number>> = {
-  t: 0, tr: 45, r: 90, br: 135, b: 180, bl: 225, l: 270, tl: 315,
-};
-
 /** A wall of a solid by the way it faces on the slide. */
 type WallFacing = "up" | "right" | "down" | "left";
 
@@ -363,10 +384,33 @@ export function officeShape3dFaceTiltWhite(
   return Math.round((white / 255) * 1000) / 1000;
 }
 
-/** The face's colour matrix (`feColorMatrix` values) under a 3-D format. */
+
+
+
+
+
+
+
+export function officeShape3dFaceTiltShade(
+  format3d: OfficeFormat3dEffect | null | undefined,
+  tilt: { readonly x: number; readonly y: number } | null | undefined,
+): number {
+  if (!tilt || format3d?.material !== "translucentPowder" || format3d.lighting?.rig !== "soft") return 1;
+  const square = Math.cos((tilt.x * Math.PI) / 180) * Math.cos((tilt.y * Math.PI) / 180);
+  return Math.round(Math.max(0.5, 1 - (0.315 * (1 - square)) / 0.208) * 1000) / 1000;
+}
+
+
+
+
+
+
+
+
+
 export function officeShape3dFaceMatrix(
   format3d: OfficeFormat3dEffect | null | undefined,
-  options: { readonly gradientFill?: boolean; readonly tiltWhite?: number } = {},
+  options: { readonly gradientFill?: boolean; readonly tiltWhite?: number; readonly tiltShade?: number; readonly opaque?: boolean; readonly fillOpacity?: number } = {},
 ): string {
   const legacy = legacySolidLight(format3d);
   if (legacy) {
@@ -376,15 +420,17 @@ export function officeShape3dFaceMatrix(
     return [...scaled(face, face, face).map((row) => row.join(" ")), "0 0 0 1 0"].join("  ");
   }
   const face = officeFaceLight(format3d?.material, format3d?.lighting?.rig);
+  const opacity = face.opacity ?? 1;
+  const own = opacity > 0 ? 1 / opacity : 1;
   const lit = [0, 1, 2].map((index) => {
-    const row = [0, 0, 0, 0, Math.round((face.offset[index]! / 255) * 1000) / 1000];
-    row[index] = Math.round(face.scale[index]! * 1000) / 1000;
+    const row = [0, 0, 0, 0, Math.round(((face.offset[index]! * (options.opaque ? 1 : own)) / 255) * 1000) / 1000 + 0];
+    row[index] = Math.round(face.scale[index]! * own * (options.tiltShade ?? 1) * 1000) / 1000;
     return row;
   });
   // The highlight a turned face catches (`officeShape3dFaceTiltWhite`), added.
   const white = options.tiltWhite ?? 0;
   const withWhite = white ? lit.map((row) => row.map((value, column) => (column === 4 ? Math.round((value + white) * 1000) / 1000 : value))) : lit;
-  return [...withWhite.map((row) => row.join(" ")), "0 0 0 1 0"].join("  ");
+  return [...withWhite.map((row) => row.join(" ")), `0 0 0 ${options.opaque ? 1 : Math.round((opacity / (opacity < 1 ? Math.max(0.05, options.fillOpacity ?? 1) : 1)) * 1000) / 1000} 0`].join("  ");
 }
 
 /** The camera's X / Y turns (degrees) of the shape's 3-D Rotation, or its preset's. */
@@ -534,6 +580,7 @@ function officeBevelLightPrimitives(
   face: string,
   alpha: string,
   size: { readonly width: number; readonly height: number },
+  translucent = false,
 ): OfficeShapeEffectPrimitive[] {
   const widthPx = Math.max(1, Math.min(px(bevel.width), size.width / 4, size.height / 4));
   const heightPx = bevel.height === undefined ? DEFAULT_BEVEL_HEIGHT_PX : px(bevel.height);
@@ -569,6 +616,22 @@ function officeBevelLightPrimitives(
     );
   });
   const shade = `bevelShade${rig.lights.length - 1}`;
+  if (translucent) {
+    // What is seen through the face is shaded with it: the shade is laid over
+    // both, black where it darkens and white where it lights. Over white that
+    // is the product below; multiplied into a face of a tenth it left a clear
+    
+    const laid = (name: string, rows: string) => [
+      p("feColorMatrix", { in: shade, type: "matrix", values: rows, result: `bevel${name}Ink` }),
+      p("feComposite", { in: `bevel${name}Ink`, in2: alpha, operator: "in", result: `bevel${name}` }),
+    ];
+    out.push(
+      ...laid("Dark", "0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -2 0 0 0 1"),
+      ...laid("Bright", "0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  2 0 0 0 -1"),
+      p("feMerge", { result: "beveled" }, [p("feMergeNode", { in: face }), p("feMergeNode", { in: "bevelDark" }), p("feMergeNode", { in: "bevelBright" })]),
+    );
+    return out;
+  }
   out.push(
     // The face made opaque first, so its anti-aliased edge is shaded in its
     // own colour, then given its coverage back by the clip.
@@ -585,21 +648,6 @@ function officeBevelLightPrimitives(
 }
 
 const fixedPx = (value: number) => Math.round(value * 1000) / 1000;
-
-
-
-
-
-
-
-
-
-const WALL_LIGHTS: readonly (readonly [azimuth: number, strength: number])[] = [
-  [270, 0.63],
-  [90, 0.845],
-  [180, 0.47],
-];
-const WALL_AMBIENT = 0.115;
 
 
 
@@ -697,34 +745,6 @@ function lightTurn(format3d: OfficeFormat3dEffect | null | undefined): number {
   return (LIGHT_DIRECTION_DEG[lighting?.direction ?? "t"] ?? 0) + (lighting?.angle ?? 0) / 60_000;
 }
 
-const OBLIQUE_DEPTH_SCALE = 0.39;
-
-
-
-
-
-
-const LEGACY_OBLIQUE_DEPTH_SCALE = 0.55;
-/** Oblique cameras look at the face square on and slant the depth (unit direction). */
-const OBLIQUE_DEPTH: Readonly<Record<string, readonly [number, number]>> = {
-  obliqueTopLeft: [-1, -1],
-  obliqueTop: [0, -1],
-  obliqueTopRight: [1, -1],
-  obliqueLeft: [-1, 0],
-  obliqueRight: [1, 0],
-  obliqueBottomLeft: [-1, 1],
-  obliqueBottom: [0, 1],
-  obliqueBottomRight: [1, 1],
-  legacyObliqueTopLeft: [-1, -1],
-  legacyObliqueTop: [0, -1],
-  legacyObliqueTopRight: [1, -1],
-  legacyObliqueLeft: [-1, 0],
-  legacyObliqueRight: [1, 0],
-  legacyObliqueBottomLeft: [-1, 1],
-  legacyObliqueBottom: [0, 1],
-  legacyObliqueBottomRight: [1, 1],
-};
-
 /**
  * Where the back of a solid `depthPx` deep lands, in the shape's own plane
  * before the camera turns it, and how many copies of the face draw the walls
@@ -745,18 +765,13 @@ function extrusionStep(
     // A legacy perspective camera is a vanishing point, not a slant: its
     // sweep is `legacyPerspectiveSweep`'s.
     if (LEGACY_PERSPECTIVE_VIEW[rotation.camera]) return null;
-    const oblique = OBLIQUE_DEPTH[rotation.camera];
+    const oblique = obliqueDepthOffset(rotation.camera, depthPx);
     if (oblique && rotation.lon === undefined && rotation.lat === undefined && rotation.rev === undefined) {
-      // PowerPoint's oblique projection draws the depth at about 0.39 of its
-      // length (measured: 30 pt deep, Oblique: Bottom Right, 7.5 / 9 pt).
-      const length = Math.hypot(oblique[0], oblique[1]);
-      const slant = rotation.camera.startsWith("legacy") ? LEGACY_OBLIQUE_DEPTH_SCALE : OBLIQUE_DEPTH_SCALE;
-      const scale = (depthPx * slant) / length;
       // The camera slants the depth on the SLIDE: a turned or flipped shape
       // draws it in its own frame, so the slant is taken back through the
       
       // back up and right like the level ones).
-      const [dx, dy] = slideToShape(frame, oblique[0] * scale, oblique[1] * scale);
+      const [dx, dy] = slideToShape(frame, oblique[0], oblique[1]);
       return wallCount(dx, dy);
     }
     const [x, y, z] = OFFICE_CAMERA_ROTATIONS[rotation.camera] ?? [0, 0, 0, 45];
@@ -771,27 +786,8 @@ function extrusionStep(
   if (!angles) return null;
   // The turn of the layer the walls are drawn in: inside the host's flips.
   angles = flippedCameraTurn(frame, angles);
-  const rad = Math.PI / 180;
-  // The host's CSS turn: rotateZ(rz) rotateX(-ry) rotateY(rx).
-  const beta = angles[0] * rad;
-  const alpha = -angles[1] * rad;
-  const gamma = angles[2] * rad;
-  const [sb, cb, sa, ca, sg, cg] = [Math.sin(beta), Math.cos(beta), Math.sin(alpha), Math.cos(alpha), Math.sin(gamma), Math.cos(gamma)];
-  // The depth vector (into the page) on the screen.
-  const sx = -depthPx * (sb * cg + cb * sa * sg);
-  const sy = -depthPx * (sb * sg - cb * sa * cg);
-  if (Math.hypot(sx, sy) < 0.5) return null;
-  // The plane's own axes on the screen.
-  const ax = cb * cg - sb * sa * sg;
-  const ay = cb * sg + sb * sa * cg;
-  const bx = -ca * sg;
-  const by = ca * cg;
-  const det = ax * by - bx * ay;
-  // Seen edge on, the plane's turn cannot be undone; the walls are not drawn.
-  if (Math.abs(det) < 0.05) return null;
-  const lx = (by * sx - bx * sy) / det;
-  const ly = (-ay * sx + ax * sy) / det;
-  return wallCount(lx, ly);
+  const back = turnedDepthOffset(angles, depthPx);
+  return back && wallCount(back[0], back[1]);
 }
 
 
@@ -1193,6 +1189,10 @@ export function officeShapeEffectsPaint(
      * shape; unstated, each drawing's own reading as before.
      */
     readonly shadowBlurDeviation?: number;
+    /** Words, not a shape: a translucent material lets nothing through them. */
+    readonly letters?: boolean;
+    /** The fill's own opacity (0..1) where it is see-through (`officeShape3dFaceMatrix`). */
+    readonly fillOpacity?: number;
     
 
 
@@ -1204,14 +1204,31 @@ export function officeShapeEffectsPaint(
 
 
     readonly scaledShadowSilhouette?: { readonly blurDeviation?: number };
+    
+
+
+
+
+
+    readonly noFrame?: boolean;
   } = {},
 ): OfficeShapeEffectsPaint | null {
   const sketch = normalizeOfficeLineSketch(options.sketch);
-  const effects = normalizeOfficePictureEffects(value) ?? (sketch ? {} : null);
-  if (!effects) return null;
-  const preset = isOfficePictureEffectPreset(effects.preset)
-    ? officePictureEffectPresetEffects(effects.preset)
+  const stated = normalizeOfficePictureEffects(value) ?? (sketch ? {} : null);
+  if (!stated) return null;
+  const preset = isOfficePictureEffectPreset(stated.preset)
+    ? officePictureEffectPresetEffects(stated.preset)
     : null;
+  // A preset's 3-D is its own bevel, contour, material and light
+  // (`officePictureEffectPresetParts`, PowerPoint's markup), drawn as any
+  // shape's that states them: a plain round bevel under the three-point
+  // light stood for them, and Preset 1's face under its soft light was a
+  // twelfth brighter than PowerPoint's, its white rim and its art deco edge
+  
+  const parts = isOfficePictureEffectPreset(stated.preset) ? officePictureEffectPresetParts(stated.preset) : null;
+  const effects = parts
+    ? (normalizeOfficePictureEffects({ ...stated, bevel: stated.bevel ?? parts.bevel, format3d: stated.format3d ?? parts.format3d }) ?? stated)
+    : stated;
   const primitives: OfficeShapeEffectPrimitive[] = [];
   const cssFilters: string[] = [];
   let silhouette: OfficeShapeShadowSilhouette | null = null;
@@ -1250,7 +1267,7 @@ export function officeShapeEffectsPaint(
     alpha = "sketchedAlpha";
   }
 
-  // Soft edges: PowerPoint's fade (`officeSoftEdgeAlpha`; look-fit
+  
   
   // 0.9 of the radius, then blurred a third of the radius wide, multiplied into
   // what the shape draws -- clear at the outline, two thirds at the radius,
@@ -1293,6 +1310,9 @@ export function officeShapeEffectsPaint(
         values: officeShape3dFaceMatrix(format3d, {
           gradientFill: options.gradientFill,
           tiltWhite: legacySolidLight(format3d) ? 0 : officeShape3dFaceTiltWhite(format3d, cameraTilt(effects, preset)),
+          tiltShade: officeShape3dFaceTiltShade(format3d, cameraTilt(effects, preset)),
+          fillOpacity: options.fillOpacity,
+          opaque: options.letters,
         }),
         result: "lit",
       }),
@@ -1302,8 +1322,10 @@ export function officeShapeEffectsPaint(
   // Contour: a band of its colour on the outline, seen face on, half
   // outside and half over the face (PowerPoint: 6 pt reaches 3 pt each way);
   // Automatic draws black, as PowerPoint draws a shape with no line.
-  const contoured = Boolean(format3d?.contour && format3d.contour.width > 0);
-  if (format3d?.contour && format3d.contour.width > 0) {
+  // A shape that paints no frame keeps its contour off what it draws: PowerPoint draws it round the shape, not round
+  
+  const contoured = !options.noFrame && Boolean(format3d?.contour && format3d.contour.width > 0);
+  if (contoured && format3d?.contour) {
     const half = px(format3d.contour.width) / 2;
     primitives.push(
       p("feMorphology", { in: alpha, operator: "dilate", radius: half, result: "contourOuter" }),
@@ -1314,7 +1336,8 @@ export function officeShapeEffectsPaint(
     );
   }
   if (bevel && bevel.width > 0) {
-    primitives.push(...officeBevelLightPrimitives(bevel, format3d, base, alpha, size));
+    const through = !options.letters && !legacySolidLight(format3d) && (officeFaceLight(format3d?.material, format3d?.lighting?.rig).opacity ?? 1) < 1;
+    primitives.push(...officeBevelLightPrimitives(bevel, format3d, base, alpha, size, through));
     base = "beveled";
   }
   // The contour is its own colour all round, never shaded by the bevel it
@@ -1526,7 +1549,9 @@ export function officeShapeEffectsPaint(
         ? (preset?.shadow ?? null)
         : null;
   if (shadow?.inner) {
-    // PowerPoint darkens the side the inner shadow is offset toward.
+    // PowerPoint darkens the side the inner shadow is offset toward (look
+    
+    // shape comes in from there: it is moved the other way.
     const radians = (shadow.dir / 60_000) * (Math.PI / 180);
     const distance = px(shadow.dist);
     primitives.push(
@@ -1535,11 +1560,11 @@ export function officeShapeEffectsPaint(
       ]),
       p("feOffset", {
         in: "outside",
-        dx: Math.round(Math.cos(radians) * distance * 100) / 100,
-        dy: Math.round(Math.sin(radians) * distance * 100) / 100,
+        dx: -Math.round(Math.cos(radians) * distance * 100) / 100 + 0,
+        dy: -Math.round(Math.sin(radians) * distance * 100) / 100 + 0,
         result: "innerShifted",
       }),
-      p("feGaussianBlur", { in: "innerShifted", stdDeviation: px(shadow.blurRad) / 2, result: "innerSpread" }),
+      p("feGaussianBlur", { in: "innerShifted", stdDeviation: px(shadow.blurRad) * (options.shadowBlurDeviation ?? 0.5), result: "innerSpread" }),
       p("feFlood", { "flood-color": shadow.color, "flood-opacity": shadow.alpha / 100_000, result: "innerInk" }),
       p("feComposite", { in: "innerInk", in2: "innerSpread", operator: "in", result: "innerShade" }),
       p("feComposite", { in: "innerShade", in2: alpha, operator: "in", result: "inner" }),
@@ -1548,15 +1573,17 @@ export function officeShapeEffectsPaint(
     base = "innerShadowed";
   } else if (shadow) {
     const css = officeShadowCss(shadow, size, options.shadowBlurDeviation === undefined ? {} : { blurDeviation: options.shadowBlurDeviation });
+    // A contour stands half its width outside the shape and casts nothing:
+    
+    // all four sides), so the copy of the shape throws it, not the drawing.
+    // (Facing the page: turned or extruded, the drawing's own outline does.)
+    const rimmed =
+      !options.noFrame && contoured && effects.rotation3d === undefined && !preset?.camera && !((format3d?.depth?.height ?? 0) > 0);
+    const thrower = options.scaledShadowSilhouette ?? (rimmed ? { blurDeviation: options.shadowBlurDeviation } : undefined);
     const scaledSilhouette =
-      options.scaledShadowSilhouette &&
-      (css?.under || (shadow.sx ?? 100_000) !== 100_000 || (shadow.sy ?? 100_000) !== 100_000)
-        ? officeShadowSilhouette(
-            shadow,
-            options.scaledShadowSilhouette.blurDeviation === undefined
-              ? {}
-              : { blurDeviation: options.scaledShadowSilhouette.blurDeviation },
-          )
+      thrower &&
+      (rimmed || css?.under || (shadow.sx ?? 100_000) !== 100_000 || (shadow.sy ?? 100_000) !== 100_000)
+        ? officeShadowSilhouette(shadow, thrower.blurDeviation === undefined ? {} : { blurDeviation: thrower.blurDeviation })
         : null;
     if (scaledSilhouette) {
       silhouette = { ...scaledSilhouette, hex: shadow.color };
@@ -1574,8 +1601,10 @@ export function officeShapeEffectsPaint(
   }
 
   const glow = effects.glow && effects.glow !== "none" ? effects.glow : null;
+  let glowCast: OfficeShapeEffectsPaint["glow"];
   if (glow && glow.radius > 0) {
     const blur = Math.max(0.5, px(glow.radius) / 2);
+    glowCast = { blur, alpha: glow.alpha };
     const color = rgba(glow.color, glow.alpha);
     cssFilters.push(`drop-shadow(0 0 ${blur}px ${color})`, `drop-shadow(0 0 ${blur}px ${color})`);
   }
@@ -1638,7 +1667,7 @@ export function officeShapeEffectsPaint(
     : perspective
       ? perspectiveReach(perspective, size)
       : 0;
-  return { primitives, cssFilters, silhouette, reflect, transform, ...(reach > 0.5 ? { region: Math.round(reach * 100) / 100 } : {}) };
+  return { primitives, cssFilters, silhouette, reflect, transform, ...(glowCast ? { glow: glowCast } : {}), ...(reach > 0.5 ? { region: Math.round(reach * 100) / 100 } : {}) };
 }
 
 /**

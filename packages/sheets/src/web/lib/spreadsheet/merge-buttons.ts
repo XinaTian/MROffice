@@ -177,7 +177,7 @@ export function sheetAfterMergeButton<S extends CellButtonsSheet & { merges?: Me
     // Merge & Center is the Center pick of the Horizontal list: it replaces
     // a Center Across Selection (or Fill, Justify) the cell had rather than
     // sitting beside it, which the file cannot say and the export dropped
-    // (xlsx-rounds R16-X02 E15).
+    
     next = updateCellStyle(next, spans[0].row, spans[0].col, cellHorizontalChoicePatch("center"));
   }
   const lineRows = (sheet as { rowStyles?: LineStyleMap }).rowStyles;
@@ -191,7 +191,7 @@ export function sheetAfterMergeButton<S extends CellButtonsSheet & { merges?: Me
     cells: anchorsShowTheirCoveredRightEdge(lined.cells, sheet.cells, lined.unread),
   };
   // A merge made inside a link the sheet holds over a large area deletes
-  // that whole link (Windows Excel, xlsx-rounds probe/n35-p948 p2f).
+  
   for (const span of spans) {
     const area = {
       r1: span.row,
@@ -325,13 +325,13 @@ function mergedAreaLinesAsExcelLeavesThem(
   return { cells: next, unread };
 }
 
-/** The cells once the merges of `before` that `after` no longer holds are
- *  unmerged, as Excel leaves them: every covered cell has its own format,
- *  link and value back, and the anchor the lines of its own record. The
- *  Unmerge button's, and Create Table's, which unmerges what it covers
- *  (xlsx-rounds WALK R285-X13 / R285-X16: the anchor kept the area's far line
- *  on the page, the file's record never had it and the save read back
- *  without it). */
+
+
+
+
+
+
+
 export function cellsAfterUnmerge(cells: CellMap, before: readonly MergeSpan[], after: readonly MergeSpan[]): CellMap {
   const kept = new Set(after.map((span) => `${span.row}:${span.col}:${span.rowSpan}:${span.colSpan}`));
   const removed = before.filter((span) => !kept.has(`${span.row}:${span.col}:${span.rowSpan}:${span.colSpan}`));
@@ -413,7 +413,7 @@ export function cellsWithTheirCoveredFormats(
       if ((r === 0 && c === 0) || Object.keys(own).length === 0) continue;
       const key = `${span.row + r}:${span.col + c}`;
       // A blank only its column's format wrote is no cell the page holds: under
-      // a merge it stood in for the record (xlsx-rounds R139-X02: a title block
+      
       // came back plain on a sheet with a font on every column).
       if (next[key] && !isMaterializedLineStyleBlank(next[key])) continue;
       if (next === cells) next = { ...cells };

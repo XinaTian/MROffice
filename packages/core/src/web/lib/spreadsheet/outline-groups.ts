@@ -579,7 +579,7 @@ export function normalizeOutlineGroups(
     const held = axis === "row" ? rows : cols;
     // The same lines twice are two levels, as the file holds them: a lone
     // <col outlineLevel="2"/> reads as a group inside a group over one column
-    // (xlsx-rounds R166-X01). Dropped here, a later outline command wrote it
+    
     // back at level 1. Only a stored outline stacks them; createGroup, what a
     // new group goes through, still takes one.
     const repeats = held.some((g) => g.start === start && g.end === end);

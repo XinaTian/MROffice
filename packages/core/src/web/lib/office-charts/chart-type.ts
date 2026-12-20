@@ -80,8 +80,14 @@ const CLASSIC_ELEMENT_STYLE_KEYS = [
 ] as const;
 
 /** The chart as that type, or `null` when its data cannot be that type. */
-/** The families Change Chart Type turns between by `c:barDir` alone (col <-> bar). */
-const BAR_FLIP_FAMILIES: ReadonlySet<string> = new Set(["column", "bar"]);
+
+
+
+
+
+
+
+const BAR_FLIP_FAMILIES: ReadonlySet<string> = new Set(["column", "bar", "line", "area", "combo"]);
 /** Chart attrs keyed by the drawn axis (horizontal X, vertical Y). */
 const PHYSICAL_AXIS_ATTR_PAIRS = [["axisTitleX", "axisTitleY"], ["axisTitleXRuns", "axisTitleYRuns"]] as const;
 /** Format keys keyed by the drawn axis. */
@@ -224,6 +230,7 @@ export function officeChartWithType(
   if (family !== "xy") {
     delete format.errorBarsX;
     delete format.errorBarXStyle;
+    delete format.seriesErrorBarsX;
   }
   // A secondary value axis' gridlines and title belong to a chart that still
   // draws one (`chartHasSecondaryValueAxis`).

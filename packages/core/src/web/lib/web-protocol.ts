@@ -78,5 +78,38 @@
 
 
 // WEB_MIN_CLIENT_PROTOCOL to 6 in the same release.
-export const WEB_CLIENT_PROTOCOL = 6;
+
+// `trackObjectInsertion` (documentCoverPage among OBJECT_INSERTION_NODE_KINDS:
+// a cover put in with Track Changes on is one tracked insertion, Reject takes
+// it out, Accept keeps it). A page of protocol 6 and below has no such
+// attribute on documentCoverPage: its binding and its saves drop it, so a
+// cover inserted with Track Changes on would lose its revision there. Nothing
+// an older page sends changes while docx reading 591 is off
+// (settings.docx_tracked_cover_insertions, default off: the API neither reads
+// nor writes a cover's insertion), so the minimum stays as it is. To switch
+
+// least 7 days, raise WEB_MIN_CLIENT_PROTOCOL to 7 in the same release (after
+// the minimum 6 of reading 572).
+
+// the page knows workbook readings 1430 and 1431. 1430 (gdi-digit-widths,
+
+// the digit width Windows GDI measured (lib/spreadsheet/office-digit-gdi-
+// widths.json), in the grid, the row/column commands, the Column Width
+// dialog, AutoFit and CELL("width"). 1431 (function-name-space-intersects,
+
+// intersection of a name and a range, as Excel does (#NAME? where the name is
+// a function's), not as a call. A page of protocol 7 and below knows neither:
+// opened on a page holding 1430 it sizes a column in the proportional digit
+// and the server turns those pixels back by the GDI digit, so the width
+// written to the file is not the characters typed (20 becomes about 18); on
+// a page holding 1431 it calculates `name (range)` as a call and shows, and
+// writes back, a value the page's own reading does not give. Nothing an older
+// page sends changes while both readings are off (MRAI_XLSX_GDI_DIGIT_WIDTHS
+// and MRAI_XLSX_FUNCTION_NAME_SPACE_INTERSECTS are read only as "1", and
+// production sets neither: no import records either reading), so the
+
+// protocol 8 has been live for at least 7 days, and after the minimum 7 of
+// reading 591, raise WEB_MIN_CLIENT_PROTOCOL to 8 in the same release that
+// turns both readings' code defaults on.
+export const WEB_CLIENT_PROTOCOL = 8;
 export const WEB_MIN_CLIENT_PROTOCOL = 4;

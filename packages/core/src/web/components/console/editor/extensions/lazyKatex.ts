@@ -559,6 +559,26 @@ interface PendingRender {
 }
 const pendingRenders = new Map<Element, PendingRender>();
 
+/** A probe's record of the lazy typesetting, step by step: only while
+ * `window.__lazyKatexTrace` is an array (nothing is kept otherwise). */
+const traceIds = new WeakMap<Element, number>();
+let traceCount = 0;
+function trace(step: string, el?: Element | null, detail?: unknown): void {
+  if (typeof window === "undefined") return;
+  const log = (window as unknown as { __lazyKatexTrace?: unknown }).__lazyKatexTrace;
+  if (!Array.isArray(log) || log.length >= 20_000) return;
+  let id = 0;
+  if (el) {
+    id = traceIds.get(el) ?? 0;
+    if (id === 0) {
+      id = (traceCount += 1);
+      traceIds.set(el, id);
+    }
+  }
+  const at = typeof performance !== "undefined" ? Math.round(performance.now()) : 0;
+  log.push([at, step, id, detail ?? null]);
+}
+
 /** How far outside the viewport a formula is typeset ahead of the reader. */
 const NEAR_VIEW_MARGIN_PX = 800;
 let sweepScheduled = false;
@@ -574,6 +594,7 @@ let sweepScheduled = false;
  * order, so the ones near the viewport are found by bisection.
  */
 function sweepNearView(): void {
+  trace("sweep", null, pendingRenders.size);
   if (pendingRenders.size === 0 || typeof document === "undefined") return;
   const viewBottom = (window.innerHeight || document.documentElement.clientHeight) + NEAR_VIEW_MARGIN_PX;
   for (const root of Array.from(document.querySelectorAll<HTMLElement>(".note-editor-content"))) {
@@ -591,7 +612,11 @@ function sweepNearView(): void {
       if (sheet.getBoundingClientRect().top > viewBottom) break;
       for (const el of Array.from(sheet.querySelectorAll("[data-math-pending]"))) {
         const pending = pendingRenders.get(el);
-        if (!pending) continue;
+        if (!pending) {
+          trace("sweep:unknown", el, index);
+          continue;
+        }
+        trace("sweep:typeset", el, index);
         pendingRenders.delete(el);
         observer?.unobserve(el);
         pending.render(true);
@@ -602,6 +627,7 @@ function sweepNearView(): void {
 
 function scheduleNearViewSweep(): void {
   if (sweepScheduled || typeof requestAnimationFrame === "undefined") return;
+  trace("sweep:asked");
   sweepScheduled = true;
   // Every scroll of the page asks for it, the canvas's pan and zoom too: it
   // reads the boxes of every Word document's sheets (0.7 s of layout a frame
@@ -628,6 +654,7 @@ function ensureObserver(): IntersectionObserver | null {
         if (!entry.isIntersecting) continue;
         const pending = pendingRenders.get(entry.target);
         if (pending) {
+          trace("seen:typeset", entry.target);
           pendingRenders.delete(entry.target);
           observer?.unobserve(entry.target);
           pending.render(true);
@@ -661,6 +688,7 @@ function typesetPendingWithin(root: Element): void {
   for (const el of Array.from(root.querySelectorAll("[data-math-pending]"))) {
     const pending = pendingRenders.get(el);
     if (!pending) continue;
+    trace("sheet:typeset", el);
     pendingRenders.delete(el);
     observer?.unobserve(el);
     pending.render(true);
@@ -676,6 +704,7 @@ function ensureSheetObserver(): IntersectionObserver | null {
           sheetObserver?.unobserve(entry.target);
           continue;
         }
+        trace(entry.isIntersecting ? "sheet:near" : "sheet:far", entry.target);
         if (entry.isIntersecting) typesetPendingWithin(entry.target);
       }
     },
@@ -689,19 +718,72 @@ function ensureSheetObserver(): IntersectionObserver | null {
  * for a long time to look at this list. */
 let watchedSheets = new WeakSet<Element>();
 
+
+
+
+
+
+
+
+
+
+
+
+const PLACE_TRIES = 120;
+const placeTries = new WeakMap<Element, number>();
+
+/** Whether `el` may yet reach a page sheet: out of the document still, or in an
+ * editor whose pages are sheets. A formula in a note, a preview or an editor
+ * that is not paged is watched by itself, as it always was. */
+function mayReachSheet(el: Element): boolean {
+  if (!el.isConnected) return true;
+  const root = el.closest(".note-editor-content");
+  return root !== null && root.querySelector(":scope > article[data-page-sheet]") !== null;
+}
+
 function placeFormulas(): void {
   placeScheduled = false;
   const sheets = ensureSheetObserver();
+  const lookAgain = typeof window === "undefined"
+    || !(window as unknown as { __lazyKatexPlaceAgainOff?: boolean }).__lazyKatexPlaceAgainOff;
+  const notYet: HTMLElement[] = [];
+  let onWatchedSheet = false;
   for (const el of Array.from(unplaced)) {
     unplaced.delete(el);
-    if (!pendingRenders.has(el)) continue;
+    if (!pendingRenders.has(el)) {
+      trace("place:gone", el);
+      continue;
+    }
     const sheet = el.isConnected ? el.closest(SHEET_SELECTOR) : null;
-    if (!sheet || !sheets) continue; // watched by itself, as it was made
+    if (!sheet || !sheets) {
+      const tries = (placeTries.get(el) ?? 0) + 1;
+      const again = lookAgain && sheets !== null && tries < PLACE_TRIES && mayReachSheet(el);
+      trace(el.isConnected ? "place:off-sheet" : "place:detached", el, again ? tries : -tries);
+      if (again) {
+        placeTries.set(el, tries);
+        notYet.push(el);
+      }
+      continue; // watched by itself meanwhile, as it was made
+    }
+    placeTries.delete(el);
     observer?.unobserve(el);
     if (!watchedSheets.has(sheet)) {
+      trace("place:new-sheet", el);
       watchedSheets.add(sheet);
       sheets.observe(sheet);
+    } else {
+      trace("place:watched-sheet", el);
+      onWatchedSheet = true;
     }
+  }
+  // A sheet already watched says nothing more while it stays near the
+  // viewport: the formulas just put on it are looked at by the sweep.
+  if (onWatchedSheet && lookAgain) scheduleNearViewSweep();
+  if (notYet.length > 0) {
+    for (const el of notYet) unplaced.add(el);
+    placeScheduled = true;
+    if (typeof requestAnimationFrame === "undefined") setTimeout(placeFormulas, 16);
+    else requestAnimationFrame(placeFormulas);
   }
 }
 
@@ -775,12 +857,14 @@ export function observeLazyRender(
     return () => {};
   }
   pendingRenders.set(el, { render, isCached });
+  trace("observe", el, el.isConnected ? 1 : 0);
   // Watched by itself as it is made (not yet in the document as a view
   // builds it); handed to its sheet, if it has one, in the next frame.
   obs.observe(el);
   placeFormula(el);
   scheduleNearViewSweep();
   return () => {
+    if (pendingRenders.has(el)) trace("cancel", el);
     pendingRenders.delete(el);
     unplaced.delete(el);
     obs.unobserve(el);
@@ -795,6 +879,7 @@ export function observeLazyRender(
 export function renderLazyMathNow(el: Element): boolean {
   const pending = pendingRenders.get(el);
   if (!pending) return false;
+  trace("now", el);
   pendingRenders.delete(el);
   observer?.unobserve(el);
   pending.render(false);
@@ -878,6 +963,7 @@ export function renderCachedLazyMathWithin(container: Element): number {
   for (const el of Array.from(container.querySelectorAll("[data-math-pending]"))) {
     const pending = pendingRenders.get(el);
     if (!pending?.isCached?.()) continue;
+    trace("cached", el);
     pendingRenders.delete(el);
     observer?.unobserve(el);
     pending.render(false);

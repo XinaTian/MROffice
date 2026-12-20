@@ -837,16 +837,16 @@ export function pivotLiveSourceRange(
     : normalizePivotRange(config.source);
 }
 
-/**
- * The rows of a live source a report reads: a range past its data (a whole
- * column, `'T6 data'!A1:N1048576`) ends one row below the last row any of
- * its columns holds a cell or a spilled value in. That blank row stands for
- * all the blank rows under it: a blank row adds its fields' "(blank)" item
- * and no value, however many there are, so the report is the same; reading
- * the million rows was most of a save (xlsx-rounds R471-X24: 25 of 27 s of
- * an inserted row, 33 million cells read for its two PivotCharts). A sheet
- * with What-If tables (their results stand where no cell is) is read whole.
- */
+
+
+
+
+
+
+
+
+
+
 export function pivotSourceRowsRead(
   range: PivotRange,
   sheet: { cells: Record<string, unknown>; whatIfTables?: unknown },

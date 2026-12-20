@@ -623,7 +623,7 @@ const NO_BAND_OVERFLOW = "0px|0px";
 function notesBandBySection(view: EditorView): boolean {
   const win = view.dom.ownerDocument.defaultView as (Window & { __docsNotesBandBySection?: boolean }) | null;
   if (win?.__docsNotesBandBySection === false) return false;
-  return sheetedDocHasFootnoteRefs(view.state.doc) && footnotesAllowProgressiveLayout(view.state.doc, win);
+  return sheetedDocHasFootnoteRefs(view.state.doc) && footnotesAllowProgressiveLayout(view.state.doc, win, view.dom as HTMLElement);
 }
 
 export function stampSheetBandOverflow(view: EditorView): void {

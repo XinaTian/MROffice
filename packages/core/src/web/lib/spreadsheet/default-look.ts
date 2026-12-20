@@ -3,27 +3,6 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/**
- * The look a cell position shows, and the style an edit there starts from,
- * with the workbook's default format (cellXfs[0], "xf 0") as a look of its own.
- *
- * A workbook whose xf 0 is centred vertically (common in Japanese and Chinese
- * workbooks) draws every cell that has no format of its own centred; a cell
- * with ANY other format draws what that format says, Excel's built-in default
- * for what it leaves out (xlsx-rounds WALK R269-X13: xf 0 vertical="center").
- * So the fallback is per cell, never per attribute:
- *
- * - a cell holding a style of its own shows that style alone;
- * - a cell that holds nothing as its style (the explicit default `{}`, or no
- *   style at all) is xf 0: the sheet's `defaultStyle`;
- * - a position with no cell shows its row's format, else its column's
- *   (Excel's line formats), else xf 0.
- *
- * An edit adds to the same style the position shows: bold on an xf 0 cell of
- * a centred workbook is centred and bold, as Excel's new xf (xf 0 + bold) is.
- * The font is not part of `defaultStyle` (nativeGrid.font says it).
- */
-
 import { lineStyleAt, type LineStyleMap } from "./line-styles";
 
 /** What a sheet carries for its default format: alignment, fill, borders and
@@ -77,7 +56,7 @@ let defaultLookSwitch: boolean | undefined;
 export function xlsxDefaultLookEnabled(): boolean {
   // No window: the command host that runs an AI's or a script's edits, a test.
   // On there too, as in the window by default: only a sheet the server read
-  // with a defaultStyle has one to lay a format over (xlsx-rounds r301 R301-X14:
+  
   // Bold and Fill on a cell of xf 0's look lost its centring through the
   // command layer, where this answered off).
   if (typeof window === "undefined") return true;
@@ -133,17 +112,17 @@ export function gridCellWithDefaultLook<C extends object>(
   return blank as C;
 }
 
-/**
- * The style a copy of the cell `cell` carries: what the position shows, as
- * Excel copies it. A cell holding a style of its own copies that style; a cell
- * holding none (the explicit default `{}`, or no style) is xf 0 and copies the
- * sheet's `defaultStyle` when `useDefault` (the grid draws it so), said
- * explicitly, so its paste is xf 0's look again and the save writes it in xf 0.
- * Pasted as `{}` over a cell of another format, the window's copy wrote that
- * cell a format without xf 0's vertical centre (xlsx-rounds R474-X10 ui C:
- * A8 of xf 0 copied over E8). `undefined` for no cell: the caller copies the
- * position's line format there.
- */
+
+
+
+
+
+
+
+
+
+
+
 export function copiedCellStyle<S extends object>(
   sheet: DefaultLookSheet,
   cell: { readonly style?: S | null } | undefined,
@@ -152,4 +131,28 @@ export function copiedCellStyle<S extends object>(
   if (!cell) return undefined;
   if (nonEmpty(cell.style)) return cell.style;
   return useDefault && nonEmpty(sheet.defaultStyle) ? (sheet.defaultStyle as S) : (cell.style ?? undefined);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+export function entryStyleOverDefaultLook<S extends object>(
+  defaultStyle: DefaultStyle | undefined,
+  before: object | null | undefined,
+  next: S | undefined,
+  useDefault = xlsxDefaultLookEnabled(),
+): S | undefined {
+  if (!useDefault || !nonEmpty(next) || nonEmpty(before) || !nonEmpty(defaultStyle)) return next;
+  const look = defaultStyle as { themeColors?: object };
+  const added = next as { themeColors?: object };
+  const bindings = { ...(look.themeColors ?? {}), ...(added.themeColors ?? {}) };
+  return { ...look, ...added, ...(Object.keys(bindings).length > 0 ? { themeColors: bindings } : {}) } as S;
 }

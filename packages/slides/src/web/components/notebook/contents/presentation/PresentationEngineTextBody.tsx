@@ -31,9 +31,11 @@ import {
   primaryLanguage,
 } from "../../../../lib/presentation/print-semantics";
 import { Children, cloneElement, createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { SMALL_CAPITAL_SHARE } from "@mrnote/core/web/lib/office-small-capitals.ts";
 import { officeTextPaintFlatFill, officeTextSvgFill } from "@mrnote/core/web/lib/office-text-paint.ts";
 import {
   layoutOfficeTextBody,
+  type OfficeLaidLine,
   type OfficeParagraphInput,
   type OfficeTextAlign,
   type OfficeTextBodyLayout,
@@ -41,7 +43,7 @@ import {
   type OfficeTextRunInput,
 } from "@mrnote/core/web/lib/text-engine/office-text-body.ts";
 import { pageOfficeTextMeasurer } from "@mrnote/core/web/lib/text-engine/office-text-measurer.ts";
-import { powerPointLineLanguage } from "@mrnote/core/web/lib/text-engine/powerpoint-east-asian.ts";
+import { powerPointLineLanguage, powerPointSpaceHoldLanguage } from "@mrnote/core/web/lib/text-engine/powerpoint-east-asian.ts";
 import { OFFICE_TEXT_HIT_ATTRIBUTE, registerOfficeTextHitMap } from "@mrnote/core/web/lib/text-engine/office-text-hit.ts";
 import { OFFICE_TEXT_MARKER_ATTRIBUTE } from "@mrnote/core/web/lib/presentation/math-atom.ts";
 import { onTextEngineChange, resolveFace, textEngineEpoch } from "@mrnote/core/web/lib/text-engine/measure.ts";
@@ -66,12 +68,12 @@ import { snapEngineSvgRoot } from "@mrnote/core/web/lib/text-engine/svg-root-sna
 import { normalizeRunHyperlink, runSlideActionTarget, type TextRun } from "@mrnote/core/web/lib/presentation-point-runs.ts";
 import { parseSlideLinkTarget } from "@mrnote/core/web/lib/presentation-block-fx.ts";
 import { normalizeLinkTooltip } from "@mrnote/core/web/lib/presentation-link-settings.ts";
-import { normalizePresentationTabStops } from "../../../../lib/presentation-tab-stops";
-import { cssTextShadowParts, powerPointTextShadowParts, PRESENTATION_SCRIPT_SCALE, runStyleCss, TEXT_SHADOW_BASE_PROPERTY, type PresentationFontSizeUnit } from "../../../../lib/presentation/text-layout-css";
+import { normalizePresentationTabStops, ownPresentationTabStops } from "../../../../lib/presentation-tab-stops";
+import { cssTextShadowParts, powerPointTextShadowParts, PRESENTATION_SCRIPT_SCALE, runStyleCss, SHAPE_SHADOW_UNDER_TEXT_PROPERTY, TEXT_SHADOW_BASE_PROPERTY, type PresentationFontSizeUnit, withShapeShadowUnder } from "../../../../lib/presentation/text-layout-css";
 import { POWERPOINT_MISSING_SCRIPT_FAMILY, type PresentationFontAliases } from "@mrnote/core/web/lib/presentation-font-faces.ts";
 import { presentationDisplayRuns, PresentationSlideNumberContext } from "./PresentationRunsText";
 import type { ParagraphEastAsianLines } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
-import type { PresentationParagraphRowPlan } from "./presentationParagraphRows";
+import { POWERPOINT_PICTURE_BULLET_EM, type PresentationParagraphRowPlan } from "./presentationParagraphRows";
 import { PresentationFontAliasesContext } from "./usePresentationFontFaces";
 
 /** Whether the bodies drawn under it may be drawn by the text engine. */
@@ -279,6 +281,8 @@ interface EngineBodyInput {
 
 /** A `rowShadows` entry read from the shadow's model (`TEXT_SHADOW_BASE_PROPERTY`), which each line scales by its largest size. */
 const ENGINE_SHADOW_BASE_MARK = "model:";
+/** Behind a modelled shadow: the unfilled shape's own, under it. */
+const ENGINE_SHAPE_SHADOW_MARK = "|shape:";
 
 /** Everything the CSS cascade gives a run: its own style over its row's over the body's. */
 function cascade(own: CSSProperties, row: CSSProperties, body: CSSProperties, key: keyof CSSProperties): unknown {
@@ -316,8 +320,7 @@ export function presentationEngineBodyInput(args: {
 }): EngineBodyInput | { unsupported: string } {
   const { rows, bodyStyle, fontSizeUnit, fontAliases, autofitScale } = args;
   try {
-    const tabStops = normalizePresentationTabStops(args.tabStops);
-    if (tabStops.some((stop) => stop.align !== "left")) throw new Unsupported("aligned tab stop");
+    const boxTabStops = normalizePresentationTabStops(args.tabStops);
     const paragraphs: OfficeParagraphInput[] = [];
     const rowRuns: TextRun[][] = [];
     const rowShadows: string[][] = [];
@@ -365,7 +368,14 @@ export function presentationEngineBodyInput(args: {
       return typeof bodyStyle.fontFamily === "string" ? bodyStyle.fontFamily : undefined;
     })();
     for (const row of rows) {
-      if (row.dir === "rtl") throw new Unsupported("right-to-left row");
+      // A right-to-left row of left-to-right words is laid as they are; one that holds a right-to-left letter, a marker
+      // or a tab is the browser's.
+      const rightToLeft = row.dir === "rtl";
+      if (rightToLeft && (RIGHT_TO_LEFT.test(row.text ?? "") || (row.text ?? "").includes("\t") || row.markerText !== undefined || row.markerPicture)) {
+        throw new Unsupported("right-to-left row");
+      }
+      const tabStops = ownPresentationTabStops(row.tabStops) ?? boxTabStops;
+      if (tabStops.some((stop) => stop.align !== "left")) throw new Unsupported("aligned tab stop");
       const kernFrom = kerningOf(row);
       const rowStyle = row.rowTextStyle;
       const bodyFontPx = need(cssPx(bodyStyle.fontSize ?? 24, 16), "body size");
@@ -373,7 +383,6 @@ export function presentationEngineBodyInput(args: {
       const fontOf = (css: CSSProperties): OfficeTextFont => {
         const stack = officeFaceOr(cascade(css, rowStyle, bodyStyle, "fontFamily") ?? bodyFace, bodyFace);
         if (typeof stack !== "string" || !stack.trim()) throw new Unsupported("no face");
-        if (cascade(css, rowStyle, bodyStyle, "fontVariant") === "small-caps") throw new Unsupported("small capitals");
         const size = need(cssPx(css.fontSize ?? rowStyle.fontSize ?? bodyStyle.fontSize ?? 24, rowFontPx), "run size");
         // DrawingML sizes are hundredths of a point; the CSS px they were
         // written as are rounded to hundredths of a pixel (10 pt -> 13.33 px
@@ -406,18 +415,26 @@ export function presentationEngineBodyInput(args: {
         // own largest size), else a plain CSS text-shadow as drawn.
         const base = cascade(css, rowStyle, bodyStyle, TEXT_SHADOW_BASE_PROPERTY as keyof CSSProperties);
         const drawn = cascade(css, rowStyle, bodyStyle, "textShadow");
+        // An unfilled shape's own, under the words and their shadow: never scaled.
+        const shape = cascade(css, rowStyle, bodyStyle, SHAPE_SHADOW_UNDER_TEXT_PROPERTY as keyof CSSProperties);
         shadows.push(
-          typeof base === "string" && base.trim()
-            ? `${ENGINE_SHADOW_BASE_MARK}${base.trim()}`
+          (typeof base === "string" && base.trim()) || (typeof shape === "string" && shape.trim())
+            ? `${ENGINE_SHADOW_BASE_MARK}${typeof base === "string" ? base.trim() : ""}${typeof shape === "string" && shape.trim() ? ENGINE_SHAPE_SHADOW_MARK + shape.trim() : ""}`
             : typeof drawn === "string" && drawn.trim() && drawn.trim() !== "none" ? drawn.trim() : "",
         );
         const spacing = cascade(css, rowStyle, bodyStyle, "letterSpacing");
         const spacingPx = spacing === "normal" ? 0 : need(cssPx(spacing, font.sizePt * PX_PER_PT), "letter spacing");
+        const spaceHoldLanguage = powerPointSpaceHoldLanguage(
+          run.style?.proofingLanguage ?? eastAsianRow("lang", row),
+          run.style?.alternateLanguage ?? eastAsianRow("altLang", row),
+        );
         return {
           text: run.text,
           font,
           ...(spacingPx ? { letterSpacingPt: hundredthPt(spacingPx) } : {}),
-          ...(cascade(css, rowStyle, bodyStyle, "textTransform") === "uppercase" ? { allCaps: true } : {}),
+          ...(cascade(css, rowStyle, bodyStyle, "textTransform") === "uppercase" ? { allCaps: true }
+            : cascade(css, rowStyle, bodyStyle, "fontVariant") === "small-caps" ? { smallCaps: true } : {}),
+          ...(spaceHoldLanguage ? { spaceHoldLanguage } : {}),
           ...(eastAsianLines
             ? {
                 lineLanguage: powerPointLineLanguage(
@@ -476,8 +493,8 @@ export function presentationEngineBodyInput(args: {
           ...(row.markerSymbol ? { symbol: row.markerSymbol } : {}),
           // A bullet in PowerPoint's fallback face: its width there (`powerPointBulletFace`).
           ...(row.markerFallback ? { fallback: row.markerFallback } : {}),
-          // A picture marker is as wide as it is tall: the text's height.
-          ...(row.markerPicture ? { widthPt: markerSizePx * PT_PER_PX } : {}),
+          // A picture marker is about as wide as it is tall (`POWERPOINT_PICTURE_BULLET_EM`).
+          ...(row.markerPicture ? { widthPt: POWERPOINT_PICTURE_BULLET_EM * markerSizePx * PT_PER_PX } : {}),
           leftPt: Math.max(0, start + offsetPx) * PT_PER_PX,
           boxPt: boxPx * PT_PER_PX,
           gapPt: gapPx * PT_PER_PX,
@@ -498,8 +515,9 @@ export function presentationEngineBodyInput(args: {
           ? { breakLatinFont: fontOf({ fontFamily: runStyleCss({ fontFamily: powerPointWindowsLineEndFace(breakFaces[row.index]!) }, fontSizeUnit, fontAliases, autofitScale).fontFamily }) }
           : {}),
         align,
-        marginLeftPt: start * PT_PER_PX,
-        marginRightPt: end * PT_PER_PX,
+        marginLeftPt: (rightToLeft ? end : start) * PT_PER_PX,
+        marginRightPt: (rightToLeft ? start : end) * PT_PER_PX,
+        ...(rightToLeft ? { rightToLeft } : {}),
         indentPt: textIndent * PT_PER_PX,
         lineSpacing,
         spaceBeforePt: hundredthPt(before),
@@ -528,6 +546,9 @@ export function presentationEngineBodyInput(args: {
   }
 }
 
+/** Hebrew, Arabic and the other right-to-left letters, their presentation forms and the direction marks. */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\u200f\u202b\u202e\u2067\ufb1d-\ufdff\ufe70-\ufefc]/;
+
 function pickIndent(style: CSSProperties): CSSProperties {
   const out: CSSProperties = {};
   if (style.paddingInlineStart !== undefined) out.paddingInlineStart = style.paddingInlineStart;
@@ -549,8 +570,23 @@ function useTextEngineEpoch(active: boolean): string {
   return epoch;
 }
 
+/** The columns a body is laid in (design px), filled to `heightPx`; `anchor`: the share of the room left that stands above the words (0 top, 0.5 middle, 1 bottom). */
+export interface PresentationEngineColumns {
+  readonly count: number;
+  readonly gapPx: number;
+  readonly heightPx: number;
+  readonly rightToLeft: boolean;
+  readonly anchor: number;
+}
+
 export type PresentationEngineBodyAnswer =
-  | { readonly status: "ok"; readonly layout: Extract<OfficeTextBodyLayout, { status: "ok" }>; readonly input: EngineBodyInput }
+  | {
+      readonly status: "ok";
+      readonly layout: Extract<OfficeTextBodyLayout, { status: "ok" }>;
+      readonly input: EngineBodyInput;
+      /** A body in columns: its text area, and where in it the words are anchored. */
+      readonly columns?: PresentationEngineColumns;
+    }
   | { readonly status: "pending" }
   | { readonly status: "off" };
 
@@ -585,6 +621,7 @@ export function usePresentationEngineBody(args: {
   force?: boolean;
   /** A SmartArt diagram's label: lines step by the faces' own line height (`OfficeTextBodyInput.naturalLines`). */
   naturalLines?: boolean;
+  columns?: PresentationEngineColumns | null;
 }): PresentationEngineBodyAnswer {
   const surface = useContext(PresentationTextEngineSurfaceContext) || args.force === true;
   const slideNumber = useContext(PresentationSlideNumberContext);
@@ -592,19 +629,23 @@ export function usePresentationEngineBody(args: {
   const epoch = useTextEngineEpoch(active);
   const { rows, bodyStyle, fontSizeUnit, fontAliases, autofitScale, tabStops, defaultTabPx, kerning, eastAsianLines, lineBox, markLines, breakLines, flatText, flatRuns, widthPx, wrap } = args;
   const naturalLines = args.naturalLines === true;
+  const { count, gapPx, heightPx, rightToLeft, anchor } = args.columns ?? NO_COLUMNS;
   return useMemo((): PresentationEngineBodyAnswer => {
     void epoch;
     if (!surface) return { status: "off" };
     if (!active || !rows || widthPx === null) return noteEngine("off", !args.enabled ? "not a candidate" : !rows ? "no rows" : widthPx === null ? "no width" : "switched off");
     const input = presentationEngineBodyInput({ rows, bodyStyle, fontSizeUnit, fontAliases, autofitScale, slideNumber, tabStops, defaultTabPx, kerning, eastAsianLines, lineBox, markLines, breakLines, flatText, flatRuns });
     if ("unsupported" in input) return noteEngine("off", input.unsupported);
-    const bodyInput = { widthPt: widthPx * PT_PER_PX, wrap, paragraphs: input.paragraphs, naturalLines, ...(presentationWindowsLineBox(lineBox) ? { windowsLineBox: true } : {}), ...(presentationBreakLinesOn(lineBox, breakLines) ? { breakLineFaces: true } : {}) };
+    const columns = count > 1 ? { count, gapPx, heightPx, rightToLeft, anchor } : null;
+    const bodyInput = { widthPt: widthPx * PT_PER_PX, ...(columns ? { columns: { count, gapPt: gapPx * PT_PER_PX, heightPt: heightPx * PT_PER_PX, rightToLeft } } : {}), wrap, paragraphs: input.paragraphs, naturalLines, ...(presentationWindowsLineBox(lineBox) ? { windowsLineBox: true } : {}), ...(presentationBreakLinesOn(lineBox, breakLines) ? { breakLineFaces: true } : {}) };
     const layout = keptBodyLayout(bodyInput);
     if (layout.status === "pending") return noteEngine("pending", "pending");
     if (layout.status === "unsupported") return noteEngine("off", layout.reason);
-    return noteEngine("ok", "laid", { status: "ok", layout, input });
-  }, [surface, active, args.enabled, epoch, rows, bodyStyle, fontSizeUnit, fontAliases, autofitScale, slideNumber, tabStops, defaultTabPx, kerning, eastAsianLines, lineBox, markLines, breakLines, flatText, flatRuns, widthPx, wrap, naturalLines]);
+    return noteEngine("ok", "laid", { status: "ok", layout, input, ...(columns ? { columns } : {}) });
+  }, [surface, active, args.enabled, epoch, rows, bodyStyle, fontSizeUnit, fontAliases, autofitScale, slideNumber, tabStops, defaultTabPx, kerning, eastAsianLines, lineBox, markLines, breakLines, flatText, flatRuns, widthPx, wrap, naturalLines, count, gapPx, heightPx, rightToLeft, anchor]);
 }
+
+const NO_COLUMNS: PresentationEngineColumns = { count: 1, gapPx: 0, heightPx: 0, rightToLeft: false, anchor: 0 };
 
 /** The size (pt) and Latin face an empty line is laid in. */
 export interface PresentationEmptyLineFont {
@@ -895,7 +936,7 @@ function outlineOf(css: CSSProperties): { color: string; widthPt: number; stroke
   const color = record[OFFICE_TEXT_OUTLINE_COLOR];
   const widthPt = Number(record[OFFICE_TEXT_OUTLINE_WIDTH]);
   const mark = (key: string) => (typeof record[key] === "string" ? record[key] as string : "");
-  return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) && widthPt > 0
+  return typeof color === "string" && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(color) && widthPt > 0
     ? { color, widthPt, stroke: officeTextOutlineStrokeOfMarks(mark(OFFICE_TEXT_OUTLINE_JOIN), mark(OFFICE_TEXT_OUTLINE_DASH)) }
     : null;
 }
@@ -1123,6 +1164,21 @@ export function presentationEngineDrawsSame(
   return engineDrawingParts(a, aRows).whole === engineDrawingParts(b, bRows).whole;
 }
 
+/** The line's last segment that holds more than spaces (U+0020), and where its last such character ends, pt. */
+export function lineWordsEnd(line: OfficeLaidLine): { lastWorded: number; wordsEnd: number } {
+  for (let index = line.segments.length - 1; index >= 0; index -= 1) {
+    const segment = line.segments[index]!;
+    const end = segment.x + segment.width;
+    if (segment.tab) return { lastWorded: index, wordsEnd: end };
+    const glyphs = segment.glyphs.filter((glyph) => glyph.text !== "\n");
+    let last = glyphs.length - 1;
+    while (last >= 0 && !/[^ ]/.test(glyphs[last]!.text)) last -= 1;
+    // Right-to-left words run the other way: their spaces end at the left, and the whole stretch keeps its line.
+    if (last >= 0) return { lastWorded: index, wordsEnd: glyphs[last + 1] && glyphs[last + 1]!.x > glyphs[last]!.x ? glyphs[last + 1]!.x : end };
+  }
+  return { lastWorded: line.segments.length, wordsEnd: 0 };
+}
+
 /** A stretch of a line under one text shadow ("" none): its spans, outline fills and bands, underlines and x extent (pt). */
 interface EngineLineChunk {
   readonly shadow: string;
@@ -1169,7 +1225,7 @@ const PresentationEngineLine = memo(
     const rowPaint = svgTextPaint(rowStyle, colorOverride ?? (rowStyle.color as string | undefined));
     // Highlights, each under the shadow of its stretch: PowerPoint casts a
     // run's text shadow from its highlight box too, under the box, the words'
-    // shadow over it (look-fit probe lf13-tshadow, PowerPoint for Windows
+    
     
     const highlightRects: { readonly shadow: string; readonly rect: ReactElement; readonly x0: number; readonly x1: number }[] = [];
     // The line's stretches in order, cut where the text shadow changes: each
@@ -1183,6 +1239,9 @@ const PresentationEngineLine = memo(
     // Text alignment Top stands runs on baselines of their own: then every
     // stretch states its y (a tspan's y holds for the stretches after it).
     const ownBaselines = line.segments.some((segment) => segment.baseline !== undefined);
+    // An underline ends with the line's last word: the spaces after it, where the line wraps or the paragraph ends, have
+    
+    const { lastWorded, wordsEnd } = lineWordsEnd(line);
     line.segments.forEach((segment, segmentIndex) => {
       const segmentBaseline = segment.baseline ?? line.baseline;
       const segmentY = ownBaselines ? px(segmentBaseline) : undefined;
@@ -1201,7 +1260,8 @@ const PresentationEngineLine = memo(
       const caps = runInputs[segment.run]?.allCaps === true;
       const css = row?.runs ? runStyleCss(run.style, fontSizeUnit, fontAliases, autofitScale) : {};
       // Drawn in exactly the face, size, weight and slant the engine measured.
-      const measured = runInputs[segment.run]?.font;
+      const runFont = runInputs[segment.run]?.font;
+      const measured = runFont && segment.small ? { ...runFont, sizePt: runFont.sizePt * SMALL_CAPITAL_SHARE } : runFont;
       const paint: CSSProperties = {
         ...svgTextPaint(css, colorOverride),
         ...(scriptShiftPt.has(run) ? { baselineShift: px(scriptShiftPt.get(run)!) } : {}),
@@ -1213,8 +1273,8 @@ const PresentationEngineLine = memo(
       // metrics, as PowerPoint draws it (lib/text-engine/office-underline.ts).
       const decoration = typeof paint.textDecoration === "string" ? paint.textDecoration : "";
       const underline =
-        measured && /\bunderline\b/.test(decoration) && (paint.textDecorationStyle === undefined || paint.textDecorationStyle === "solid")
-          ? officeUnderline(measured.stack, measured.weight, measured.italic, measured.sizePt)
+        runFont && /\bunderline\b/.test(decoration) && (paint.textDecorationStyle === undefined || paint.textDecorationStyle === "solid")
+          ? officeUnderline(runFont.stack, runFont.weight, runFont.italic, runFont.sizePt)
           : null;
       if (underline) {
         paint.textDecoration = decoration.replace(/\bunderline\b/, "").trim() || "none";
@@ -1222,10 +1282,11 @@ const PresentationEngineLine = memo(
         const color = paint.fillOpacity !== undefined && typeof css.color === "string" ? css.color : String(paint.fill ?? rowPaint.fill ?? "currentColor");
         const top = segmentBaseline + underline.topPt - (scriptShiftPt.get(run) ?? 0);
         const last = underlines[underlines.length - 1];
+        const until = segmentIndex < lastWorded ? segment.x + segment.width : segmentIndex === lastWorded ? wordsEnd : segment.x;
         if (last && last.color === color && last.top === top && last.height === underline.thicknessPt && Math.abs(last.x1 - segment.x) < 0.5) {
-          last.x1 = segment.x + segment.width;
-        } else {
-          underlines.push({ x0: segment.x, x1: segment.x + segment.width, top, height: underline.thicknessPt, color });
+          last.x1 = Math.max(last.x1, until);
+        } else if (until > segment.x) {
+          underlines.push({ x0: segment.x, x1: until, top, height: underline.thicknessPt, color });
         }
       }
       const highlight = typeof run.style?.highlight === "string" ? run.style.highlight : undefined;
@@ -1253,8 +1314,7 @@ const PresentationEngineLine = memo(
       // centred and round, over the fill, at the engine's own positions;
       // the text's SVG stroke stands in until every glyph's is kept.
       const outline = outlineOf(css);
-      const smallCaps = /small-caps/.test(String(css.fontVariantCaps ?? css.fontVariant ?? ""));
-      if (outline && measured && !smallCaps) {
+      if (outline && measured) {
         const sizePx = px(measured.sizePt);
         const placed = glyphs.map((glyph) =>
           glyph.text.trim() ? officeTextOutlineGlyph(shown(glyph.text), measured.stack, measured.weight, measured.italic, sizePx) : "space" as const);
@@ -1335,8 +1395,11 @@ const PresentationEngineLine = memo(
     const lineSizePt = Math.max(0, ...line.segments.map((segment) => (segment.tab ? 0 : runInputs[segment.run]?.font.sizePt ?? 0)));
     const castShadow = (shadow: string, key: string, x0: number, x1: number, drawing: ReactElement): ReactElement => {
       const modelled = shadow.startsWith(ENGINE_SHADOW_BASE_MARK);
-      const cast = cssTextShadowParts(modelled ? shadow.slice(ENGINE_SHADOW_BASE_MARK.length) : shadow)
-        .map((parts) => (modelled && lineSizePt > 0 ? powerPointTextShadowParts(parts, lineSizePt) : parts));
+      const [words, shape] = modelled ? shadow.slice(ENGINE_SHADOW_BASE_MARK.length).split(ENGINE_SHAPE_SHADOW_MARK) : [shadow];
+      const cast = withShapeShadowUnder(
+        cssTextShadowParts(words).map((parts) => (modelled && lineSizePt > 0 ? powerPointTextShadowParts(parts, lineSizePt) : parts)),
+        cssTextShadowParts(shape)[0],
+      );
       if (!cast.length) return <Fragment key={key}>{drawing}</Fragment>;
       const group = `${shadowId}-${key}`;
       const filter = `${shadowId}-${key}-shadow`;
@@ -1457,7 +1520,7 @@ export function PresentationEngineTextBody({
     if (paragraph.marker && row && firstLine) {
       const markerPaint = presentationEngineMarkerPaint(rowStyle, row.markerCss, colorOverride, input.paragraphs[rowIndex]?.marker?.font);
       if (row.markerPicture) {
-        const size = runInputs[0]?.font.sizePt ?? paragraph.lines[0].sizePt;
+        const size = POWERPOINT_PICTURE_BULLET_EM * (input.paragraphs[rowIndex]?.marker?.font.sizePt ?? runInputs[0]?.font.sizePt ?? paragraph.lines[0].sizePt);
         markerNodes.push(
           <image
             key={`m${rowIndex}`}
@@ -1465,9 +1528,11 @@ export function PresentationEngineTextBody({
             {...(printSemantics ? { role: "img", "aria-label": "" } : {})}
             href={row.markerPicture}
             x={px(paragraph.marker.x)}
-            y={px(firstLine.baseline - size * 0.88)}
-            width={px(size)}
+            y={px(firstLine.baseline - size)}
+            // As tall as that whatever its shape, from the marker's place on.
+            width={px(size * 3)}
             height={px(size)}
+            preserveAspectRatio="xMinYMax meet"
           />,
         );
       } else if (row.markerText) {
@@ -1544,7 +1609,7 @@ export function PresentationEngineTextBody({
     },
     [layout, input],
   );
-  return (
+  const body = (
     <div
       ref={registerHits}
       data-testid={overlay ? "presentation-engine-edit-text" : "presentation-engine-text"}
@@ -1555,7 +1620,7 @@ export function PresentationEngineTextBody({
       // an absolute SVG, so the box had no content height and a body taller
       // than its frame shrank to the frame -- a centred or bottom-anchored
       // body that overflows stood from the frame's top. PowerPoint overflows
-      // a centred body both ways and a bottom-anchored one upward (look-fit
+      
       
       style={{ position: "relative", width: "100%", height: px(layout.height), flexShrink: 0, ...(overlay ? { userSelect: "none" as const } : {}) }}
     >
@@ -1564,6 +1629,15 @@ export function PresentationEngineTextBody({
           {printSemantics ? presentationPrintListGroups(nodes, printRoles, printLevels) : nodes}
         </EngineSvgRoot>
       </PresentationEngineLinksContext.Provider>
+    </div>
+  );
+  if (!answer.columns) return body;
+  // Laid in columns already: it stands across all of its host's (`column-count`), over the whole text area, its words
+  // anchored in it by their tallest column, past both ends where they are taller.
+  const { heightPx, anchor } = answer.columns;
+  return (
+    <div data-testid="presentation-engine-columns" style={{ columnSpan: "all", width: "100%", height: heightPx, flexShrink: 0 }}>
+      <div style={{ position: "relative", top: (heightPx - px(layout.height)) * anchor }}>{body}</div>
     </div>
   );
 }
@@ -1592,6 +1666,7 @@ export function PresentationEngineOrFallback({
   colorOverride,
   naturalLines,
   links,
+  columns,
   fallback,
 }: {
   rows: readonly PresentationParagraphRowPlan[] | null;
@@ -1618,12 +1693,14 @@ export function PresentationEngineOrFallback({
   naturalLines?: boolean;
   /** A run's link's slides and jump (`PresentationEngineTextBody`'s `links`). */
   links?: PresentationEngineLinks;
+  columns?: PresentationEngineColumns | null;
   fallback: ReactElement;
 }): ReactElement {
   const fontAliases = useContext(PresentationFontAliasesContext);
   const engine = usePresentationEngineBody({
     enabled: true,
     rows,
+    columns,
     bodyStyle,
     fontSizeUnit,
     fontAliases,

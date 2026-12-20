@@ -26,7 +26,7 @@ import { designPxToPoints } from "./presentation/text-units";
 import { UNSIZED_BODY_TEXT_PX } from "./presentation-unsized-text";
 
 /** PowerPoint's size for words no level of their chain sizes. */
-const POWERPOINT_UNSIZED_TEXT_PT = 18;
+export const POWERPOINT_UNSIZED_TEXT_PT = 18;
 
 /**
  * `resolveWithMaster` with its size in the block's own unit. The deck

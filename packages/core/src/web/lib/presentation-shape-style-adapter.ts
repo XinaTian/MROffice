@@ -8,6 +8,7 @@ import { MAX_SHAPE_TEXT_LENGTH } from "./presentation-text-format";
 import { withChangedLevelKeysOwn, type RunStyle } from "./presentation-runs";
 import { presentationLevelStylesOf } from "./presentation-level-styles";
 import type {
+  PresentationParagraph,
   PresentationShapeBlock,
   PresentationTextBlock,
 } from "../components/console/editor/native-document/documentCommands";
@@ -37,7 +38,7 @@ import { presentationShapeCatalogEntry } from "./presentation-shape-catalog";
 import { officeTextPaintWithFontColor, type OfficeTextPaint } from "./office-text-paint";
 import { presentationChangeShapeAutofitFrame } from "./presentation-change-shape-fit";
 import { officeDefaultShapeNameAfterChange } from "./office-shape-default-names";
-import { presentationThemeGridColors, type PresentationThemeColorRefs } from "./presentation-theme-color-binding";
+import { presentationThemeGridColors, presentationThemeSchemeSlots, type PresentationThemeColorRefs } from "./presentation-theme-color-binding";
 import type { OfficeThemeColorRef, OfficeThemeGridSlot } from "./office-theme-color-grid";
 import {
   DEFAULT_SHAPE_STROKE,
@@ -226,16 +227,21 @@ function presentationThemeShapeStyleRecipes(
     theme.identity.variantId === "base"
       ? theme.identity.source?.colorSlots
       : undefined;
-  return officeShapeStyleRecipes(
-    Array.from(
-      { length: 6 },
-      (_, index) =>
-        normalizeHexColor(
-          sourceSlots?.[`accent${index + 1}` as PresentationThemeColorSlot],
-        ) ??
-        theme?.accentColors?.[index] ??
-        "",
-    ),
+  const accents = Array.from(
+    { length: 6 },
+    (_, index) =>
+      normalizeHexColor(
+        sourceSlots?.[`accent${index + 1}` as PresentationThemeColorSlot],
+      ) ??
+      theme?.accentColors?.[index] ??
+      "",
+  );
+  // `a:fontRef`, `a:fillRef` and `a:lnRef` name Light 1 and Dark 1, which are whatever the theme says: an off-white Light 1 (F6F5EC)
+  // was drawn and written as FFFFFF.
+  const { lt1, dk1 } = presentationThemeSchemeSlots(theme);
+  const plain = officeShapeStyleRecipes(accents);
+  return officeShapeStyleRecipes(accents, { lt1, dk1 }).map((recipe, index) =>
+    JSON.stringify(recipe) === JSON.stringify(plain[index]) ? recipe : { ...recipe, plain: plain[index] },
   );
 }
 
@@ -378,6 +384,12 @@ function paintInShapeStyleColor(paint: OfficeTextPaint | undefined, color: strin
   return textPaint ? { textPaint } : {};
 }
 
+
+
+function boxPaintInShapeStyleColor(block: unknown, color: string | undefined): { textPaint?: OfficeTextPaint } {
+  return boxTakesShapeStyleColor(block) ? paintInShapeStyleColor((block as { textPaint?: OfficeTextPaint }).textPaint, color) : {};
+}
+
 function withShapeStyleColor(style: RunStyle | undefined, color: string | undefined): RunStyle {
   const next: Record<string, unknown> = { ...(style ?? {}), ...paintInShapeStyleColor(style?.textPaint, color) };
   if (color) {
@@ -453,8 +465,19 @@ export function presentationShapeStylePatch(
     style: boxTakesShapeStyleColor(block) ? { ...block.style, color: recipe.textColor } : block.style,
     effect: undefined,
     ...styleEffects(block, recipe),
-    ...paintInShapeStyleColor((block as { textPaint?: OfficeTextPaint }).textPaint, recipe.textColor),
+    ...boxPaintInShapeStyleColor(block, recipe.textColor),
     ...(block.runs ? { runs: runsWithShapeStyleColor(block.runs, block, recipe.textColor) } : {}),
+    // A shape whose words are held a row at a time (`paragraphs`) has them recoloured there too, as a text frame's
+    // are (`textFrameRunsRecoloured`): a placeholder read as a shape kept its words' inherited black under a style
+    
+    // commands.wide-object: Subtle Effect on a subtitle placeholder).
+    ...(shapeRows(block)
+      ? {
+          paragraphs: shapeRows(block)!.map((paragraph) =>
+            paragraph.runs ? { ...paragraph, runs: runsWithShapeStyleColor(paragraph.runs, block, recipe.textColor) } : paragraph,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -541,6 +564,15 @@ export function presentationTextFrameToShapeBlock(
   }
   for (const [key, value] of Object.entries(outline)) {
     if (value !== undefined) next[key] = value;
+  }
+  // The theme colour the outline was picked as is named by the outline's field too: left under the text box's name, the
+  
+  // Style, then Change Shape).
+  for (const key of ["themeColors", "themeColorsTransformed"] as const) {
+    const bound = next[key] as Record<string, unknown> | undefined;
+    if (!bound || typeof bound !== "object" || !("outlineColor" in bound)) continue;
+    const { outlineColor, ...rest } = bound;
+    next[key] = { ...rest, stroke: outlineColor };
   }
   next.type = "shape";
   next.shape = kind;
@@ -679,7 +711,7 @@ export function presentationTextFrameWithStyle(
     ...base,
     ...paint,
     style: boxTakesShapeStyleColor(block) ? { ...block.style, color: recipe.textColor } : block.style,
-    ...paintInShapeStyleColor((block as { textPaint?: OfficeTextPaint }).textPaint, recipe.textColor),
+    ...boxPaintInShapeStyleColor(block, recipe.textColor),
     ...textFrameRunsRecoloured(block, recipe.textColor),
   } as unknown as PresentationTextBlock;
   const effects = styleEffects(block, recipe);
@@ -696,6 +728,7 @@ export function presentationTextFrameMatchesStyle(
   block: PresentationTextBlock,
   recipe: OfficeShapeStyleRecipe,
 ): boolean {
+  if (recipe.plain && presentationTextFrameMatchesStyle(block, recipe.plain)) return true;
   const written = presentationTextFrameStyleFill(recipe);
   const current = persistedTextBoxFill(block);
   const ownEffects = wearsStyleEffects(block, recipe);
@@ -1003,6 +1036,7 @@ export function presentationShapeMatchesStyle(
   block: PresentationShapeBlock,
   recipe: OfficeShapeStyleRecipe,
 ): boolean {
+  if (recipe.plain && presentationShapeMatchesStyle(block, recipe.plain)) return true;
   return (
     !block.fillImage &&
     !block.fillPattern &&
@@ -1018,10 +1052,21 @@ export function presentationShapeMatchesStyle(
     block.stroke === recipe.stroke &&
     (recipe.stroke === "none" ||
       Math.abs((block.strokeWidth ?? 2) - recipe.strokeWidth) < 0.01) &&
-    (block.runs?.length
-      ? block.runs
+    (shapeWords(block).length
+      ? shapeWords(block)
           .filter((run) => presentationRunTakesShapeStyleColor(run.style, block) || run.style?.recipeColor)
           .every((run) => (run.style?.color ?? block.style?.color) === recipe.textColor)
       : !boxTakesShapeStyleColor(block) || block.style?.color === recipe.textColor)
   );
+}
+
+/** A shape's rows (`paragraphs`, which its type leaves to the label's own model). */
+function shapeRows(block: PresentationShapeBlock): PresentationParagraph[] | undefined {
+  const rows = (block as { paragraphs?: unknown }).paragraphs;
+  return Array.isArray(rows) ? (rows as PresentationParagraph[]) : undefined;
+}
+
+/** A shape's runs, flat and a row at a time. */
+function shapeWords(block: PresentationShapeBlock): readonly { style?: RunStyle }[] {
+  return [...(block.runs ?? []), ...(shapeRows(block) ?? []).flatMap((paragraph) => paragraph.runs ?? [])];
 }

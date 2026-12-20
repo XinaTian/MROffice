@@ -1193,14 +1193,17 @@ export function percentPointToUserSpace(
   xPercent: number,
   yPercent: number,
   page: FlattenPageSize,
+  /** Keep a point past the page where it is (a turned box's upright frame). */
+  unbounded = false,
 ): PdfPoint {
+  const share = (percent: number) => (unbounded ? percent : clamp(percent, 0, 100)) / 100;
   const { width: rw, height: rh, rotation } = renderedPageBox(page);
   const mediaW = Number.isFinite(page.width) ? page.width : 0;
   const mediaH = Number.isFinite(page.height) ? page.height : 0;
 
   // Rendered-box point, TOP-LEFT origin.
-  const rx = (clamp(xPercent, 0, 100) / 100) * rw;
-  const ryTop = (clamp(yPercent, 0, 100) / 100) * rh;
+  const rx = share(xPercent) * rw;
+  const ryTop = share(yPercent) * rh;
   // Rendered-box point, BOTTOM-LEFT origin (flip y).
   const ry = rh - ryTop;
 
@@ -1255,6 +1258,7 @@ export function percentHighlightQuadToUserSpace(
 export function percentRectToUserSpace(
   rect: FlattenRect,
   page: FlattenPageSize,
+  unbounded = false,
 ): { x: number; y: number; width: number; height: number } | null {
   const x = Number(rect.x);
   const y = Number(rect.y);
@@ -1270,8 +1274,8 @@ export function percentRectToUserSpace(
   ) {
     return null;
   }
-  const c1 = percentPointToUserSpace(x, y, page);
-  const c2 = percentPointToUserSpace(x + w, y + h, page);
+  const c1 = percentPointToUserSpace(x, y, page, unbounded);
+  const c2 = percentPointToUserSpace(x + w, y + h, page, unbounded);
   const x1 = Math.min(c1.x, c2.x);
   const y1 = Math.min(c1.y, c2.y);
   const x2 = Math.max(c1.x, c2.x);
@@ -1889,6 +1893,7 @@ function planTextBoxes(
     const mapped = percentRectToUserSpace(
       { x: tb.x, y: tb.y, width: tb.width, height: tb.height },
       page,
+      normalizeBoxAngle(tb.angle) !== 0,
     );
     if (!mapped) continue;
     // 1) Opaque background-coloured mask over the ORIGINAL line (drawn first so

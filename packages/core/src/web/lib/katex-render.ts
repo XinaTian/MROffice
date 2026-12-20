@@ -95,8 +95,14 @@ type GroupKind = "math" | "text" | "font";
  * stored equation printed as its source. No TeX command starts with these. */
 const FUSED_DELIMITER_WORD = /\\(rangle|langle|rfloor|lfloor|rceil|lceil)(?=[A-Za-z])/g;
 
+/** An upright bold small Greek letter (PowerPoint's and Word's 𝛉): KaTeX's
+ * bold upright face has no small Greek and draws it at normal weight, so it
+ * is shown bold italic. */
+const UPRIGHT_BOLD_SMALL_GREEK =
+  /\\mathbf\s*\{\s*(\\(?:alpha|beta|gamma|delta|(?:var)?epsilon|zeta|eta|(?:var)?theta|iota|(?:var)?kappa|lambda|mu|nu|xi|(?:var)?pi|(?:var)?rho|(?:var)?sigma|tau|upsilon|(?:var)?phi|chi|psi|omega))\s*\}/g;
+
 export function prepareLatexForKatex(stored: string): string {
-  const latex = stored.replace(FUSED_DELIMITER_WORD, "\\$1 ");
+  const latex = stored.replace(FUSED_DELIMITER_WORD, "\\$1 ").replace(UPRIGHT_BOLD_SMALL_GREEK, "\\boldsymbol{$1}");
   if (!NEEDS_PREPARATION.test(latex)) return latex;
   const groups: GroupKind[] = [];
   // The kind the `{` right after a command name opens (null: inherit).

@@ -51,6 +51,7 @@ export function OfficePictureEffectsFrame({
   shadowTestIds,
   shadowBlurDeviation,
   evenScaleShadowUnder,
+  castByDrawing,
   children,
 }: {
   effects: unknown;
@@ -64,9 +65,18 @@ export function OfficePictureEffectsFrame({
   shadowBlurDeviation?: number;
   /** An evenly scaled outer shadow is scaled about its alignment point (a slide's picture, as PowerPoint draws it). */
   evenScaleShadowUnder?: boolean;
+  /**
+   * A scaled or skewed outer shadow is cast by what the picture draws -- cut to
+   * its shape, see-through where it is -- and not by its box: `children` is
+   * still (an image, not a player) and is drawn once more, in the shadow's
+   * colour, under itself.
+   */
+  castByDrawing?: boolean;
   children: ReactNode;
 }) {
-  const filterId = `office-picture-3d-${useId().replace(/:/g, "")}`;
+  const ownId = useId().replace(/:/g, "");
+  const filterId = `office-picture-3d-${ownId}`;
+  const castId = `office-picture-cast-${ownId}`;
   const css = officePictureEffectsCss(effects, size, {
     ...(shadowBlurDeviation === undefined ? {} : { shadowBlurDeviation }),
     ...(evenScaleShadowUnder ? { evenScaleShadowUnder: true } : {}),
@@ -77,7 +87,26 @@ export function OfficePictureEffectsFrame({
   const layers = (
     <>
       {css?.shadowUnder ? (
-        <span aria-hidden="true" data-testid={shadowTestIds?.under ?? `${testId}-shadow-under`} style={css.shadowUnder} />
+        castByDrawing ? (
+          <span
+            aria-hidden="true"
+            data-testid={shadowTestIds?.under ?? `${testId}-shadow-under`}
+            data-office-picture-cast=""
+            style={{ ...css.shadowUnder, background: undefined, ...(fillParent ? {} : { display: "block" }) }}
+          >
+            <svg width="0" height="0" aria-hidden focusable="false" style={{ position: "absolute", overflow: "hidden" }}>
+              <defs>
+                <filter id={castId} x="-0.25" y="-0.25" width="1.5" height="1.5" colorInterpolationFilters="sRGB">
+                  <feFlood floodColor={String(css.shadowUnder.background)} />
+                  <feComposite operator="in" in2="SourceAlpha" />
+                </filter>
+              </defs>
+            </svg>
+            <span style={{ position: "relative", ...block, filter: `url(#${castId})` }}>{children}</span>
+          </span>
+        ) : (
+          <span aria-hidden="true" data-testid={shadowTestIds?.under ?? `${testId}-shadow-under`} style={css.shadowUnder} />
+        )
       ) : null}
       {threeD ? (
         <>

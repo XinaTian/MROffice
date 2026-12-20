@@ -5,6 +5,7 @@
  */
 import table from "./powerpoint-script-fallbacks.json";
 import { ensureOfficeRangedAliasFamily } from "./substitutes";
+import mathLetterAdvances from "./powerpoint-math-letter-advances.json";
 import bulletTable from "./powerpoint-bullet-fallbacks.json";
 import { POWERPOINT_WINDOWS_FACES, STYLE_TAIL, windowsOfficeFace } from "./windows-office-faces";
 
@@ -182,6 +183,13 @@ function bulletFaceEntry(face: string): (NonNullable<ReturnType<typeof BULLET_FA
   return undefined;
 }
 
+
+
+
+
+
+const GOOGLE_BULLET_FACE = "noto sans symbols";
+
 /** The first chain face behind a serif or sans face that has `code`. */
 function bulletChainFace(serif: boolean, code: number): PowerPointBulletFace | undefined {
   for (const face of serif ? BULLETS.chain.serif : BULLETS.chain.sans) {
@@ -237,7 +245,8 @@ export function powerPointBulletFace(
     return fallback ? { ...fallback, ownFirst: true } : undefined;
   }
   // The face PowerPoint has in its place: Office's own pick, else Calibri.
-  const drawn = options.embedded ? undefined : windowsOfficeFace(name, POWERPOINT_WINDOWS_FACES)?.face;
+  const drawn = options.embedded ? undefined
+    : name.toLowerCase() === GOOGLE_BULLET_FACE ? "Calibri" : windowsOfficeFace(name, POWERPOINT_WINDOWS_FACES)?.face;
   const entry = bulletFaceEntry(drawn ?? name);
   if (!entry) return undefined;
   const has = bulletFaceHas(entry.name, code);
@@ -248,4 +257,90 @@ export function powerPointBulletFace(
     return advanceEm === undefined ? { face: entry.name } : { face: entry.name, advanceEm };
   }
   return bulletChainFace(!bulletChainIsSans(entry.row.panoseSerifStyle), code);
+}
+
+/** Each chain's first face's served cuts. */
+const SYMBOL_SERVED: Readonly<Record<string, readonly string[]>> = { Arial: ["Arimo"], "Times New Roman": ["Tinos"] };
+/** Faces whose own squares and circles stand half as large again as Arial's and Times New Roman's (c101textsym). */
+const LARGE_SYMBOL_FACE = /^(cambria|segoe ui)$/i;
+const symbolRangesOf = new Map<string, readonly (readonly [number, number])[]>();
+
+/** The characters of the shape blocks `face` has, as ranges. */
+function symbolsOf(face: string): readonly (readonly [number, number])[] {
+  let ranges = symbolRangesOf.get(face);
+  if (!ranges) {
+    const covers = BULLET_FACES.get(face.toLowerCase())?.covers ?? [];
+    ranges = BULLET_BLOCKS.flatMap(([start, end]) =>
+      covers.map(([first, last]) => [Math.max(start, first), Math.min(end, last)] as const).filter(([first, last]) => first <= last),
+    );
+    symbolRangesOf.set(face, ranges);
+  }
+  return ranges;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function withPowerPointSymbolFallbacks(stack: string): string {
+  const behind = withFirstSymbolFace(stack);
+  if (behind === null || faceNamesOf(stack).includes(MATH_FACE.toLowerCase())) return behind ?? stack;
+  // A face of large squares and circles keeps the reader's (below), and takes the letters alone.
+  const letters = faceNamesOf(stack).some((name) => LARGE_SYMBOL_FACE.test(name));
+  const alias = `MRAI PowerPoint ${letters ? "Letters" : "Symbols"} of ${MATH_FACE}`;
+  ensureOfficeRangedAliasFamily(alias, ["STIX Two Math"], [...(letters ? [] : symbolsOf(MATH_FACE)), [MATH_LETTERS_FIRST, MATH_LETTERS_LAST]]);
+  return `${behind}, "${alias}"`;
+}
+
+const MATH_FACE = "Cambria Math";
+const MATH_LETTERS_FIRST = parseInt(mathLetterAdvances.first, 16);
+const MATH_LETTERS_LAST = MATH_LETTERS_FIRST + mathLetterAdvances.advances.length - 1;
+const faceNamesOf = (stack: string) => stack.split(",").map((part) => part.trim().replace(/^["']|["']$/g, "").trim().toLowerCase());
+
+/**
+ * The advance (em) Windows gives a character of words in `stack` that it draws in Cambria Math: a mathematical letter, or
+ * a symbol neither their face nor the first one behind it has. Its stand-in (STIX Two Math) is drawn at that advance.
+ */
+export function powerPointMathFaceAdvanceEm(stack: string, code: number): number | undefined {
+  if (code >= MATH_LETTERS_FIRST && code <= MATH_LETTERS_LAST) {
+    const units = mathLetterAdvances.advances[code - MATH_LETTERS_FIRST];
+    return units ? units / mathLetterAdvances.unitsPerEm : undefined;
+  }
+  if (code < 0x2190 || !within(BULLET_BLOCKS, code)) return undefined;
+  const entry = faceNamesOf(stack).map((name) => (name ? bulletFaceEntry(name) : undefined)).find(Boolean);
+  if (!entry || SYMBOL_SET_FACE.test(entry.name) || entry.name === MATH_FACE || bulletFaceHas(entry.name, code) !== false) return undefined;
+  const face = bulletChainFace(!bulletChainIsSans(entry.row.panoseSerifStyle), code);
+  return face?.face === MATH_FACE ? face.advanceEm : undefined;
+}
+
+/** Whether an Office face is recorded as having no `code`, a symbol of the recorded blocks. */
+export function officeFaceLacksSymbol(family: string, code: number): boolean {
+  return code >= 0x2190 && within(BULLET_BLOCKS, code) && bulletFaceHas(family, code) === false;
+}
+
+/** `stack` with the first symbol face behind its own, itself where it needs none; null for a stack that is none of Office's words. */
+function withFirstSymbolFace(stack: string): string | null {
+  for (const part of stack.split(",")) {
+    const name = part.trim().replace(/^["']|["']$/g, "").trim();
+    const entry = name ? bulletFaceEntry(name) : undefined;
+    if (!entry) continue;
+    if (SYMBOL_SET_FACE.test(entry.name)) return null;
+    const face = (bulletChainIsSans(entry.row.panoseSerifStyle) ? BULLETS.chain.sans : BULLETS.chain.serif)[0];
+    const served = SYMBOL_SERVED[face];
+    if (!served || entry.name === face || LARGE_SYMBOL_FACE.test(entry.name)) return stack;
+    // Named in the stack already: it draws them there.
+    if (stack.split(",").some((other) => other.trim().replace(/^["']|["']$/g, "").trim().toLowerCase() === face.toLowerCase())) return stack;
+    const alias = `MRAI PowerPoint Symbols of ${face}`;
+    ensureOfficeRangedAliasFamily(alias, served, symbolsOf(face));
+    return `${stack}, "${alias}"`;
+  }
+  return null;
 }

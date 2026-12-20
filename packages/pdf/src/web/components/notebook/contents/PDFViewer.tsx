@@ -168,6 +168,7 @@ import PdfOcrAcceptanceReview from "./pdf/PdfOcrAcceptanceReview";
 import PdfPrintPreflight from "./pdf/PdfPrintPreflight";
 import PdfComparePanel from "./pdf/PdfComparePanel";
 import PdfDocumentTranslationDialog from "@mrnote/core/web/components/notebook/contents/pdf/PdfDocumentTranslationDialog.tsx";
+import { insertTextRunCounts, insertTextRunRank } from "../../../lib/pdf/insert-text-handoff";
 import PdfTranslationPreflight, {
   type PdfTranslationPhase,
   type PdfTranslationScope,
@@ -1180,6 +1181,7 @@ import { installPdfSourceRiskStore } from "../../../lib/pdf/source-risk-store";
 import { readOverlayLocalSize } from "../../../lib/pdf/overlay-coordinate-space";
 import {
   matchesPdfNativeTextSourceHandoff,
+  pdfNativeTextHandoffAlreadyShown,
   type PdfNativeTextSourceHandoff,
   placePdfNativeTextSourceHandoffCanvas,
 } from "../../../lib/pdf/native-text-source-handoff";
@@ -2119,7 +2121,7 @@ function samePlace(a: { x: number; y: number }, b: { x: number; y: number }): bo
 /** A page's operator list, as what it draws of MRNote's own is read from it. */
 type PdfDrawnOperatorList = { readonly fnArray: ArrayLike<number>; readonly argsArray: ArrayLike<unknown> };
 
-export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewDownloadUrl, deterministicPreview = false, ribbonQuickActions, ribbonActionRail, documentFind, nativeTextOpener, ribbonQuickActionTail, ribbonQuickOverflowOnlyTail, ribbonSaveStatus, ribbonSaveStatusLabel, annotationContextWritable = true, nativeAnnotationWriteGeneration = "standalone", ribbonInsertPageCommands, onPageOrganizerApply, onRotatePagesShownAhead, managedOutline, onManagedOutlineMutation, onSourceOutlineEdit, managedOutlineBusy, managedOutlineDisabledReason, onDownload, onDownloadSavedRevision, onGuestExportRequest, preferAnnotatedDownload, annotatedDownloadEnabled = true, onReaderExportEditsChange, onReaderExportEditCountChange, onVisualMaskOutputRiskChange, nativeFormWriteAuthority, nativeFormFields, onNativeFormFieldChange, onNativeFormAuthoringChange, nativeFormAuthoringDisabledReason, onNativeFormPendingChange, onCopilotFormInventory, onNativeFormFlushReady, downloadWithAnnotationsRequestId, downloadWithAnnotationsPolicyAction, onDownloadWithAnnotationsSettled, onPageChange, onCurrentInsertedPageChange, onNavigationPanelChange, navigationPanelCloseRequest, annotationListHost, onNativePageRotationsChange, notebookId, pageId, livePageId, liveTransformRoom, ocrSourcePageId, initialPage, initialPageIntentGeneration, navigateToPageRequest, singlePageLock, showPageSlotRequest, onRequestPageSummary, onPageTextChange, onNativeListTextSelectionChange, onPlacedAnnotationSelectionChange, onNativeListTextExtraTargetsChange, onNativeTextAnnotationsChange, onNativeFreeTextCandidatePage, onNativeTextMarkupAnnotationsChange, onNativeInkAnnotationsChange, onManagedInkUpsert, onManagedInkDelete, onManagedInkErase, liveInkAwareness = null, taskPaneDocks = null, nativeSourceInkStrokes = EMPTY_NATIVE_SOURCE_INK_STROKES, onNativeSourceInkDelete, onNativeSourceInkTransform, onNativeSourceInkStyle, onNativeShapeAnnotationsChange, onManagedShapeUpsert, onManagedAreaHighlightUpsert, onManagedShapeDelete, nativeShapes, heldNativeAnnotations: heldNativeAnnotationsProp = null, heldManagedInkStrokes, discardedReaderRowIds, onManagedMeasurementUpsert, onManagedMeasurementDelete, nativeMeasurements, onManagedSignatureUpsert, onManagedSignatureDelete, nativeSignatures, managedSignatureAppearanceReady = false, onNativeStampAnnotationsChange, onManagedStampUpsert, onNativeImageInsert, onManagedStampDelete, nativeStamps, onManagedLinkUpsert, onManagedLinkDelete, nativeLinks, onNativeLinkAnnotationsChange, nativeSourceLinks, nativeSourceLinkDisabledReason, onNativeSourceLinkUpsert, onNativeSourceLinkTransform, onNativeSourceLinkDelete, onNativeSourceLinksDeleteAll, nativeSourceStamps, onNativeSourceStampTransform, onNativeSourceStampDelete, onNativeFreeTextAnnotationsChange, nativeSourceFreeTexts, onNativeSourceFreeTextTransform, onNativeSourceFreeTextDelete, onNativeSourceFreeTextEdit, managedStampAppearanceReady = false, nativeSourceShapes, onNativeSourceShapeTransform, onNativeSourceShapeDelete, onNativeSourceShapeStyle, managedShapeAppearanceReady = false, nativeTextMarkups, nativeSourceTextMarkups = EMPTY_NATIVE_SOURCE_TEXT_MARKUPS, onNativeSourceTextMarkupSelect, nativeSourceTextNotes = EMPTY_NATIVE_SOURCE_TEXT_NOTES, onNativeSourceTextNoteSelect, onManagedTextMarkupUpsert, onManagedTextMarkupUpsertGroups, onManagedTextMarkupUpsertMany, onManagedTextMarkupDelete, onManagedProofingUpsert, onManagedNoteUpsert, managedNotePlaces, savedManagedNotePlaces, onStoredManagedNotePlaceRead, onManagedNoteDelete, onManagedCommentBatchDelete, managedTextMarkupAppearanceReady = false, onPageTextBoxesChange, documentTitle, dataItemId, engineReaderResourceId = null, nativePlanners: hostNativePlanners, annotationReadScope, sourceDocumentRevision: savedDocumentRevision, onOrdinaryNoteSourcePrepareReady, sourceByteGenerationKey: savedByteGenerationKey, sourceSha256: savedSha256, workingSource, documentPageStructure, onDocumentPageStructureRejected, onDocumentPageMapChange, nativeTextSourceHandoff, initialRibbonTab, onRibbonTabChange, entryPainting, onFirstVisiblePaint, onPageSourcePainted, onSourceRiskSnapshotChange, lossyCompressionSource, lossyCompressionWritable = false, pageRotations, deletedPages, insertedPages, pageMoves, textBoxEdits, nativeTextBoxLayouts, readNativeKeptTextBlocks, cropBoxes, documentDecorations, documentDecorationsNative = false, documentDecorationsNativeAppearanceReady = false, onDocumentDecorationsChange, onDocumentDecorationsDraftDiscard, nativePageLabelRanges, onNativePageLabelRangesApply, onUploadWatermarkImage, nativeFileAttachments = [], onNativeFileAttachmentUpsert, onNativeFileAttachmentMove, onNativeFileAttachmentDelete, nativeFileAttachmentBusy = false, nativeFileAttachmentDisabledReason, onNativePageImport, onNativePageReplace, nativePageImportBusy = false, nativePageImportDisabledReason, nativePageReplaceDisabledReason, nativeInkStrokes, nativeImageOverlays, resolveNativeImageOverlayUrl, resolveNativeImageOverlayBytes, enablePageOps = false, onEditContent, onPrepareNativeTextEdit, onWarmNativeTextEdit, nativeTextWarmHold = false, onNativeVectorGeometryCommit, onNativeImageActivate, onNativePictureCommit, onNativePictureOriginal, onNativePictureAltRead, onNativePictureOriginRead, onNativeVectorDeleteCommit, onNativeVectorDuplicateCommit, onNativeVectorReorderCommit, onNativeVectorReorderCommitAll, onNativeContentReorderCommit, onNativeVectorStyleCommitAll, onNativeVectorDeleteCommitAll, onNativeVectorGeometryCommitAll, onNativeVectorMergeCommit, onNativeVectorDuplicateCommitAll, onNativeVectorPasteContent, nativeVectorGeometryBusy = false, nativeVectorGeometryDisabledReason, nativeVectorWriteSettling = false, nativeDocumentWriteBusy = false, nativeVectorWriterSourceSha256 = null, nativeVectorProvisionalTargetSinkRef, nativeVectorPageShapeBoxesRef, nativeGestureWritePendingRef, nativeCachedPaintShowRef, onNativeVectorSelectionActiveChange, onNativeVectorStyleCommit, nativeVectorStyleBusy = false, nativeVectorStyleDisabledReason, nativeTextEditingActive = false, onNativeTextContinuationCaptureChange, onNativeTextQueuedOpen, onNativeTextKeptDrag, onNativeTextEditModeActiveChange, contentEditExitSignal = 0, lineAnnotateRequest = null, contentEditEnterSignal = 0, handToolSignal = 0, insertTextSignal = 0, onContentEditModeExit, onCurrentAuthorChange, editContentDisabledReason, editContentModeDisabledReason, editContentModeDisabledTransient = false, editContentBusy = false, onInsertText, onInsertBlankPageBeside, textBoxAuthoring, tableAuthoring, chartAuthoring, nativeImageInsertRequestId = 0, onCropPage, onPageSizeApply, onTaggedTextApply, heldPageLabelRanges, heldPageGeometries: heldPageGeometriesProp, heldPageImports, pageSizeOriginalSizes, pageSizeDisabledReason, onEraseRegion, onSplitPages, splitPageDisabledReason, onOpenPageBackground, pageBackgroundOpen = false, pageBackgroundBusy = false, pageBackgroundDisabledReason, onCreateEditableVersion, onConvertToSpreadsheet, onConvertToPresentation, onOpenOfficeConversion, onOfficeConversionPrepare, officeProjectionDisabledReason, isCreatingEditableVersion, rangeSource }: PDFViewerProps) {
+export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewDownloadUrl, deterministicPreview = false, ribbonQuickActions, ribbonActionRail, documentFind, nativeTextOpener, ribbonQuickActionTail, ribbonQuickOverflowOnlyTail, ribbonSaveStatus, ribbonSaveStatusLabel, annotationContextWritable = true, annotationContextWritePending = false, nativeAnnotationWriteGeneration = "standalone", ribbonInsertPageCommands, onPageOrganizerApply, onRotatePagesShownAhead, managedOutline, onManagedOutlineMutation, onSourceOutlineEdit, managedOutlineBusy, managedOutlineDisabledReason, onDownload, onDownloadSavedRevision, onGuestExportRequest, preferAnnotatedDownload, annotatedDownloadEnabled = true, onReaderExportEditsChange, onReaderExportEditCountChange, onVisualMaskOutputRiskChange, nativeFormWriteAuthority, nativeFormFields, onNativeFormFieldChange, onNativeFormAuthoringChange, nativeFormAuthoringDisabledReason, onNativeFormPendingChange, onCopilotFormInventory, onNativeFormFlushReady, downloadWithAnnotationsRequestId, downloadWithAnnotationsPolicyAction, onDownloadWithAnnotationsSettled, onPageChange, onCurrentInsertedPageChange, onNavigationPanelChange, navigationPanelCloseRequest, annotationListHost, onNativePageRotationsChange, notebookId, pageId, livePageId, liveTransformRoom, ocrSourcePageId, initialPage, initialPageIntentGeneration, navigateToPageRequest, singlePageLock, showPageSlotRequest, onRequestPageSummary, onPageTextChange, onNativeListTextSelectionChange, onPlacedAnnotationSelectionChange, onNativeListTextExtraTargetsChange, onNativeTextAnnotationsChange, onNativeFreeTextCandidatePage, onNativeTextMarkupAnnotationsChange, onNativeInkAnnotationsChange, onManagedInkUpsert, onManagedInkDelete, onManagedInkErase, liveInkAwareness = null, taskPaneDocks = null, nativeSourceInkStrokes = EMPTY_NATIVE_SOURCE_INK_STROKES, onNativeSourceInkDelete, onNativeSourceInkTransform, onNativeSourceInkStyle, onNativeShapeAnnotationsChange, onManagedShapeUpsert, onManagedAreaHighlightUpsert, onManagedShapeDelete, nativeShapes, heldNativeAnnotations: heldNativeAnnotationsProp = null, heldManagedInkStrokes, discardedReaderRowIds, onManagedMeasurementUpsert, onManagedMeasurementDelete, nativeMeasurements, onManagedSignatureUpsert, onManagedSignatureDelete, nativeSignatures, managedSignatureAppearanceReady = false, onNativeStampAnnotationsChange, onManagedStampUpsert, onNativeImageInsert, onManagedStampDelete, nativeStamps, onManagedLinkUpsert, onManagedLinkDelete, nativeLinks, onNativeLinkAnnotationsChange, nativeSourceLinks, nativeSourceLinkDisabledReason, onNativeSourceLinkUpsert, onNativeSourceLinkTransform, onNativeSourceLinkDelete, onNativeSourceLinksDeleteAll, nativeSourceStamps, onNativeSourceStampTransform, onNativeSourceStampDelete, onNativeFreeTextAnnotationsChange, nativeSourceFreeTexts, onNativeSourceFreeTextTransform, onNativeSourceFreeTextDelete, onNativeSourceFreeTextEdit, managedStampAppearanceReady = false, nativeSourceShapes, onNativeSourceShapeTransform, onNativeSourceShapeDelete, onNativeSourceShapeStyle, managedShapeAppearanceReady = false, nativeTextMarkups, nativeSourceTextMarkups = EMPTY_NATIVE_SOURCE_TEXT_MARKUPS, onNativeSourceTextMarkupSelect, nativeSourceTextNotes = EMPTY_NATIVE_SOURCE_TEXT_NOTES, onNativeSourceTextNoteSelect, onManagedTextMarkupUpsert, onManagedTextMarkupUpsertGroups, onManagedTextMarkupUpsertMany, onManagedTextMarkupDelete, onManagedProofingUpsert, onManagedNoteUpsert, managedNotePlaces, savedManagedNotePlaces, onStoredManagedNotePlaceRead, onManagedNoteDelete, onManagedCommentBatchDelete, managedTextMarkupAppearanceReady = false, onPageTextBoxesChange, documentTitle, dataItemId, engineReaderResourceId = null, nativePlanners: hostNativePlanners, annotationReadScope, sourceDocumentRevision: savedDocumentRevision, onOrdinaryNoteSourcePrepareReady, sourceByteGenerationKey: savedByteGenerationKey, sourceSha256: savedSha256, workingSource, documentPageStructure, onDocumentPageStructureRejected, onDocumentPageMapChange, nativeTextSourceHandoff, initialRibbonTab, onRibbonTabChange, entryPainting, onFirstVisiblePaint, onPageSourcePainted, onSourceRiskSnapshotChange, lossyCompressionSource, lossyCompressionWritable = false, pageRotations, deletedPages, insertedPages, pageMoves, textBoxEdits, nativeTextBoxLayouts, readNativeKeptTextBlocks, cropBoxes, documentDecorations, documentDecorationsNative = false, documentDecorationsNativeAppearanceReady = false, onDocumentDecorationsChange, onDocumentDecorationsDraftDiscard, nativePageLabelRanges, onNativePageLabelRangesApply, onUploadWatermarkImage, nativeFileAttachments = [], onNativeFileAttachmentUpsert, onNativeFileAttachmentMove, onNativeFileAttachmentDelete, nativeFileAttachmentBusy = false, nativeFileAttachmentDisabledReason, onNativePageImport, onNativePageReplace, nativePageImportBusy = false, nativePageImportDisabledReason, nativePageReplaceDisabledReason, nativeInkStrokes, nativeImageOverlays, resolveNativeImageOverlayUrl, resolveNativeImageOverlayBytes, enablePageOps = false, onEditContent, onPrepareNativeTextEdit, onWarmNativeTextEdit, nativeTextWarmHold = false, onNativeVectorGeometryCommit, onNativeImageActivate, onNativePictureCommit, onNativePictureOriginal, onNativePictureAltRead, onNativePictureOriginRead, onNativeVectorDeleteCommit, onNativeVectorDuplicateCommit, onNativeVectorReorderCommit, onNativeVectorReorderCommitAll, onNativeContentReorderCommit, onNativeVectorStyleCommitAll, onNativeVectorDeleteCommitAll, onNativeVectorGeometryCommitAll, onNativeVectorMergeCommit, onNativeVectorDuplicateCommitAll, onNativeVectorPasteContent, nativeVectorGeometryBusy = false, nativeVectorGeometryDisabledReason, nativeVectorWriteSettling = false, nativeDocumentWriteBusy = false, nativeVectorWriterSourceSha256 = null, nativeVectorProvisionalTargetSinkRef, nativeVectorPageShapeBoxesRef, nativeGestureWritePendingRef, nativeCachedPaintShowRef, onNativeVectorSelectionActiveChange, onNativeVectorStyleCommit, nativeVectorStyleBusy = false, nativeVectorStyleDisabledReason, nativeTextEditingActive = false, onNativeTextContinuationCaptureChange, onNativeTextQueuedOpen, onNativeTextKeptDrag, onNativeTextEditModeActiveChange, contentEditExitSignal = 0, lineAnnotateRequest = null, contentEditEnterSignal = 0, handToolSignal = 0, insertTextSignal = 0, onContentEditModeExit, onCurrentAuthorChange, editContentDisabledReason, editContentModeDisabledReason, editContentModeDisabledTransient = false, editContentBusy = false, onInsertText, onInsertBlankPageBeside, textBoxAuthoring, tableAuthoring, chartAuthoring, nativeImageInsertRequestId = 0, onCropPage, onPageSizeApply, onTaggedTextApply, heldPageLabelRanges, heldPageGeometries: heldPageGeometriesProp, heldPageImports, pageSizeOriginalSizes, pageSizeDisabledReason, onEraseRegion, onSplitPages, splitPageDisabledReason, onOpenPageBackground, pageBackgroundOpen = false, pageBackgroundBusy = false, pageBackgroundDisabledReason, onCreateEditableVersion, onConvertToSpreadsheet, onConvertToPresentation, onOpenOfficeConversion, onOfficeConversionPrepare, officeProjectionDisabledReason, isCreatingEditableVersion, rangeSource }: PDFViewerProps) {
   // The planners and writers this viewer's engine calls go through: the
   // editing host's own page, else a reader's (its head is registered under
   // the reader page), else none (answered only for bytes one page holds).
@@ -6574,6 +6576,13 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       if (layer.style.visibility === "hidden") layer.style.visibility = stale.visibility;
     }
   }, []);
+  /** The pages a document has been painted on with its text up (a document
+   * let go is not held by it). */
+  const textUpPagesRef = useRef(new WeakMap<PdfDocument, Set<number>>());
+  const noteTextUp = useCallback((document: PdfDocument, pageNumber: number) => {
+    const pages = textUpPagesRef.current.get(document) ?? new Set<number>();
+    textUpPagesRef.current.set(document, pages.add(pageNumber));
+  }, []);
   const releaseTextSourceHandoff = useCallback(() => {
     showStaleTextLayer();
     activeTextSourceHandoffRef.current?.dispose();
@@ -6598,6 +6607,14 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       (previous.url !== nativeTextSourceHandoff.fromUrl && previous.url !== nativeTextSourceHandoff.url)
     ) return;
     const handoff = nativeTextSourceHandoff;
+    // The page shows that revision already, its text up: nothing would paint
+    // after this to take the drawing away, and it held every box of the page.
+    if (previous.document === pdfDocRef.current &&
+      pdfNativeTextHandoffAlreadyShown(handoff, previous, (textUpPagesRef.current.get(previous.document)?.has(handoff.pageNumber) ?? false))) {
+      markPdfTextLatency("handoff.already-shown", { page: handoff.pageNumber });
+      handoff.dispose();
+      return;
+    }
     activeTextSourceHandoffRef.current = handoff;
     placePdfNativeTextSourceHandoffCanvas(handoff.canvas, host);
     // The turn it was drawn at: a page painted at another (the document
@@ -8708,7 +8725,10 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     // Only checking the revision on screen, or a write of this page still
     // landing: a moment, not a refusal. Every box on the page went grey for
     
-    transient:
+    // Nor is who may write the page still being read, after it opens: the
+    // press said "This PDF is read-only" over the page, or was let go
+    
+    transient: annotationContextWritePending ||
       annotationContextWritable &&
       (editContentModeDisabledReason
         ? nativeVectorGeometryBusy || nativeVectorWriteSettling || editContentBusy ||
@@ -8835,7 +8855,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       orderTextLayerEditedBoxes, editContentModeDisabledReason, nativeTextEditBoxesInteractive,
       contentEditModeLive, nativeTextParagraphUsesStandaloneFallback, readNativeTextEditBoxPresentation,
       textBoxEdits, nativeTextBoxLayouts, activeTextSourceHandoff, pdfDoc, expectedSourceByteGenerationKey,
-      false, ocgVersion, effectiveDocumentDecorations,
+      false, ocgVersion, effectiveDocumentDecorations, annotationContextWritePending,
     ];
     const lastPass = nativeTextBoxPassRef.current;
     const paintedPages = nativeTextPaintedPagesRef.current;
@@ -8985,6 +9005,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     orderTextLayerEditedBoxes,
     nativeTextEditPage,
     editContentModeDisabledReason,
+    annotationContextWritePending,
     nativeTextEditBoxesInteractive,
     contentEditModeLive,
     nativeTextParagraphUsesStandaloneFallback,
@@ -14011,6 +14032,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         const shownText = Array.from(shown.querySelectorAll<HTMLElement>(`span[${PDF_NATIVE_TEXT_ITEM_INDEX_ATTR}]`))
           .map((span) => span.textContent ?? "").join("").trim();
         if (shownText) onPageTextChange?.({ pageNumber, text: shownText });
+        if (activePdfDoc && renderIsCurrent()) noteTextUp(activePdfDoc, pageNumber);
         const handoff = activeTextSourceHandoffRef.current;
         if (handoff?.active && handoff.pageNumber === pageNumber &&
           handoff.url === loadedPdfSourceIdentityRef.current?.url && renderIsCurrent()) {
@@ -14160,6 +14182,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         // highlights re-measure against the fresh text layer.
         nativeTextPaintedPagesRef.current.add(pageNumber);
         setFindTextLayerPulse((value) => value + 1);
+        if (activePdfDoc && renderIsCurrent()) noteTextUp(activePdfDoc, pageNumber);
         const handoff = activeTextSourceHandoffRef.current;
         if (handoff?.active && handoff.pageNumber === pageNumber &&
           handoff.url === loadedPdfSourceIdentityRef.current?.url && renderIsCurrent()) {
@@ -38573,7 +38596,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     pageNumber: number;
     span: HTMLElement;
     point: Readonly<{ clientX: number; clientY: number }> | null;
-    onSettled?: (status: PdfNativeTextEditActivationOutcome["status"]) => void;
+    onSettled?: (status: PdfNativeTextEditActivationOutcome["status"], passing?: boolean) => void;
     selectObject: boolean;
   }> | null>(null);
   /** A line by its id on the revision the page shows: what a line queued
@@ -38593,12 +38616,17 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     nativeListSelectionRevisionRef.current += 1;
     return nativeTextSelectionOfBox(paragraph, item, retained.sha256, nativeListSelectionRevisionRef.current, pageNumber);
   }, []);
+  const keepPassingNativeTextPressRef = useRef<(press: Readonly<{ pageNumber: number;
+    point: Readonly<{ clientX: number; clientY: number }>; selectObject: boolean; pressSeq: number }>) => void>(() => undefined);
   const activateNativeTextEditBox = useCallback(
     (
       target: EventTarget | null,
       point: Readonly<{ clientX: number; clientY: number }> | null = null,
       prepareOnly = false,
-      onSettled?: (status: PdfNativeTextEditActivationOutcome["status"]) => void,
+      // `passing` false: the window gave its reason, or keeps the press itself.
+      // Without it the press is the reader's own, and one turned down in
+      // passing is kept (keepPassingNativeTextPressRef).
+      onSettled?: (status: PdfNativeTextEditActivationOutcome["status"], passing?: boolean) => void,
       // A single click (WPS): the box opens selected as a block, no caret.
       selectObject = false,
       // The idle pass over the lines on screen: only the server plans and
@@ -39179,6 +39207,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
       let feedbackAccepted = false;
       nativeTextActivationPressRef.current = nativeTextPressGenerationRef.current;
       const editSessionEnds = contentEditModeEndsRef.current;
+      const pressSeq = lastPdfNativeTextPressSeq();
       const activationEvidence: PdfNativeTextEditActivationEvidence = {
         editingSurface,
         renderNativeEditingSurface,
@@ -39214,7 +39243,17 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         selection,
         activationEvidence,
       ).then((result) => {
-        onSettled?.(result.outcome?.status ?? "transient-refusal");
+        const passing = result.outcome
+          ? result.outcome.status === "transient-refusal" && result.outcome.passing === true
+          : result.command === "blocked";
+        onSettled?.(result.outcome?.status ?? "transient-refusal", passing);
+        // Taken here and turned down by the window without a word: the press
+        
+        // lines pressed eight times each on a copy whose save kept failing).
+        if (passing && !onSettled && point && !mode && editSessionEnds === contentEditModeEndsRef.current) {
+          keepPassingNativeTextPressRef.current({ pageNumber, point, selectObject, pressSeq });
+          return;
+        }
         if (
           result.outcome?.status === "accepted" &&
           (nativeTextActivationPressRef.current !== nativeTextPressGenerationRef.current ||
@@ -39412,6 +39451,59 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   }, [activateNativeTextEditBox, nativeTextEditPage]);
   const activateNativeTextEditBoxRef = useRef(activateNativeTextEditBox);
   activateNativeTextEditBoxRef.current = activateNativeTextEditBox;
+  // A press the window turned down for the moment (`passing`) is kept and
+  // its line opened once it can be, as one on a page being rebuilt is below;
+  // a wait is said, and so is one that came to nothing.
+  keepPassingNativeTextPressRef.current = (press) => {
+    const root = viewerRootRef.current;
+    const last = nativeTextLastPressRef.current;
+    const pressedSince = lastPdfNativeTextPressSeq() > press.pressSeq;
+    if (!root || (pressedSince && (!last || Math.hypot(last.clientX - press.point.clientX, last.clientY - press.point.clientY) > 8))) return;
+    nativeTextRebuildClickRef.current?.();
+    const sessionEnds = contentEditModeEndsRef.current;
+    const doc = root.ownerDocument;
+    const lineOpen = () => pdfNativeTextLineOpenForKeptClick(nativeTextEditingActiveRef.current, doc);
+    // A line still open (being left) is waited out; one opened since is the
+    // reader's choice.
+    let noneOpen = !lineOpen();
+    let dismissed = false;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") dismissed = true; };
+    doc.addEventListener("keydown", onKey, true);
+    let opening = false;
+    let waitToast: ReturnType<typeof toast> | null = null;
+    const waitTimer = window.setTimeout(() => {
+      if (!lineOpen()) waitToast = toast({ title: t("pdf.viewer.lineWaitsForSave") });
+    }, 1500);
+    markPdfTextLatency("open.kept-after-refusal", { page: press.pageNumber });
+    nativeTextRebuildClickRef.current = queuePdfNativeTextRebuildClick({
+      root, pageNumber: press.pageNumber, clientX: press.point.clientX, clientY: press.point.clientY,
+      repeated: !press.selectObject || pressedSince,
+      confirms: true,
+      isSuperseded: () => {
+        if (dismissed || sessionEnds !== contentEditModeEndsRef.current || !contentEditModeLiveRef.current) return true;
+        if (!lineOpen()) { noneOpen = true; return false; }
+        return noneOpen && !opening;
+      },
+      activate: (target, point, repeated, settled) => {
+        if (lineOpen()) return false;
+        opening = true;
+        const taken = activateNativeTextEditBoxRef.current(target, point, false, (status, passing) => {
+          opening = false;
+          settled(status !== "transient-refusal" || passing === false);
+        }, !repeated);
+        if (!taken) opening = false;
+        return taken;
+      },
+      deadlineMs: 45_000,
+      onSettled: (outcome) => {
+        window.clearTimeout(waitTimer);
+        waitToast?.dismiss();
+        doc.removeEventListener("keydown", onKey, true);
+        markPdfTextLatency("open.kept-after-refusal:end", { outcome });
+        if (outcome === "expired" && !lineOpen()) toast({ title: t("pdf.viewer.lineOpenAfterSaveTimedOut") });
+      },
+    });
+  };
   
   // preparation must never hold up editing): each line's proof is planned
   // and kept on the server by the request its click will make, nearest the
@@ -39582,7 +39674,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     rootRef: viewerRootRef, currentPage: nativeTextEditPage, dataItemId, onPressWait: onNativeTextPressWait,
     sourceRevision: expectedSourceDocumentRevision,
     workingSource,
-    modeActive: nativeTextEditModeActive, writable: annotationContextWritable,
+    modeActive: nativeTextEditModeActive, writable: annotationContextWritable || annotationContextWritePending,
     editingActive: nativeTextEditingActive, interactive: nativeTextEditBoxesInteractive,
     readLine: readNativeTextLineOnPage,
     activate: (target, point, prepareOnly, onSettled, selectObject, mode) =>
@@ -39826,6 +39918,14 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         // the layer is back, instead of falling through.
         const pageElement = element?.closest<HTMLElement>(".pdf-viewer__page[data-page-number]");
         const root = viewerRootRef.current;
+        // (For the walks: a press on a box that neither opened it nor was
+        // kept for it -- 「点了没反应」, 171 of 1000 walks with a line that
+        // did not open and no mark of why.)
+        markPdfTextLatency("open.click-not-opened", { mode: contentEditModeLiveRef.current, editing: nativeTextEditingActiveRef.current,
+          interactive: nativeTextEditBoxesInteractiveRef.current, inFlight: editContentActivationInFlightRef.current,
+          editable: span?.getAttribute(PDF_NATIVE_TEXT_EDITABLE_ATTR) ?? null, refusal: Boolean(refusal),
+          boxes: pageElement?.querySelectorAll(`span[${PDF_NATIVE_TEXT_EDIT_BOX_ATTR}="true"][${PDF_NATIVE_TEXT_EDITABLE_ATTR}="true"]`).length ?? null,
+          detail: event.detail });
         if (
           contentEditModeLiveRef.current && pageElement && root?.contains(pageElement) &&
           !nativeTextEditingActiveRef.current &&
@@ -39937,7 +40037,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
           // went nowhere (walk 2101, words lost). And only while no line is.
           let keptWaitToast: ReturnType<typeof toast> | null = null;
           const keptWaitTimer = keptLine ? window.setTimeout(() => {
-            if (!nativeTextEditingActiveRef.current) keptWaitToast = toast({ title: t("pdf.viewer.lineWaitsForSave") });
+            if (!pdfNativeTextLineOpenForKeptClick(nativeTextEditingActiveRef.current, root.ownerDocument)) keptWaitToast = toast({ title: t("pdf.viewer.lineWaitsForSave") });
           }, 1500) : undefined;
           const clearKeptWaitNotice = () => {
             window.clearTimeout(keptWaitTimer);
@@ -39962,11 +40062,12 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
               { clientX: event.clientX, clientY: event.clientY, timeStamp: clickTimeStamp, pressSeq: clickPressSeq }),
             root, pageNumber: Number(pageElement.dataset.pageNumber),
             clientX: drag ? press!.clientX : event.clientX, clientY: drag ? press!.clientY : event.clientY,
-            activate: (target, point, repeated) =>
+            confirms: !drag,
+            activate: (target, point, repeated, settled) =>
               activateNativeTextEditBoxRef.current(target, point, false, drag ? (status) => {
                 if (status === "accepted") onNativeTextKeptDragRef.current?.(drag);
                 letHeldGo(status);
-              } : undefined, !repeated),
+              } : (status, passing) => settled(status !== "transient-refusal" || passing === false), !repeated),
             // A click during a background save waits for the saved revision
             // (write, read-back, reload): seconds, not a moment -- and on a
             // busy server up to its lock's minute (any other press, or keys
@@ -40223,11 +40324,16 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
           : "pdf.capability.commandUnavailable",
         reasonLabel: disabledReason,
       });
-      // Insert Text arms on the pages drawn without the inspection (above).
-      const context =
-        invocation.action === PDF_CROSS_TAB_COMMANDS.freeTextActivate.action
-          ? readerEditOpeningCapabilityContext
-          : readerCapabilityContext;
+      // A tool arms on the pages drawn without the file's inspection, Insert
+      // Text and every comment tool alike (above). Each save makes a new
+      // revision whose inspection lands seconds later (longer on a long
+      // file), and a press in that time was kept for its end: 高亮文本 over
+      // a selection did nothing, the page read in meanwhile took the
+      // selection away, and the press then only armed the highlighter
+      
+      // WebKit probe hl-latency-1215: no mark 25 s after the press). What
+      // the tool writes waits for the inspection by itself, as a save does.
+      const context = readerEditOpeningCapabilityContext;
       const resolved = readerNativeActivationAuthority.resolve(
         invocation,
         context,
@@ -40274,7 +40380,6 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
         });
     },
     [
-      readerCapabilityContext,
       readerEditOpeningCapabilityContext,
       readerNativeActivationAuthority,
       readerRuntimeFor,
@@ -40289,7 +40394,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     const deferred = deferredReaderNativeActivationRef.current;
     if (
       !deferred ||
-      !readerCapabilityContext.documentReady ||
+      !readerEditOpeningCapabilityContext.documentReady ||
       !readerNativeActivationAuthority
     ) {
       return;
@@ -40308,7 +40413,7 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
     );
   }, [
     executeReaderNativeActivation,
-    readerCapabilityContext.documentReady,
+    readerEditOpeningCapabilityContext.documentReady,
     readerNativeActivationAuthority,
     setPdfActionNotice,
   ]);
@@ -42590,7 +42695,18 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
   useEffect(() => {
     if (!nativeTextOpener) return;
     nativeTextOpener.current = {
-      openOnWrittenText: async (near, text, onFocus, signal) => {
+      textsNear: (near) => {
+        const root = viewerRootRef.current;
+        if (!root) return new Map();
+        const texts: string[] = [];
+        for (const span of root.querySelectorAll<HTMLElement>(`span[${PDF_NATIVE_TEXT_EDIT_BOX_ATTR}="true"]`)) {
+          const frame = span.getBoundingClientRect();
+          if (frame.right > near.left - 40 && frame.left < near.right + 40 &&
+            frame.bottom > near.top - 40 && frame.top < near.bottom + 40) texts.push(span.textContent ?? "");
+        }
+        return insertTextRunCounts(texts);
+      },
+      openOnWrittenText: async (near, text, onFocus, signal, standing) => {
         const root = viewerRootRef.current;
         const wanted = text.replace(/\s+/g, "");
         if (!root || !wanted) return false;
@@ -42608,14 +42724,14 @@ export default function PDFViewer({ url: savedUrl, filename, downloadUrl, renewD
           let best: HTMLElement | null = null;
           let bestRank = 0;
           let bestArea = 0;
+          const shown = standing?.size ? nativeTextOpener.current?.textsNear(near) ?? null : null;
           for (const span of root.querySelectorAll<HTMLElement>(
             `span[${PDF_NATIVE_TEXT_EDIT_BOX_ATTR}="true"][${PDF_NATIVE_TEXT_EDITABLE_ATTR}="true"]`,
           )) {
-            const runText = (span.textContent ?? "").replace(/\s+/g, "");
             // Alone, the run is the words; written against older words on
             // the same baseline, they joined that line, at its end or start.
-            const rank = runText === wanted ? 3 : runText.startsWith(wanted) ? 2
-              : runText.endsWith(wanted) || runText.includes(wanted) ? 1 : 0;
+            // (A line that reads as it did before they were written is not it.)
+            const rank = insertTextRunRank(span.textContent ?? "", wanted, standing, shown);
             if (rank === 0) continue;
             const frame = span.getBoundingClientRect();
             const width = Math.min(frame.right, near.right + 4) - Math.max(frame.left, near.left - 4);

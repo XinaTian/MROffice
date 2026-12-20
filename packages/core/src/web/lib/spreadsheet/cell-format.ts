@@ -268,7 +268,7 @@ export function textOrientationCss(
     // Excel stacks Vertical Text a character to a line: each takes its line's
     // height down the cell, not its em -- 「満足している」 runs about half as
     // long again as the letters packed at 1em, and a header too long for its
-    // cell goes on in a second column where Excel puts one (xlsx-rounds
+    
     // R20-X14's survey headers). The spacing makes each character's advance
     // its line box.
     return { writingMode: "vertical-rl", textOrientation: "upright", letterSpacing: "calc(1lh - 1em)" };

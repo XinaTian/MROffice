@@ -63,6 +63,7 @@ import {
   resizeSlideSizeBlocks,
   sameSlideSize,
   scaleSlideSizeBlockContent,
+  nativeSlideSizeMastersTextAt,
   slideSizeContentScale,
   stampNativeSlideSizeIntent,
   type SlideSizeEmu,
@@ -72,7 +73,7 @@ import {
 import { presentationTextUsesPoints } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
 import { resolvePresentationTextStyle } from "@mrnote/core/web/lib/presentation-text-style-resolve.ts";
 import { SHAPE_LABEL_DEFAULT_FONT_PX } from "./presentation/text-layout-css";
-import { mergeMasterTheme, nativeSlideLayoutBackground, resolveSlideMaster, slideBackgroundSignature } from "@mrnote/core/web/lib/presentation-master.ts";
+import { mergeMasterTheme, nativeSlideLayoutBackground, nativeSlideLayoutRecords, resolveSlideMaster, slideBackgroundSignature } from "@mrnote/core/web/lib/presentation-master.ts";
 import { presentationTableStyleSchemeColors } from "./presentation/table-style-scheme";
 import {
   normalizeBgGradient,
@@ -420,15 +421,132 @@ export function slidesFollowingMasterTextColors<S extends PresentationButtonSlid
         return own === paragraph.runs ? paragraph : { ...paragraph, runs: own };
       });
       const rows = paragraphs?.some((paragraph, index) => paragraph !== value.paragraphs![index]);
-      if (runs === value.runs && !rows) return block;
+      // Words given an outline or effects keep the colour they inherited in the box's paint (`stated.inheritedFill`):
+      
+      const inherits = [...(value.runs ?? []), ...(value.paragraphs ?? []).flatMap((paragraph) => paragraph.runs ?? [])]
+        .every((run) => run.style?.inheritedKeys?.includes("color") ?? false);
+      const { textPaint, style } = value as { textPaint?: OfficeTextPaint; style?: { color?: string } };
+      const worn = inherits && textPaint?.stated && !textPaint.stated.fill ? textPaint.stated.inheritedFill?.toLowerCase() : undefined;
+      const paint = worn !== undefined && move.from.has(worn) && textPaint!.fill.toLowerCase() === worn
+        ? normalizeOfficeTextPaint({ ...textPaint!, fill: move.to, stated: { ...textPaint!.stated!, inheritedFill: move.to } })
+        : null;
+      if (runs === value.runs && !rows && !paint) return block;
       moved = true;
-      return { ...value, ...(runs === value.runs ? {} : { runs }), ...(rows ? { paragraphs } : {}) } as PresentationBlock;
+      return {
+        ...value,
+        ...(runs === value.runs ? {} : { runs }),
+        ...(rows ? { paragraphs } : {}),
+        ...(paint ? { textPaint: paint, ...(style?.color?.toLowerCase() === worn ? { style: { ...style, color: move.to } } : {}) } : {}),
+      } as PresentationBlock;
     });
     if (!moved) return slide;
     changed = true;
     return { ...slide, blocks };
   });
   return changed ? next : slides;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function slidesFollowingMasterTextStyle<S extends PresentationButtonSlide>(
+  slides: readonly S[],
+  mastersBefore: readonly SlideMaster[] | null | undefined,
+  mastersAfter: readonly SlideMaster[] | null | undefined,
+  theme: DeckTheme | undefined,
+): readonly S[] {
+  const coloured = slidesFollowingMasterTextColors(slides, mastersBefore, mastersAfter, theme);
+  if (!presentationDeckHasNativePptxSource(coloured)) return coloured;
+  type Kind = "title" | "body";
+  const FIELDS = {
+    fontSize: { title: "titleFontSize", body: "bodyFontSize" },
+    bold: { title: "titleBold", body: "bodyBold" },
+    italic: { title: "titleItalic", body: "bodyItalic" },
+  } as const;
+  type Key = keyof typeof FIELDS;
+  const value = (master: SlideMaster | null | undefined, kind: Kind, key: Key): unknown => {
+    const own = (master?.theme as Record<string, unknown> | undefined)?.[FIELDS[key][kind]];
+    if (own !== undefined) return own;
+    const level = (master?.textStyleLevels as Record<string, Record<string, Record<string, unknown>>> | undefined)?.[kind]?.["1"];
+    if (level?.[key] !== undefined) return level[key];
+    const deck = (theme as Record<string, unknown> | undefined)?.[FIELDS[key][kind]];
+    return deck !== undefined ? deck : key === "fontSize" ? undefined : false;
+  };
+  const same = (a: unknown, b: unknown, key: Key) =>
+    key === "fontSize" ? typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 0.01 : (a === true) === (b === true);
+  let changed = false;
+  const next = coloured.map((slide) => {
+    const before = resolveSlideMaster(slide, mastersBefore);
+    const after = resolveSlideMaster(slide, mastersAfter);
+    const moves = (kind: Kind) =>
+      (Object.keys(FIELDS) as Key[]).flatMap((key) => {
+        const from = value(before, kind, key), to = value(after, kind, key);
+        return from === undefined || to === undefined || same(from, to, key) ? [] : [{ key, from, to }];
+      });
+    const title = moves("title"), body = moves("body");
+    if (!title.length && !body.length) return slide;
+    let moved = false;
+    const blocks = (slide.blocks ?? []).map((block) => {
+      if (block.type !== "text" && block.type !== "shape") return block;
+      const held = block as PresentationBlock & {
+        placeholderType?: string;
+        source?: { shapeId?: unknown };
+        runs?: readonly TextRun[];
+        paragraphs?: readonly { level?: number; runs?: readonly TextRun[] }[];
+      };
+      if (typeof held.source?.shapeId !== "string") return block;
+      const kind = held.placeholderType;
+      const list = kind === "title" || kind === "ctrTitle" ? title : kind === "body" || kind === "subTitle" ? body : null;
+      if (!list?.length) return block;
+      // What the placeholder's layout states itself (`source.layoutStyle.statedText`, API readings row 1366) is the
+      // layout's, and the master's change does not reach it: a body whose layout says `i="0"` stayed upright in
+      // PowerPoint when the master's body turned italic, and the page that followed wrote `i="1"` on the slide
+      
+      // for a value equal to the master's cannot tell who states it, and a wrong follow writes the file.
+      const statedText = (held.source as { layoutStyle?: { statedText?: unknown } } | undefined)?.layoutStyle?.statedText;
+      if (!Array.isArray(statedText)) return block;
+      const live = list.filter((move) => !statedText.includes(move.key));
+      if (!live.length) return block;
+      const restyled = (runs: readonly TextRun[] | undefined) => {
+        const out = runs?.map((run) => {
+          const style = run.style;
+          if (!style) return run;
+          let patch: Record<string, unknown> | null = null;
+          for (const move of live) {
+            if (!style.inheritedKeys?.includes(move.key) || !same(style[move.key], move.from, move.key)) continue;
+            patch = { ...(patch ?? {}), [move.key]: move.key === "fontSize" ? move.to : move.to === true };
+          }
+          return patch ? { ...run, style: { ...style, ...patch } } : run;
+        });
+        return out?.some((run, index) => run !== runs![index]) ? out : runs;
+      };
+      const runs = restyled(held.runs);
+      const paragraphs = held.paragraphs?.map((paragraph) => {
+        const own = paragraph.level ? paragraph.runs : restyled(paragraph.runs);
+        return own === paragraph.runs ? paragraph : { ...paragraph, runs: own };
+      });
+      const rows = paragraphs?.some((paragraph, index) => paragraph !== held.paragraphs![index]);
+      if (runs === held.runs && !rows) return block;
+      moved = true;
+      return { ...held, ...(runs === held.runs ? {} : { runs }), ...(rows ? { paragraphs } : {}) } as PresentationBlock;
+    });
+    if (!moved) return slide;
+    changed = true;
+    return { ...slide, blocks };
+  });
+  return changed ? next : coloured;
 }
 
 
@@ -557,8 +675,10 @@ export function slidesRestyledForTheme<S extends PresentationButtonSlide>(
             nativeSlideThemeFollow(nativeFollow, slide),
             resolveSlideMaster(slide, masters),
             previousTheme,
+            nextTheme ?? undefined,
           ),
           resolveSlideMaster(slide, masters),
+          nextTheme ?? undefined,
         )
       : null;
     const blocks = (slide.blocks ?? []).map((input) => {
@@ -849,14 +969,99 @@ export function slideWithResetBackground<S extends object>(
 ): S {
   const own = slideWithOwnMapBackgroundReset(slide, masters);
   if (own) return own;
-  const record = slide as { layoutId?: unknown; masterId?: unknown; source?: { slideBackgroundFollowsLayout?: unknown } | null };
-  const layout = nativeSlideLayoutBackground(record, masters);
-  if (!layout) return slideWithoutBackground(slide);
-  if (layout.shown && record.source?.slideBackgroundFollowsLayout === true) return slide;
+  const record = slide as {
+    layoutId?: unknown;
+    masterId?: unknown;
+    source?: { slideBackgroundFollowsLayout?: unknown; slideBackgroundLayout?: unknown } | null;
+  };
   const kind = (theme as unknown as { identity?: { selectionKind?: unknown } } | undefined)?.identity?.selectionKind;
+  const layout = nativeSlideLayoutBackground(record, masters);
+  if (!layout) return slideWithRecordedLayoutBackground(slide, record.source, kind) ?? slideWithoutBackground(slide);
+  if (layout.shown && record.source?.slideBackgroundFollowsLayout === true) return slide;
   const asRead = (kind === undefined || kind === "native") && (layout.master.theme as { background?: unknown } | undefined)?.background === undefined;
   if (!asRead) return slideWithoutBackground(slide);
-  return { ...slideWithoutBackground(slide), ...(JSON.parse(JSON.stringify(layout.fields)) as object) };
+  return slideFollowingItsLayout({ ...slideWithoutBackground(slide), ...(JSON.parse(JSON.stringify(layout.fields)) as object) } as S);
+}
+
+
+
+
+
+
+
+
+
+function slideFollowingItsLayout<S extends object>(slide: S): S {
+  const source = (slide as { source?: unknown }).source as Record<string, unknown> | null | undefined;
+  if (!source || typeof source !== "object" || source.slideBackgroundDisposition !== "native") return slide;
+  if (source.slideBackgroundFollowsLayout === true) return slide;
+  return { ...slide, source: { ...source, slideBackgroundFollowsLayout: true } } as S;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+function slideWithRecordedLayoutBackground<S extends object>(
+  slide: S,
+  source: { slideBackgroundFollowsLayout?: unknown; slideBackgroundLayout?: unknown } | null | undefined,
+  themeKind: unknown,
+): S | null {
+  const recorded = source?.slideBackgroundLayout;
+  if (
+    source?.slideBackgroundFollowsLayout !== true ||
+    !recorded ||
+    typeof recorded !== "object" ||
+    Array.isArray(recorded) ||
+    !(themeKind === undefined || themeKind === "native")
+  ) {
+    return null;
+  }
+  const next = { ...slideWithoutBackground(slide), ...(JSON.parse(JSON.stringify(recorded)) as object) } as S;
+  return slideBackgroundSignature(next as unknown as Record<string, unknown>) ===
+    slideBackgroundSignature(slide as unknown as Record<string, unknown>)
+    ? slide
+    : slideFollowingItsLayout(next);
+}
+
+
+
+
+
+
+
+
+export function slidesFollowingTheMasterBackground<S extends object>(
+  slides: readonly S[],
+  masters: readonly SlideMaster[] | undefined,
+): S[] {
+  let changed = false;
+  const next = slides.map((slide) => {
+    const record = slide as { layoutId?: unknown; masterId?: unknown; source?: unknown };
+    // A slide with a map of its own draws it in that one, which is its record's to say.
+    if (ownMapBackgroundSource(slide) || !record.source || typeof record.source !== "object") return slide;
+    const native = nativeSlideLayoutRecords(masters, record.masterId, record.layoutId);
+    const color = native?.layout.masterBackground?.backgroundColor;
+    // The record holds a colour alone, as the reading states one.
+    if (!native || !color || Object.keys(native.layout.masterBackground ?? {}).length !== 1) return slide;
+    // A master given a background since is not what the card was read with.
+    if ((native.master.theme as { background?: unknown } | undefined)?.background !== undefined) return slide;
+    changed = true;
+    const fields = { backgroundColor: color };
+    return {
+      ...slideWithoutBackground(slide),
+      ...fields,
+      source: { ...record.source, slideBackgroundInherited: fields, slideBackgroundFollowsOwnMap: true },
+    } as S;
+  });
+  return changed ? next : (slides as S[]);
 }
 
 /** Hide Background Graphics: stated only when on. */
@@ -997,5 +1202,11 @@ export function deckAfterSlideSize<
       ...(layouts ? { layouts } : {}),
     };
   });
-  return { slides: nextSlides as S[], masters: nextMasters, headerFooter: nextHeaderFooter };
+  // An imported deck's masters take the text size its slides go to, their text styles with them, as PowerPoint's
+  
+  // old size where the file states the new one.
+  const mastersAtSize = importedDeck
+    ? nativeSlideSizeMastersTextAt(nextMasters, liveSlides as unknown as Parameters<typeof nativeSlideSizeMastersTextAt>[1], size, strategy)
+    : nextMasters;
+  return { slides: nextSlides as S[], masters: mastersAtSize, headerFooter: nextHeaderFooter };
 }

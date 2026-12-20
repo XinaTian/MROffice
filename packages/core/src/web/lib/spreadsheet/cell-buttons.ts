@@ -11,7 +11,7 @@
  * code; behaviour is unchanged.
  */
 
-import { cellLookAt, xlsxDefaultLookEnabled, type DefaultLookSheet } from "./default-look";
+import { cellLookAt, entryStyleOverDefaultLook, xlsxDefaultLookEnabled, type DefaultLookSheet } from "./default-look";
 import type { KeptFormulaResult } from "./kept-formula-results";
 import { stepOfficeFontSize } from "../../components/office-ribbon/officeFontSizeCatalog";
 import { dropRecordFontOverridden, recordFontDrawn } from "./cell-record-font";
@@ -336,7 +336,7 @@ export function writeCellValueInto(
     }
     // The file's held result belongs to the formula it names: a write of any
     // other content retires it, so retyping that formula later calculates it
-    // (xlsx-rounds R483-X13 WALK1: 1.23... typed over a Google Sheets
+    
     // __xludf formula kept its cached 7 on the page, which no save writes).
     if (nextCell.keptResult && nextCell.keptResult.formula !== nextCell.formula) delete nextCell.keptResult;
     // A freshly typed / pasted / filled value invalidates any inline rich-text
@@ -422,9 +422,19 @@ export function writeSpreadsheetEntryInto(
   // Typed into a cell or the formula bar: a numeral reads with the interface
   // language's separators (German 5,5 is 5.5; entry-parse typedNumerals).
   typedNumerals = false,
+  // The sheet the entry is made on (its default format and line formats; its
+  // cells are read from `nextCells`): a style the entry gives a position that
+  // wears xf 0's look is laid over that look, as Excel's new format is xf 0
+  
+  lookSheet?: DefaultLookSheet,
 ): void {
   const key = `${row}:${col}`;
   const before = nextCells[key];
+  const wornDefault =
+    lookSheet && xlsxDefaultLookEnabled() && cellLookAt({ ...lookSheet, cells: nextCells }, row, col).source === "default"
+      ? lookSheet.defaultStyle
+      : undefined;
+  const overLook = <T extends object>(style: T): T => entryStyleOverDefaultLook(wornDefault, undefined, style) ?? style;
   const format = normalizeNumberFormatCode(before?.style?.numberFormat);
   // A cell already formatted as Text takes "=1+1" as the text =1+1 (Excel:
   // the Text format decides before the entry is read; live audit B116).
@@ -460,7 +470,7 @@ export function writeSpreadsheetEntryInto(
     if (inherited) {
       nextCells[key] = {
         ...written,
-        style: { ...(written.style ?? {}), numberFormat: inherited },
+        style: overLook({ ...(written.style ?? {}), numberFormat: inherited }),
       };
     }
     return;
@@ -476,13 +486,13 @@ export function writeSpreadsheetEntryInto(
   const autoLink = entry.kind === "text" && !entry.quotePrefix && !textFormat ? autoHyperlinkTarget(raw) : null;
   if (autoLink) next.hyperlink = autoLink;
   if (entry.quotePrefix || (entry.numberFormat && format === "")) {
-    next.style = {
+    next.style = overLook({
       ...(written.style ?? {}),
       ...(entry.quotePrefix ? { quotePrefix: true } : {}),
       ...(entry.numberFormat && format === ""
         ? { numberFormat: entry.numberFormat }
         : {}),
-    };
+    });
   }
   nextCells[key] = next;
 }
@@ -558,13 +568,13 @@ export function widenBestFitColumnForEntry<S extends CellButtonsSheet>(
   // default 11 pt font is 7 px and a column keeps 5 px of margin, so the
   // 8.43-character default (64 px) holds 8 digits. The editor's own wider
   // estimate widened that column for a six-digit number Excel shows as it is
-  // (xlsx-rounds R16-X28 E1: "429980" wrote a <col> the file never had).
+  
   const fontPt = cell.style?.fontSize ? officePixelsToPoints(cell.style.fontSize) : SPREADSHEET_DEFAULT_FONT_PT;
   const digitPx = Math.max(1, Math.round((7 * fontPt) / SPREADSHEET_DEFAULT_FONT_PT));
   // General fits a decimal to its column by rounding the decimals (the grid
   // draws it so, general-number-fit), so only its whole part has to fit: Excel
   // shows 198917.89 as 198917.9 in the default column, and 3.14159265358979 as
-  // 3.141593 (xlsx-rounds R247-X11 E1: H2's 198917.89 wrote a <col> the file
+  
   // never had).
   const fitted =
     !code && /^-?\d+\.\d+$/.test(drawn) ? `${number < 0 ? "-" : ""}${Math.round(Math.abs(number))}` : drawn;
@@ -615,7 +625,7 @@ export function updateCellValue<S extends CellButtonsSheet>(
 ): S {
   const nextCells = copyCellMap(sheet.cells);
   if (entryLocale === undefined) writeCellValueInto(nextCells, row, col, value, editedRuns);
-  else writeSpreadsheetEntryInto(nextCells, row, col, value, entryLocale, editedRuns, entryDate1904, entryTypedNumerals);
+  else writeSpreadsheetEntryInto(nextCells, row, col, value, entryLocale, editedRuns, entryDate1904, entryTypedNumerals, sheet as DefaultLookSheet);
   // A lazily revealed blank coordinate is session-only until the user writes
   // there. The first real edit extends persisted bounds in this SAME sheet
   // transaction, so existing Undo/autosave/native-writer authority stays the
@@ -723,7 +733,7 @@ export function cellRunsAfterFontPatch(
           "fontSize",
           "color",
           // Format Cells > Font > Effects on the whole cell sets every run's
-          // position too, the other one off (xlsx-rounds R406-X11 WALK2: δ¹⁸O
+          
           // made subscript kept "18" superscript and the other runs plain).
           "superscript",
           "subscript",
@@ -785,7 +795,7 @@ export function updateCellStyle<S extends CellButtonsSheet>(
   // Number or General, until it is entered again (live audit S-166). Only
   // characters that would read as something else need the marker, as the
   // workbook reader gives it: "2-3" is text either way, and a marker on it
-  // was a change the export's reading did not keep (xlsx-rounds R376-X12).
+  
   if (
     Object.prototype.hasOwnProperty.call(patch, "numberFormat") &&
     nextCell.value !== "" &&
@@ -971,13 +981,13 @@ export function cellStylePatchedSheet<S extends CellButtonsSheet>(
   return nextSheet;
 }
 
-/**
- * A sheet whose cell at (row, col) wears xf 0's look (xlsxDefaultLook) as
- * that look stated on the cell, so a border drawn on it is drawn over the
- * look, as Excel's new xf is xf 0 plus the borders: a bordered cell of a
- * vertically centred workbook stays centred (xlsx-rounds R308-X25, R309-X21,
- * R309-X30, R310-X08 E24). Any other sheet comes back as it was.
- */
+
+
+
+
+
+
+
 function withDefaultLookStated<S extends CellButtonsSheet>(sheet: S, row: number, col: number): S {
   const look = xlsxDefaultLookEnabled() ? (sheet as DefaultLookSheet).defaultStyle : undefined;
   if (!look || Object.keys(look).length === 0) return sheet;
@@ -985,13 +995,13 @@ function withDefaultLookStated<S extends CellButtonsSheet>(sheet: S, row: number
   return updateCellStyle(sheet, row, col, withDefaultLookUnder(look as NonNullable<SpreadsheetCell["style"]>, {}));
 }
 
-/** A merged area draws its right and bottom lines off its anchor's
- *  `borderEdges` (the importer states the area's last cells' lines there), so
- *  a preset's lines on an area inside the rectangle are also the anchor's: its
- *  bottom is what the preset gives the area's last row, its right what it gives
- *  the last column, and an edge the preset leaves there untouched stays as it
- *  was (xlsx-rounds R420-X05: Thick Bottom over AK5:AK7 with AK6:AK7 merged
- *  went to AK7 only and the merged cell kept drawing its medium line). */
+
+
+
+
+
+
+
 function mergeAnchorsWithTheirFarLines(
   patches: ReturnType<typeof borderPresetPatchesForRange>,
   merges: unknown,
@@ -1139,7 +1149,7 @@ export function fontSizeStepPlan(
 ): Array<{ row: number; column: number; fontSize: number | undefined }> | null {
   // A cell with no size of its own is drawn at the workbook's Normal size
   // (an imported sheet's nativeGrid.font), and Excel steps it from there: a
-  // 10 pt Arial workbook's cell shrinks to 9, not from 11 to 10 (xlsx-rounds
+  
   // R449-X23 WALK2: the step wrote 10, the size it already had).
   const gridFont = (sheet.nativeGrid as { font?: { sizePt?: unknown } } | null | undefined)?.font;
   const defaultPt = nativeGrid && typeof gridFont?.sizePt === "number" &&
@@ -1188,12 +1198,12 @@ export function fontSizeStepPlan(
   return planned;
 }
 
-/** A cell created on a formatted row or column, with the line's format: its
- *  look as the cell's style and its protection as the cell's own `locked`
- *  (a line's default protection is not a style key -- materializeLineStyles
- *  reads it the same way). Spread into the style, an unlocked column's
- *  `locked: false` came back from the file as the cell's own flag and the
- *  saved page disagreed with its re-read (xlsx-rounds R3-X02). */
+
+
+
+
+
+
 /** `written` with xf 0's protection where no line format reaches (row, col)
  *  ({@link defaultCellProtectionAt}); its own flags win. */
 function withDefaultProtection<C extends { locked?: unknown; formulaHidden?: unknown }>(

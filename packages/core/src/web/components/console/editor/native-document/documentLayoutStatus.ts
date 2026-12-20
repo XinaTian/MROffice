@@ -67,6 +67,13 @@ export const PAGED_ROOM_FILL_META = "mrnotePagedRoomFill";
  * pages it left are the document's layout; nothing waits on this.
  */
 export const PAGE_LEDGER_CYCLE_ATTR = "data-pagination-ledger-cycle";
+/**
+ * This layout ended with a sheet past its foot whose repairs were spent
+ * (settledRepairsGoOn): laid out again from the start, the same document ends
+ * the same way. Read by a print whose pages are wrong (page_preview_render):
+ * it is not made again. Written as the layout ends, off when one ends without.
+ */
+export const PAGE_LEDGER_REPAIRS_SPENT_ATTR = "data-pagination-ledger-repairs-spent";
 /** Transient root-only layout flags are not authored DOM changes. */
 const layoutStatusNames = new Set([
   DOCUMENT_AUTO_LINE_SPACING_PENDING,
@@ -90,6 +97,7 @@ const layoutStatusNames = new Set([
   PAGE_LEDGER_BACKGROUND_ATTR,
   PAGED_BULK_FILL_ATTR,
   PAGE_LEDGER_CYCLE_ATTR,
+  PAGE_LEDGER_REPAIRS_SPENT_ATTR,
   // A document's parts coming in (NoteEditor, from lib/document-page-parts):
   // read by the ledger as state, styled by nothing. Taken as authored, each
   // part's loading true/false and count left cleared every page's measures:
@@ -171,6 +179,25 @@ export function writeDocumentLayoutStatus(
       else columns.removeAttribute("data-editor-initial-settling");
     }
   }
+  if (name === INITIAL_SETTLE_SHOWN_ATTR || name === "data-pagination-initial-settling") holdNotesUntilFirstPageStands(root);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function holdNotesUntilFirstPageStands(root: HTMLElement): void {
+  if (root.classList.contains("sheet-band-story")) return;
+  const wait = root.getAttribute("data-pagination-initial-settling") === "true" && root.getAttribute(INITIAL_SETTLE_SHOWN_ATTR) !== "true";
+  root.closest<HTMLElement>(".note-editor-content-columns")?.toggleAttribute("data-editor-notes-wait", wait);
 }
 
 

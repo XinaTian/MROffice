@@ -28,13 +28,16 @@ import {
   presentationOfficeLightFontWeight,
   type PresentationFontAliases,
 } from "@mrnote/core/web/lib/presentation-font-face-reads.ts";
-import { officeTextPaintCss, officeTextPaintFlatFill, officeTextPaintFlatFillStyle, type OfficeTextPaint } from "@mrnote/core/web/lib/office-text-paint.ts";
+import { officeTextPaintCss, officeTextPaintFlatFill, officeTextPaintFlatFillStyle, officeTextShadowTransformed, type OfficeTextPaint } from "@mrnote/core/web/lib/office-text-paint.ts";
+import { POWERPOINT_SHADOW_BLUR_DEVIATION } from "@mrnote/core/web/lib/office-shadow-effects.ts";
 import {
   normalizeOfficeShapeShadow,
+  officeShadowOffset,
   OFFICE_SHADOW_DEFAULT_DIRECTION,
   type OfficeShapeShadow,
 } from "@mrnote/core/web/lib/office-shape-paint.ts";
 import { normalizeOfficeTextWarp } from "@mrnote/core/web/lib/office-text-warp.ts";
+import type { TextWarpShadow } from "@mrnote/core/web/lib/office-text-warp-render.ts";
 import { normalizePresentationUnderlineStyle, presentationTextDecorationCss } from "@mrnote/core/web/lib/presentation-text-decoration.ts";
 import { smartArtTextFitScale } from "@mrnote/core/web/lib/office-smartart/text-fit.ts";
 import {
@@ -42,6 +45,8 @@ import {
   normalizeParagraphAlign,
   paragraphStatesIndent,
 } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
+import { powerPointTextShadowScale } from "@mrnote/core/web/lib/presentation/powerpoint-text-shadow-scale.ts";
+export { powerPointTextShadowScale };
 import { type RunStyle, type TextRun, normalizeDisplayRuns } from "@mrnote/core/web/lib/presentation-point-runs.ts";
 import {
   exactLineSpacingCss,
@@ -100,7 +105,12 @@ import type {
 } from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
 import { asRecord } from "@mrnote/core/web/lib/as-record.ts";
 import { cssFontFamilyList } from "@mrnote/core/web/lib/css-font-family.ts";
+import { OFFICE_TEXT_LINE_GRADIENT, OFFICE_TEXT_LINE_PICTURE, officeTextLineGradientMark, officeTextLinePictureMark } from "@mrnote/core/web/lib/office-text-outline/office-text-line-gradient.ts";
+import { OFFICE_TEXT_OUTLINE_CLEARED } from "@mrnote/core/web/lib/office-text-outline/office-text-outline-css.ts";
+import { officePictureFillOptionsOf } from "@mrnote/core/web/lib/office-picture-fill-options.ts";
+import { pictureObjectDisplaySrc } from "@mrnote/core/web/lib/page-picture-objects.ts";
 import { powerPointFaceName } from "@mrnote/core/web/lib/office-fonts/powerpoint-face-name.ts";
+import { officeTextBevelledCss } from "@mrnote/core/web/lib/office-text-bevel.ts";
 import {
   wordFontIsEastAsian,
   wordFontLineDescent,
@@ -108,19 +118,110 @@ import {
 } from "@mrnote/core/web/components/console/editor/native-document/wordFontMetrics.ts";
 
 /**
+ * A paint whose moved shadow falls as far as PowerPoint casts it from words `sizePt` large (`powerPointTextShadowScale`; a
+ * box's largest, where the law is each line's: the browser cannot see the lines a paragraph breaks into), its blur the
+ * deviation `drop-shadow()` takes. At 40 pt PowerPoint moves it 0.645 of what the file states; it was moved the whole way,
+ * and blurred some four times as wide. A scaled or skewed shadow is the shadow copy's, scaled there, line by line.
+ */
+function withShadowCastBySize(paint: OfficeTextPaint, sizePt: number | undefined): OfficeTextPaint {
+  const { shadow } = paint;
+  if (!shadow || sizePt === undefined || !(sizePt > 0) || officeTextShadowTransformed(shadow)) return paint;
+  const scale = powerPointTextShadowScale(sizePt);
+  const round = (value: number) => Math.round(value * 1000) / 1000 + 0;
+  return {
+    ...paint,
+    shadow: { ...shadow, offsetX: round(shadow.offsetX * scale), offsetY: round(shadow.offsetY * scale), blur: round(shadow.blur * scale * POWERPOINT_SHADOW_BLUR_DEVIATION) },
+  };
+}
+
+/** A paint as CSS, its gradient run over each line of the words anew, as PowerPoint does (`office-text-line-gradient`), its shadow by `sizePt`. */
+function withLineGradient(own: OfficeTextPaint, sizePt?: number): CSSProperties {
+  const paint = withShadowCastBySize(own, sizePt);
+  const css = officeTextPaintCss(paint);
+  if (!paint.fillGradient) return css;
+  // Its angle turns with the line's shape unless the file says it does not (`a:lin@scaled="0"`).
+  const stated = paint.stated?.fill;
+  const scaled = !(stated && "scaled" in stated && stated.scaled === false);
+  return { ...css, ...officeTextLineGradientMark({ scaled, ...paint.fillGradient }) } as CSSProperties;
+}
+
+/**
+ * Words the file fills with a picture (`source.nativeTextPictureFill`, API
+ * readings row 1265: Wood Type's titles), as the paint of a box that has no
+ * WordArt of its own: read and drawn, not a Text Fill the page gives. A colour
+ * given to the box takes its place, one given to a word stands on that word.
+ */
+function nativeTextPictureCss(block: PresentationBlock): CSSProperties | null {
+  const record = asRecord(asRecord((block as { source?: unknown }).source)?.nativeTextPictureFill);
+  if (!record || typeof record.url !== "string" || asRecord((block as { style?: unknown }).style)?.color !== undefined) return null;
+  const url = pictureObjectDisplaySrc(record.url);
+  const { width, height } = record;
+  if (!/^(?:data:image\/|\/api\/|blob:)/.test(url) || typeof width !== "number" || typeof height !== "number" || !(width > 0 && height > 0)) return null;
+  const { tile, fillRect } = officePictureFillOptionsOf(record);
+  const tiled = record.fit === "tile";
+  return {
+    backgroundImage: `url("${url.replace(/["\\\n]/g, "")}")`,
+    // Until its lines are measured (`officeTextPictureLayers`).
+    backgroundSize: tiled ? `${(width * (tile?.sx ?? 100_000)) / 100_000}px ${(height * (tile?.sy ?? 100_000)) / 100_000}px` : "100% 100%",
+    backgroundRepeat: tiled ? "repeat" : "no-repeat",
+    backgroundClip: "text",
+    WebkitBackgroundClip: "text",
+    color: "transparent",
+    ...OFFICE_TEXT_OUTLINE_CLEARED,
+    ...officeTextLinePictureMark({ width, height, ...(tiled ? { tiled: true } : {}), ...(tile ? { tile } : {}), ...(fillRect ? { fillRect } : {}) }),
+  } as CSSProperties;
+}
+
+/**
  * A shape's WordArt paint as CSS, or null when it has none or the stored paint
  * is not a valid one. The paint's reader refuses a malformed value by throwing,
  * and a render that threw took the whole editor to its error page for one
  * shape (PPT-B122); such a label draws as plain text instead.
+ *
+ * `drawn` is what the words are drawn at -- the box's own size in CSS px (a
+ * run states its own over it) and its autofit's share -- which says how far
+ * their shadow falls; without it (a caller that only asks whether there is a
+ * paint) and on warped words the shadow falls as stated.
  */
-export function shapeTextPaintCss(block: PresentationBlock): CSSProperties | null {
+export function shapeTextPaintCss(block: PresentationBlock, drawn?: { fontSize: unknown; fontScale?: number }): CSSProperties | null {
   const paint = (block as { textPaint?: unknown }).textPaint;
-  if (!paint) return null;
+  if (!paint) return nativeTextPictureCss(block);
   try {
-    return officeTextPaintCss(paint as OfficeTextPaint);
+    const largest =
+      drawn && typeof drawn.fontSize === "number" && !(block as { textWarp?: unknown }).textWarp
+        ? autofitDrawnFontSize(block as PresentationTextBlock, drawn.fontSize) * (drawn.fontScale ?? 1)
+        : undefined;
+    const sizePt = cssPxToPoints(largest);
+    const css = withLineGradient(paint as OfficeTextPaint, sizePt);
+    // Its bevel and its inner shadow as Office draws them; bent words are the canvas' own.
+    return (block as { textWarp?: unknown }).textWarp ? css : officeTextBevelledCss(css, paint as OfficeTextPaint, (block as { id?: unknown }).id, sizePt);
   } catch {
     return null;
   }
+}
+
+/** What of a paint is the background its words are cut from. */
+const CLIPPED_FILL_KEYS: readonly string[] = [
+  "color", "background", "backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat", "backgroundColor", "backgroundOrigin",
+  "backgroundClip", "WebkitBackgroundClip", OFFICE_TEXT_LINE_GRADIENT, OFFICE_TEXT_LINE_PICTURE,
+];
+
+/**
+ * A label's WordArt ({@link shapeTextPaintCss}) as its frame's share and its
+ * rows'. A fill cut from a background (a gradient, a pattern, a picture) is
+ * each row's own: a browser cuts no background to the words of a child that is
+ * placed (`position`, `transform`), and a row is, by its line spacing
+ * ({@link officePercentLeadingCss}) -- a gradient title at 90 % was not drawn
+ * at all. The outline, the shadows and the turn are the whole label's.
+ */
+export function shapeLabelPaintCss(
+  block: PresentationBlock,
+  drawn?: { fontSize: unknown; fontScale?: number },
+): { frame: CSSProperties; words: CSSProperties } {
+  const css = shapeTextPaintCss(block, drawn);
+  if (css?.backgroundClip !== "text") return { frame: css ?? {}, words: {} };
+  const part = (words: boolean) => Object.fromEntries(Object.entries(css).filter(([key]) => CLIPPED_FILL_KEYS.includes(key) === words)) as CSSProperties;
+  return { frame: part(false), words: part(true) };
 }
 
 /**
@@ -142,7 +243,7 @@ export function presentationTextPaintOwnsShadow(paint: unknown): boolean {
   return Boolean(shadow && typeof shadow === "object");
 }
 
-export function runTextPaintCss(style: { textPaint?: unknown } | undefined): CSSProperties | null {
+export function runTextPaintCss(style: { textPaint?: unknown } | undefined, sizePt?: number): CSSProperties | null {
   const paint = style?.textPaint;
   if (!paint) return null;
   // The run's own colour seen through (Text Fill > Transparency, readings
@@ -151,7 +252,7 @@ export function runTextPaintCss(style: { textPaint?: unknown } | undefined): CSS
   const flat = officeTextPaintFlatFill(paint);
   if (flat) return officeTextPaintFlatFillStyle(flat);
   try {
-    return officeTextPaintCss(paint as OfficeTextPaint);
+    return withLineGradient(paint as OfficeTextPaint, sizePt);
   } catch {
     return null;
   }
@@ -197,12 +298,12 @@ export function textBlockTabSizeCss(block: { style?: unknown }): CSSProperties {
   return typeof first === "number" ? { tabSize: `${first}px` } : {};
 }
 
-/**
- * "Allow Latin text to wrap in the middle of a word" (`a:pPr@latinLnBrk="1"`
- * on every row, imported as `style.latinLineBreak`): PowerPoint breaks a Latin
- * word at any letter, as it already breaks East Asian text (measured, export
- * look probe-lnbrk). Absent, words wrap at spaces as before.
- */
+
+
+
+
+
+
 export function textBlockLineBreakCss(block: { style?: unknown }): CSSProperties {
   return (block.style as { latinLineBreak?: unknown } | undefined)?.latinLineBreak === true
     ? { wordBreak: "break-all" }
@@ -365,6 +466,19 @@ export function importedPptxTextAreaWidthEmu(block: PresentationBlock): number |
   const left = (rect ? rect.left * width : 0) + (insets ? clamp(insets.left) : 0) + indentEmu;
   const right = (rect ? (1 - rect.right) * width : 0) + (insets ? clamp(insets.right) : 0);
   return Math.max(0, width - clamp(left) - clamp(right));
+}
+
+/** The height an imported horizontal body's text area has, EMU ({@link importedPptxTextAreaWidthEmu}): what its columns are filled to. */
+export function importedPptxTextAreaHeightEmu(block: PresentationBlock): number | null {
+  const record = block as Record<string, unknown>;
+  const height = geometryNumber(block, "height");
+  if (height === null || height <= 0) return null;
+  const rect = textBlockTextRectFractions(record.source);
+  const insets = asRecord(record.textInsets);
+  const inset = (value: unknown) => Math.max(0, Math.min(height, typeof value === "number" && Number.isFinite(value) ? value : 0));
+  const top = (rect ? rect.top * height : 0) + (insets ? inset(insets.top) : 0);
+  const bottom = (rect ? (1 - rect.bottom) * height : 0) + (insets ? inset(insets.bottom) : 0);
+  return Math.max(0, height - top - bottom);
 }
 
 export function importedPptxTextHasPreview(block: PresentationBlock): boolean {
@@ -592,24 +706,6 @@ function textShadowPartsCss(parts: TextShadowParts): string {
   return `${parts.x}px ${parts.y}px ${parts.blur}px ${parts.color}`;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-export function powerPointTextShadowScale(sizePt: number): number {
-  return Number.isFinite(sizePt) && sizePt > 0 ? 0.975 * (sizePt / 72) ** 0.702 : 1;
-}
-
 /**
  * A text shadow as PowerPoint draws it from text whose line's largest drawn
  * size is `sizePt`, from its parts as `presentationTextShadowParts` reads the
@@ -632,17 +728,45 @@ export function powerPointTextShadowParts(parts: TextShadowParts, sizePt: number
 export const TEXT_SHADOW_BASE_PROPERTY = "--office-text-shadow-base";
 
 /**
+ * The CSS custom property an unfilled shape's own shadow rides in under words that have a shadow of their own
+ * (`withUnfilledBoxTextShadow`): its size is the shape's, whatever the words', so the engine scales only theirs.
+ */
+export const SHAPE_SHADOW_UNDER_TEXT_PROPERTY = "--office-shape-shadow-under-text";
+
+/**
+ * The words' own shadows, and under them the shape's: of the words, and of each of those shadows, as PowerPoint casts a
+ * shape's shadow from everything the shape draws.
+ */
+export function withShapeShadowUnder(own: readonly TextShadowParts[], shape: TextShadowParts | undefined): TextShadowParts[] {
+  if (!shape) return [...own];
+  const round = (value: number) => Math.round(value * 100) / 100 + 0;
+  return [
+    ...own,
+    shape,
+    ...own.map((parts) => ({ x: round(parts.x + shape.x), y: round(parts.y + shape.y), blur: round(Math.hypot(parts.blur, shape.blur)), color: shape.color })),
+  ];
+}
+
+/**
  * A text shadow's drawn CSS and its unscaled parts: the drawn one scaled by
  * `sizePt` (`powerPointTextShadowParts`), the size the browser-flowed drawing
  * knows -- a run's own, a box's -- where the engine scales by each line's
  * largest (the browser cannot see the lines a paragraph breaks into).
  */
-export function presentationTextShadowStyles(effect: unknown, sizePt: number | undefined): Record<string, string> {
+export function presentationTextShadowStyles(effect: unknown, sizePt: number | undefined, shapeUnder?: unknown): Record<string, string> {
   const parts = presentationTextShadowParts(effect);
+  const under = shapeUnder ? presentationTextShadowParts(shapeUnder) : undefined;
   return {
-    textShadow: textShadowPartsCss(sizePt === undefined ? parts : powerPointTextShadowParts(parts, sizePt)),
+    textShadow: withShapeShadowUnder([sizePt === undefined ? parts : powerPointTextShadowParts(parts, sizePt)], under).map(textShadowPartsCss).join(", "),
     [TEXT_SHADOW_BASE_PROPERTY]: textShadowPartsCss(parts),
+    ...(under ? { [SHAPE_SHADOW_UNDER_TEXT_PROPERTY]: textShadowPartsCss(under) } : {}),
   };
+}
+
+/** The shadow of an unfilled shape whose words have none of their own: as the shape states it, at any size of theirs. */
+function shapeShadowOfWordsStyles(effect: unknown): Record<string, string> {
+  const css = textShadowPartsCss(presentationTextShadowParts(effect));
+  return { textShadow: css, [SHAPE_SHADOW_UNDER_TEXT_PROPERTY]: css };
 }
 
 /**
@@ -764,12 +888,13 @@ export function textBlockStyleCss(
     // An unfilled placeholder's own shape shadow, which PowerPoint draws from its words (K9p: Ion's picture
     // placeholder holding text; truth k9p-pic slide 6, 4 pt below at 16 pt), is not scaled by their size.
     ...((style as { textShadow?: unknown } | undefined)?.textShadow === true
-      ? presentationTextShadowStyles(
-          (style as { textShadowEffect?: unknown } | undefined)?.textShadowEffect,
-          (style as { textShadowFromShape?: unknown } | undefined)?.textShadowFromShape === true
-            ? undefined
-            : cssPxToPoints(presentationFontSizeCss(effectiveFontSize, fontSizeUnit)),
-        )
+      ? (style as { textShadowFromShape?: unknown } | undefined)?.textShadowFromShape === true
+        ? shapeShadowOfWordsStyles((style as { textShadowEffect?: unknown } | undefined)?.textShadowEffect)
+        : presentationTextShadowStyles(
+            (style as { textShadowEffect?: unknown } | undefined)?.textShadowEffect,
+            cssPxToPoints(presentationFontSizeCss(effectiveFontSize, fontSizeUnit)),
+            (style as { shapeShadowUnderText?: unknown } | undefined)?.shapeShadowUnderText,
+          )
       : {}),
     ...spacingCss,
   };
@@ -1253,6 +1378,12 @@ export function reducedOfficeLineHeight(lineHeight: number, multiplier: number):
   return Math.round(Math.max(reduced, lineHeight * 0.2) * 1000) / 1000;
 }
 
+/** The line height {@link reducedOfficeLineHeight} took the reduction off, as it was. */
+export function unreducedOfficeLineHeight(lineHeight: number, multiplier: number): number {
+  if (!(multiplier > 0 && multiplier < 1)) return lineHeight;
+  return Math.round((lineHeight + (1 - multiplier) * IMPORTED_PPTX_NORMAL_LINE_HEIGHT) * 1000) / 1000;
+}
+
 export function withAutofitFontSize(
   style: CSSProperties,
   fit: number | { fontScale: number; lineSpacingMultiplier: number },
@@ -1328,7 +1459,8 @@ export function runStyleCss(
   if (style.underline) decorations.push("underline");
   if (style.strike) decorations.push("line-through");
   // A hyperlink is underlined, as PowerPoint draws one.
-  const linked = typeof style.href === "string" && style.href.length > 0;
+  // One the page cannot follow too (`keptLink`, readings row 1248).
+  const linked = (typeof style.href === "string" && style.href.length > 0) || style.keptLink !== undefined;
   if (linked && !style.underline) decorations.unshift("underline");
   if (decorations.length) css.textDecoration = decorations.join(" ");
   // The line each is drawn as (Font dialog > Underline Style, Double
@@ -1349,7 +1481,7 @@ export function runStyleCss(
   // says the run's own text colour (`ahyp:hlinkClr val="tx"`, `linkColor`).
   
   
-  if (linked && style.linkColor !== "text") {
+  if (linked && style.linkColor !== "text" && style.keptLink !== "own") {
     css.color = `var(--presentation-hyperlink, ${css.color ?? "currentcolor"})`;
   }
   // Text HIGHLIGHT (`a:highlight`): a square fill exactly behind the run's
@@ -1400,7 +1532,7 @@ export function runStyleCss(
   // WordArt on these characters (their fill, outline and effects): the run's
   // own paint, over its colour and outline as PowerPoint draws `a:rPr`'s fill
   // group and `a:ln`. The same paint, at rest and while typed (one renderer).
-  const paint = runTextPaintCss(style);
+  const paint = runTextPaintCss(style, cssPxToPoints(css.fontSize));
   if (paint) Object.assign(css, paint);
   // Baseline shift. `superscript`/`subscript` are mutually exclusive (the model
   // never carries both). `vertical-align` lifts/drops the run and the glyphs
@@ -1624,13 +1756,18 @@ function officeRowFaceVerticals(fontFamily: unknown, bold = false): { descent: n
   return { descent, cssHalf: (line.box - 2 * descent) / 2 };
 }
 
-/**
- * {@link officePercentLeadingCss}'s numbers, in em of the row's type size: how
- * far the glyphs move down from where CSS lays them (`shift`) and how much of
- * the last line's box PowerPoint leaves out under its descent (`tail`). A
- * slide table's cell lays its lines out by the same rule (look-fit
- * truth-probes/lookfit-cell-spacing-probe.pptx). Pure.
- */
+/** The descent PowerPoint keeps under a line's baseline, in em of its type size; null for an East Asian face. */
+export function officeRowDescentEm(fontFamily: unknown): number | null {
+  return officeRowFaceVerticals(fontFamily)?.descent ?? null;
+}
+
+
+
+
+
+
+
+
 export function officePercentLeadingEm(lineHeight: unknown, fontFamily?: unknown, drawn?: OfficeLeadingDrawnSize): { shift: number; tail: number } {
   return officePercentLeading(lineHeight, fontFamily, drawn);
 }
@@ -1698,7 +1835,7 @@ function officePercentLeading(lineHeight: unknown, fontFamily?: unknown, drawn?:
     return { shift: round(shift), tail: round(tail) };
   }
   // Above single the first baseline is three quarters of the line whatever the
-  // face (PowerPoint's print of look-fit truth-probes/lookfit-box-spacing-
+  
   // probe.pptx, 20 pt at 115-250 %: 20.9 / 26.9 / 36.0 / 44.9 pt under the top
   // in Calibri, Arial, Times New Roman and Georgia alike), and under the last
   // baseline PowerPoint leaves the face's share of a single line taken by its
@@ -1949,6 +2086,19 @@ export function suppressImportedFirstParagraphSpaceBefore(
   );
 }
 
+
+
+
+
+export function presentationWarpedWordsShadow(block: object): TextWarpShadow | null {
+  const { textPaint, textShadowEffect, style } = block as { textPaint?: { shadow?: TextWarpShadow }; textShadowEffect?: unknown; style?: unknown };
+  if (textPaint?.shadow) return textPaint.shadow;
+  const effect = normalizeOfficeShapeShadow(textShadowEffect ?? asRecord(style)?.textShadowEffect);
+  if (!effect) return null;
+  const { dx, dy } = officeShadowOffset(effect);
+  return { color: effect.color, blur: effect.blur, offsetX: dx, offsetY: dy, opacity: effect.opacity };
+}
+
 export { CSS_PX_PER_POINT } from "@mrnote/core/web/lib/presentation/text-units.ts";
 
 /**
@@ -2065,11 +2215,20 @@ export function shapeTextAreaWidthEmu(block: PresentationShapeBlock): number | n
   const width = geometryNumber(block, "width");
   if (width === null || width <= 0) return null;
   const { frame } = shapeTextFrameLayout(block);
-  const fraction = (value: unknown) => {
-    const match = typeof value === "string" ? /^(-?[0-9.]+)%$/.exec(value) : null;
-    return match ? Number(match[1]) / 100 : 0;
-  };
-  return Math.max(0, width * (1 - fraction(frame.left) - fraction(frame.right)));
+  return Math.max(0, width * (1 - frameShare(frame.left) - frameShare(frame.right)));
+}
+
+/** The height of the same area: what a label's columns are filled to. */
+export function shapeTextAreaHeightEmu(block: PresentationShapeBlock): number | null {
+  const height = geometryNumber(block, "height");
+  if (height === null || height <= 0) return null;
+  const { frame } = shapeTextFrameLayout(block);
+  return Math.max(0, height * (1 - frameShare(frame.top) - frameShare(frame.bottom)));
+}
+
+function frameShare(value: unknown): number {
+  const match = typeof value === "string" ? /^(-?[0-9.]+)%$/.exec(value) : null;
+  return match ? Number(match[1]) / 100 : 0;
 }
 
 /** PowerPoint's size for a shape's text that states none: 18 pt (24 slide px). */

@@ -34,6 +34,56 @@ function withLevelStylesUnderTheme(block: PresentationTextBlock, deck: Presentat
   return { ...block, source: { ...block.source, nativeLevelStyles: themed } };
 }
 
+type FacedRun = { readonly text: string; readonly style?: Record<string, unknown> };
+type FacedRows = { readonly runs?: readonly FacedRun[]; readonly paragraphs?: readonly { readonly text?: string; readonly runs?: readonly FacedRun[] }[] };
+
+/** Each character's script faces that its run left to its level, the rows one line break apart. */
+function levelScriptFaces(block: FacedRows): unknown[] {
+  const rows = block.paragraphs?.length ? block.paragraphs : [{ runs: block.runs }];
+  return rows.flatMap((row, index) => [
+    ...(index ? [undefined] : []),
+    ...((row as { text?: string }).text !== undefined && !row.runs ? Array.from({ length: (row as { text: string }).text.length }) : []),
+    ...(row.runs ?? []).flatMap((run) => {
+      const keys = run.style?.inheritedKeys;
+      // With which of them the theme gives (reading row 1346), which goes back with them.
+      const faces =
+        run.style?.scriptFaces && Array.isArray(keys) && keys.includes("fontFamily")
+          ? { scriptFaces: run.style.scriptFaces, ...(run.style.scriptFaceRoles ? { scriptFaceRoles: run.style.scriptFaceRoles } : {}) }
+          : undefined;
+      return Array.from({ length: run.text.length }, () => faces);
+    }),
+  ]);
+}
+
+/** `cleared` with the script faces `before` left to its level, where the clearing took them. */
+function blockWithLevelScriptFaces(cleared: PresentationTextBlock, before: PresentationTextBlock): PresentationTextBlock {
+  const held = levelScriptFaces(before as unknown as FacedRows);
+  if (!held.some(Boolean)) return { ...cleared };
+  const faced = (runs: readonly FacedRun[], start: number) => {
+    let at = start;
+    return runs.map((run) => {
+      const stretch = held.slice(at, (at += run.text.length));
+      // A run the clearing joined of several (Latin among them, which the faces do not draw): the one set they left.
+      const faces = stretch.find(Boolean);
+      return faces && !run.style?.scriptFaces && stretch.every((other) => !other || JSON.stringify(other) === JSON.stringify(faces))
+        ? { ...run, style: { ...run.style, ...(faces as Record<string, unknown>) } }
+        : run;
+    });
+  };
+  const now = cleared as unknown as FacedRows;
+  let start = 0;
+  const paragraphs = now.paragraphs?.map((row) => {
+    const next = row.runs ? { ...row, runs: faced(row.runs, start) } : row;
+    start += (row.runs ? row.runs.reduce((length, run) => length + run.text.length, 0) : row.text?.length ?? 0) + 1;
+    return next;
+  });
+  return {
+    ...cleared,
+    ...(now.runs ? { runs: faced(now.runs, 0) } : {}),
+    ...(paragraphs ? { paragraphs } : {}),
+  } as unknown as PresentationTextBlock;
+}
+
 /** The box after Clear All Formatting on `selection` (null: all of it); null when nothing changes. */
 export function presentationTextBlockCleared(
   block: PresentationTextBlock,
@@ -43,7 +93,7 @@ export function presentationTextBlockCleared(
   const cleared = textBlockWithFormattingCleared(withLevelStylesUnderTheme(block, deck), selection);
   if (!cleared) return null;
   // The levels the page holds are the ones its file was read with.
-  const next = { ...cleared } as PresentationTextBlock;
+  const next = blockWithLevelScriptFaces(cleared, block);
   if (block.source === undefined) delete next.source;
   else next.source = block.source;
   const text = presentationEditableText(block) ?? "";

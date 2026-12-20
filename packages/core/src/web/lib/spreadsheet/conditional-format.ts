@@ -1361,14 +1361,14 @@ export function ruleAreas(
   return rule.areas && rule.areas.length > 1 ? rule.areas : [rule.range];
 }
 
-/**
- * `next` (a sheet's rules as an edit leaves them, read through the sheet's own
- * bounds) with each rule the edit did not move given back the areas `stored`
- * holds: a rule over whole columns reaches the grid's last row (Excel's
- * A5:AK1048576), which the sheet's bounds clamp to its last used row for the
- * grid to draw. Written back clamped, a new rule on the sheet cut it to A5:AK79
- * (xlsx-rounds R316-X13 RULESHIFT).
- */
+
+
+
+
+
+
+
+
 export function rulesKeepingStoredAreas(
   stored: unknown,
   next: readonly ConditionalFormatRule[],
@@ -4107,6 +4107,17 @@ function ruleBodyText(rule: ConditionalFormatRule): string {
 
 
 
+
+
+
+
+
+
+
+
+
+
+
 export function ruleSplitByLineEdit(
   rule: ConditionalFormatRule,
   axis: "row" | "col",
@@ -4139,7 +4150,11 @@ export function ruleSplitByLineEdit(
   });
   if (!crossed) return null;
   const cuts = new Set<number>([at, at + 1]);
+  const movedCut =
+    row || (globalThis as { __xlsxCfColumnEditMovedCutOff?: unknown }).__xlsxCfColumnEditMovedCutOff === true;
   for (const offset of offsets) {
+    // A cut past the line lies in the cells a column edit moves: Excel leaves them one piece.
+    if (!movedCut && offset < 0) continue;
     cuts.add(at - offset);
     cuts.add(at - offset + 1);
   }
@@ -4186,6 +4201,19 @@ export function ruleSplitByLineEdit(
     }
   }
   if (groups.length <= 1) return null;
+  // The rule's identity and place stay with the cells that read as they did
+  // (night n338/cfs R_insOut: G11:G16 reading G3, row 5 inserted -- G14:G17,
+  // still eight up, keeps priority 1 and G12:G13 is the new rule); with the
+  // first cells where none do. `window.__xlsxCfSplitKeepsUnchangedOff`: the first.
+  if ((globalThis as { __xlsxCfSplitKeepsUnchangedOff?: unknown }).__xlsxCfSplitKeepsUnchangedOff !== true) {
+    const before = ruleOnAreas(rule, [rule.range], true);
+    const beforeText = before ? ruleBodyText(before) : null;
+    const unchanged = beforeText === null ? -1 : groups.findIndex((group) => {
+      const there = ruleOnAreas(group.read, [rule.range], true);
+      return there !== null && ruleBodyText(there) === beforeText;
+    });
+    if (unchanged > 0) groups.unshift(...groups.splice(unchanged, 1));
+  }
   const out: ConditionalFormatRule[] = [];
   for (const [index, group] of groups.entries()) {
     for (let first = 0; first < group.areas.length; first += MAX_CONDITIONAL_AREAS) {

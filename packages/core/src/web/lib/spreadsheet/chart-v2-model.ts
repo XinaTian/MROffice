@@ -1076,7 +1076,7 @@ function withModelSeriesRoles(model: ChartBlockAttrsV2, data: ChartBlockAttrsV2[
     // Series On) and its values' source format are the model's: the cells
     // hold the points only. Refreshed from them by an edit on another sheet,
     // the series fell to the primary axis and the save declined both charts
-    // (xlsx-rounds R209-X01 E1).
+    
     const stated = model.data.series;
     if (stated.length !== data.series.length) return data;
     return {
@@ -1098,7 +1098,7 @@ function withModelSeriesRoles(model: ChartBlockAttrsV2, data: ChartBlockAttrsV2[
     // series by a `_xlchart.v1.N` workbook name its part states, which the
     // cells cannot resolve: re-read, the name fell to "Series n" and every
     // save of a workbook with such a chart read as a change to it (window
-    // load audit, xlsx-rounds R453-X15 "proportion_alive"). The model's name
+    
     // stands where the cells give only the default.
     const stated = model.data.series;
     if (stated.length !== data.series.length) return data;

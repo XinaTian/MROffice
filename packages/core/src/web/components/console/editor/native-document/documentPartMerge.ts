@@ -19,6 +19,14 @@ import { TextSelection, type EditorState, type Transaction } from "@tiptap/pm/st
 import { SPLIT_CONTINUATION_ATTR, splitPieceRoot } from "./paged/paginationProjectionKeys";
 import { matchKeyed } from "../../../../lib/collab/block-text-merge";
 
+
+
+
+
+export function roomChangeByCellOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsRoomChangeByCellOff?: boolean }).__docsRoomChangeByCellOff === true;
+}
+
 /** `window.__docsPartRoomRealignOff = true`: a part's room read with the part
  * under ids the view does not hold stops the view, as before (no realigning
  * in the parts' room read, no renaming or placing in mergedPartTransaction). */
@@ -125,6 +133,158 @@ function replaceBlock(tr: Transaction, at: { pos: number; node: ProseMirrorNode 
   if (!written?.eq(next)) tr.replaceWith(pos, pos + (written?.nodeSize ?? node.nodeSize), next);
 }
 
+/** Whether two tables (and every table inside them) have the same rows and
+ * cells, each cell covering as many columns and rows. Anything else in them
+ * is their cells' content. */
+function sameTableShape(a: ProseMirrorNode, b: ProseMirrorNode): boolean {
+  if (a.type !== b.type) return false;
+  const role = a.type.spec.tableRole as string | undefined;
+  if (role === "table" || role === "row") {
+    if (a.childCount !== b.childCount) return false;
+    for (let index = 0; index < a.childCount; index += 1) if (!sameTableShape(a.child(index), b.child(index))) return false;
+    return true;
+  }
+  if ((role === "cell" || role === "header_cell") && (a.attrs.colspan !== b.attrs.colspan || a.attrs.rowspan !== b.attrs.rowspan)) return false;
+  // Paragraphs may come and go beside a table; the tables inside may not.
+  const holders = (node: ProseMirrorNode) => {
+    const found: ProseMirrorNode[] = [];
+    node.forEach((child) => { if (!child.isTextblock && !child.isLeaf) found.push(child); });
+    return found;
+  };
+  const [ours, theirs] = [holders(a), holders(b)];
+  return ours.length === theirs.length && ours.every((child, index) => sameTableShape(child, theirs[index]));
+}
+
+/** The block at `at` made `next` as `replaceBlock` makes it, but cell by cell
+ * and paragraph by paragraph: what stands between two changes of one table --
+ * the cell being typed in, between another member's two -- is not written
+ * again, so a caret in it, and this member's Undo of it, stay its own. */
+function replaceBlockWithin(tr: Transaction, at: { pos: number; node: ProseMirrorNode }, next: ProseMirrorNode): void {
+  // A table whose rows or cells came, went, merged or split is another table:
+  // written as one stretch, as ever, never paired cell with cell.
+  if (at.node.type === next.type && !sameTableShape(at.node, next)) {
+    replaceBlock(tr, at, next);
+    return;
+  }
+  const within = (pos: number, node: ProseMirrorNode, to: ProseMirrorNode): void => {
+    if (node.eq(to)) return;
+    if (node.type !== to.type || node.isLeaf || node.isAtom || node.isTextblock || !node.isBlock) {
+      replaceBlock(tr, { pos, node }, to);
+      return;
+    }
+    if (!node.hasMarkup(to.type, to.attrs, to.marks)) tr.setNodeMarkup(pos, to.type, to.attrs, to.marks);
+    const count = Math.min(node.childCount, to.childCount);
+    let first = 0;
+    while (first < count && node.child(first).eq(to.child(first))) first += 1;
+    let last = 0;
+    while (last < count - first && node.child(node.childCount - 1 - last).eq(to.child(to.childCount - 1 - last))) last += 1;
+    const positions: number[] = [];
+    node.forEach((_child, offset) => { positions.push(pos + 1 + offset); });
+    positions.push(pos + 1 + node.content.size);
+    const oldEnd = node.childCount - last, newEnd = to.childCount - last;
+    const pairs = oldEnd - first === newEnd - first &&
+      Array.from({ length: oldEnd - first }, (_, index) => first + index).every((index) => node.child(index).type === to.child(index).type);
+    if (pairs) {
+      // Last first: the places before it stay as they are.
+      for (let index = oldEnd - 1; index >= first; index -= 1) within(positions[index], node.child(index), to.child(index));
+      return;
+    }
+    const put: ProseMirrorNode[] = [];
+    for (let index = first; index < newEnd; index += 1) put.push(to.child(index));
+    if (put.length) tr.replaceWith(positions[first], positions[oldEnd], put);
+    else tr.delete(positions[first], positions[oldEnd]);
+  };
+  within(at.pos, at.node, next);
+  const written = tr.doc.nodeAt(at.pos);
+  if (!written?.eq(next)) tr.replaceWith(at.pos, at.pos + (written?.nodeSize ?? at.node.nodeSize), next);
+}
+
+/** The letters and atoms of a text block one by one, for `matchKeyed`. */
+function tokensOf(node: ProseMirrorNode): Array<{ key: string }> {
+  const out: Array<{ key: string }> = [];
+  node.forEach((child) => {
+    if (child.isText) for (const ch of (child.text ?? "").split("")) out.push({ key: `t${ch}` });
+    else for (let at = 0; at < child.nodeSize; at += 1) out.push({ key: `n${child.type.name}` });
+  });
+  return out;
+}
+
+/** Where `offset` of a text block that read `was` stands now that it reads
+ * `now`: right after the letter it stood after, or the nearest before that
+ * still stands. */
+function offsetNow(was: ProseMirrorNode, now: ProseMirrorNode, offset: number): number {
+  if (was.eq(now)) return offset;
+  const match = matchKeyed(tokensOf(was), tokensOf(now));
+  if (!match) return Math.min(offset, now.content.size);
+  for (let at = offset - 1; at >= 0; at -= 1) if (match[at] >= 0) return Math.min(match[at] + 1, now.content.size);
+  return 0;
+}
+
+/** Where `offset` of the text block at `from` of `before` stands in `after`,
+ * the block written again whole somewhere in it (a table cut across sheets is
+ * made one again): the block that says the same, the same one of several; or
+ * the one block that says nearly the same (another member's words in it too).
+ * Null when it cannot be told. */
+function offsetOfSameWords(before: ProseMirrorNode, from: number, was: ProseMirrorNode, after: ProseMirrorNode, offset: number): number | null {
+  const words = was.textContent;
+  const saying = (doc: ProseMirrorNode) => {
+    const found: Array<{ pos: number; node: ProseMirrorNode }> = [];
+    doc.descendants((node, pos) => {
+      if (!node.isTextblock) return true;
+      if (node.textContent === words) found.push({ pos, node });
+      return false;
+    });
+    return found;
+  };
+  const old = saying(before), now = saying(after);
+  if (now.length) {
+    const which = old.findIndex((entry) => entry.pos === from);
+    const entry = now.length === 1 ? now[0] : now.length === old.length && which >= 0 ? now[which] : null;
+    return entry ? entry.pos + 1 + Math.min(offset, entry.node.content.size) : null;
+  }
+  let best: { pos: number; node: ProseMirrorNode } | null = null, score = 0, twice = false;
+  after.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const text = node.textContent;
+    let head = 0, tail = 0;
+    const limit = Math.min(text.length, words.length);
+    while (head < limit && text[head] === words[head]) head += 1;
+    while (tail < limit - head && text[text.length - 1 - tail] === words[words.length - 1 - tail]) tail += 1;
+    if (head + tail > score) { best = { pos, node }; score = head + tail; twice = false; }
+    else if (head + tail === score) twice = true;
+    return false;
+  });
+  const found = best as { pos: number; node: ProseMirrorNode } | null;
+  return found && !twice && score >= Math.max(4, words.length * 0.6) ? found.pos + 1 + offsetNow(was, found.node, offset) : null;
+}
+
+/** Both ends of the selection back at their own words (in a cell, in a
+ * paragraph another member changed too). A text block written again whole is
+ * found by its words when it alone says them; an end that cannot be told is
+ * left where the mapping put it. */
+function keepSelectionAtItsWords(tr: Transaction, state: EditorState): void {
+  const { selection } = state;
+  if (tr.selectionSet || !tr.docChanged || !(selection instanceof TextSelection)) return;
+  const placeOf = ($end: typeof selection.$anchor): number | null => {
+    const was = $end.parent;
+    if (!was.isTextblock) return null;
+    const start = tr.mapping.mapResult($end.before(), 1);
+    const now = start.deleted ? null : tr.doc.nodeAt(start.pos);
+    if (now?.isTextblock && now.type === was.type && (now.eq(was) || now.textContent === was.textContent ||
+        (matchKeyed(tokensOf(was), tokensOf(now))?.some((index) => index >= 0) ?? false))) {
+      return start.pos + 1 + offsetNow(was, now, $end.parentOffset);
+    }
+    if (!was.textContent) return null;
+    return offsetOfSameWords(state.doc, $end.before(), was, tr.doc, $end.parentOffset);
+  };
+  const anchor = placeOf(selection.$anchor);
+  const head = selection.empty ? anchor : placeOf(selection.$head);
+  if (anchor === null || head === null) return;
+  if (tr.selection.anchor === anchor && tr.selection.head === head) return;
+  if (!tr.doc.resolve(anchor).parent.inlineContent || !tr.doc.resolve(head).parent.inlineContent) return;
+  tr.setSelection(TextSelection.create(tr.doc, anchor, head));
+}
+
 /** The selection's ends as offsets into the block's words, when it lies inside
  * the block's text pieces. */
 function caretWithinPieces(
@@ -196,8 +356,21 @@ export function mergedPartTransaction(
   nodeOf: (block: unknown) => ProseMirrorNode | null,
   /** Where the caret goes (its block and offset), when the room followed it. */
   caretHint?: { readonly block: string; readonly offset: number },
+  /** The page read again under the reader (`landStoredBody`): what nobody
+   * changed is not written again, down to a table's cell, and both ends of
+   * the selection stay at their words. */
+  underReader = false,
 ): Transaction | null {
   const tr = state.tr;
+  // A caret inside a block (in a table's cell) is told by no block of its own:
+  // whatever brings the change -- a room read, another member's key -- it is
+  // written cell by cell then too. Written as one stretch of the table, from
+  // its first difference to its last, the caret between them was put out
+  
+  // same1: the body's room read ten seconds after a conflict was merged).
+  const { $head } = state.selection;
+  const within = underReader || (!roomChangeByCellOff() && state.selection instanceof TextSelection && $head.depth > 1 && $head.parent.isTextblock &&
+    $head.node($head.depth - 1).type.name !== "pageBlock");
   const currentEach = current.map((block) => JSON.stringify(block));
   const mergedEach = merged.map((block) => JSON.stringify(block));
   let first = 0;
@@ -290,7 +463,8 @@ export function mergedPartTransaction(
         if (!node) return refused("no-node-replace");
         const carets = at.length > 1 ? caretWithinPieces(tr, at) : null;
         for (const piece of at.slice(1).reverse()) removeBlock(tr, piece);
-        replaceBlock(tr, at[0], node);
+        if (within) replaceBlockWithin(tr, at[0], node);
+        else replaceBlock(tr, at[0], node);
         if (carets) restoreCaretWithinBlock(tr, at[0].pos, carets, at, node);
         written.push([id, node.textContent]);
       }
@@ -327,6 +501,10 @@ export function mergedPartTransaction(
   // cut each other's words into interleaved pieces -- or, in a paragraph whose
   // other words were deleted around this member's, to the range's start
   
+  if (within) {
+    keepSelectionAtItsWords(tr, state);
+    return tr;
+  }
   const caret = state.selection;
   // The room's word on where the caret goes stands over any other reading of it.
   const hinted = Boolean(caretHint) && tr.docChanged && caret.empty && caret instanceof TextSelection;

@@ -106,14 +106,14 @@ export interface AreaLinkSource {
   beneath?: { hyperlink: string; hyperlinkTooltip?: string; hyperlinkDisplay?: string };
 }
 
-/**
- * Where a copied place's link comes from when it is an area's (large or laid),
- * with the cell's own link beneath it. A cell pasted inside that same area
- * deletes the area's link first, and then takes what its source follows
- * without it: its own, or none (Windows Excel, xlsx-rounds probe/n39-linkmore
- * x6, CRITERIA XC-206 C 11: B5 -> C5 over A1:C8 pasted own-after, not the
- * area's). Undefined when the place follows its own link or none.
- */
+
+
+
+
+
+
+
+
 export function areaLinkSourceOf(
   sheetId: string,
   place: object | null | undefined,
@@ -140,18 +140,18 @@ export function areaLinkSourceOf(
   return { sheetId, range: { ...link.area.range }, ...layer(cell) };
 }
 
-/**
- * The link a place prints with (xlsx-rounds CRITERIA XC-204): Windows
- * Excel's Save As PDF writes a link annotation over a linked cell's text, to
- * the LAST link the file lists over the cell -- not the first, which the
- * window follows (`linkOverPlace`). The base workbook of probe/n35-p948/a
- * lists B3's own link, then A1:C8's, then B5's own: its PDF has B3 at the
- * area's address and B5 at its own (pa2, pa7); a link added last over B2
- * prints (pa5). So: the layer beneath the one the cell shows (the small
- * area's under its own link, or its own under the area's), a large area's
- * unless the file lists the cell's own after it (`hyperlinkUnderArea`), and
- * of several large areas the last.
- */
+
+
+
+
+
+
+
+
+
+
+
+
 export function printedLinkOverPlace(
   place: object | null | undefined,
   areas: unknown,
@@ -192,7 +192,12 @@ function without<S extends object>(sheet: S, gone: (range: Rect) => boolean): S 
   const areas = listed((sheet as { hyperlinkAreas?: unknown }).hyperlinkAreas);
   if (areas.length === 0) return sheet;
   const kept = areas.filter((area): area is SpreadsheetHyperlinkArea => usable(area) && !gone(area.range));
-  return kept.length === areas.length ? sheet : withAreas(sheet, kept);
+  if (kept.length === areas.length) return sheet;
+  // The cells of a deleted area that held a link of their own beneath it.
+  return sheetWithoutStaleUnderAreaMarks(
+    withAreas(sheet, kept),
+    areas.filter(usable).map((area) => area.range).filter(gone),
+  );
 }
 
 /**
@@ -205,6 +210,62 @@ export function sheetWithoutHyperlinkAreasOver<S extends object>(sheet: S, range
     sheet,
     (area) => area.r1 <= range.r2 && area.r2 >= range.r1 && area.c1 <= range.c2 && area.c2 >= range.c1,
   );
+}
+
+/** The most places of a range looked up one by one before the sheet's cells
+ * are walked instead. */
+const MARK_PLACES_MAX = 20_000;
+
+
+
+
+
+
+
+
+
+
+export function dropUnderAreaMarksOutside(
+  cells: Record<string, object | undefined>,
+  areas: ReadonlyArray<Rect>,
+  range: Rect,
+): boolean {
+  let dropped = false;
+  const visit = (key: string, row: number, col: number): void => {
+    const cell = cells[key] as { hyperlinkUnderArea?: boolean } | undefined;
+    if (!cell || cell.hyperlinkUnderArea !== true) return;
+    if (areas.some((area) => row >= area.r1 && row <= area.r2 && col >= area.c1 && col <= area.c2)) return;
+    const next = { ...cell };
+    delete next.hyperlinkUnderArea;
+    cells[key] = next;
+    dropped = true;
+  };
+  if ((range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1) <= MARK_PLACES_MAX) {
+    for (let row = range.r1; row <= range.r2; row += 1) {
+      for (let col = range.c1; col <= range.c2; col += 1) visit(`${row}:${col}`, row, col);
+    }
+    return dropped;
+  }
+  for (const key in cells) {
+    const at = key.indexOf(":");
+    const row = Number(key.slice(0, at));
+    const col = Number(key.slice(at + 1));
+    if (at <= 0 || !Number.isInteger(row) || !Number.isInteger(col)) continue;
+    if (row >= range.r1 && row <= range.r2 && col >= range.c1 && col <= range.c2) visit(key, row, col);
+  }
+  return dropped;
+}
+
+/** The sheet with those marks off the cells of each of `ranges`; the same
+ * sheet when none carried one. */
+export function sheetWithoutStaleUnderAreaMarks<S extends object>(sheet: S, ranges: readonly Rect[]): S {
+  const cells = (sheet as { cells?: Record<string, object | undefined> }).cells;
+  if (!cells) return sheet;
+  const areas = listed((sheet as { hyperlinkAreas?: unknown }).hyperlinkAreas).filter(usable).map((area) => area.range);
+  const next = { ...cells };
+  let dropped = false;
+  for (const range of ranges) dropped = dropUnderAreaMarksOutside(next, areas, range) || dropped;
+  return dropped ? ({ ...sheet, cells: next } as S) : sheet;
 }
 
 /**
@@ -358,13 +419,13 @@ export function laidAreaLinksAround(cells: LaidCells | null | undefined, range: 
   return around;
 }
 
-/**
- * The laid area links Clear All and Clear Contents delete whole: those that
- * hold all of `range` and those `range` holds all of; one reaching past the
- * selection on some side and not holding it stays (Windows Excel,
- * xlsx-rounds probe/n48-clearlinks: Clear Contents A1:D9 over A1:C8 deletes
- * it, B7:B10 and B3:D4 across its edge leave it; CRITERIA XC-209).
- */
+
+
+
+
+
+
+
 export function laidAreaLinksClearedBy(cells: LaidCells | null | undefined, range: Rect): ReadonlySet<number> {
   const touching = laidAreaLinksOver(cells, range);
   if (!cells || touching.size === 0) return touching;
@@ -448,20 +509,20 @@ export function cellsWithoutLaidAreaLinks<C extends LaidCells>(
   return (next ?? cells) as C;
 }
 
-/**
- * `cells` (after a Clear All or Clear Contents over `range`, the links of
- * `ranks` deleted by `cellsWithoutLaidAreaLinks`) with the range's cells
- * holding what Windows Excel leaves them: their own links go with their
- * contents, and a laid area link the clear did not delete (one reaching past
- * the selection) stays on them -- shown where it was shown, and shown now
- * where it lay beneath the cell's own link (xlsx-rounds probe/n48-clearlinks
- * pc3: Clear Contents B3:D4 deletes B3's own link, A1:C8 stays and B3
- * follows it). A cleared cell that showed a deleted link holds none: the
- * one under it was its own (R462-X28 WALK1, Table List A32:B35 over
- * A32:B32 and A32's own link kept hyperlinkOwnUnder and the link's place,
- * and the save wrote the deleted area back). `before` is the sheet's cells
- * before the clear.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function clearedCellsWithAreaLinksKept<C extends LaidCells>(
   before: LaidCells,
   cells: C,
@@ -680,14 +741,14 @@ const CELL_LINK_KEYS = [
 /** The most filled cells that take an area's link along, each as its own. */
 const FILLED_LINK_CELLS_MAX = 4_096;
 
-/**
- * Whether a cell of `target` is filled from a place under a link laid over a
- * small area: its edge filled into cells that all lie outside it meets no
- * link on what it writes, and each still takes the link its source follows
- * (xlsx-rounds R456-X01 LINKFILLOUT: `A41:E41`'s A41 filled down into A42).
- * A fill reads each cell from its own row or column, so the target's first
- * row and first column name every source.
- */
+
+
+
+
+
+
+
+
 function filledFromUnderLaidLink(
   read: Record<string, Record<string, unknown> | undefined>,
   target: Rect,
@@ -704,15 +765,15 @@ function filledFromUnderLaidLink(
   return false;
 }
 
-/**
- * A fill's links where the sheet holds links over large areas, as Windows
- * Excel leaves them (xlsx-rounds probe/n35-p948/a pb1-pb16). `before` is the
- * sheet the fill read, `filled` what it wrote, `target` the cells it filled
- * (the source not among them), `sourceOf` the cell each one was filled from.
- * Filled cells all inside an area's link: that whole link goes and the
- * cells hold no link. Otherwise each cell filled from a place that follows
- * an area's link takes that link as its own; the area stays.
- */
+
+
+
+
+
+
+
+
+
 export function sheetWithLinksFilled<S extends object>(
   before: S,
   filled: S,

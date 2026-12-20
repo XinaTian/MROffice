@@ -24,6 +24,29 @@ export function officeEastAsianWinLine(fontFamily: unknown): { ascent: number; d
   return line ? { ascent: line[0], descent: line[1] } : undefined;
 }
 
+const SYMBOLS: ReadonlyMap<number, ReadonlySet<string>> = new Map(
+  Object.entries((table as unknown as { symbols?: Record<string, string> }).symbols ?? {}).map(([charset, own]) => [Number(charset), new Set(own)] as const),
+);
+const NO_SYMBOLS: ReadonlySet<string> = new Set();
+const EVERY_CHARSET_SYMBOLS: ReadonlySet<string> = [...SYMBOLS.values()].reduce<ReadonlySet<string>>(
+  (common, own) => (common.size ? new Set([...common].filter((character) => own.has(character))) : own),
+  NO_SYMBOLS,
+);
+
+/**
+ * The enclosed numbers, shapes, stars and dingbats PowerPoint for Windows
+ * draws from a run's East Asian slot where it names `fontFamily`: the ones
+ * every full face of its charset has (the table's `symbols`, told in its
+ * builder); those of every charset for a face of several; none for a Latin
+ * face. The API's `office_east_asian_symbols`.
+ */
+export function officeEastAsianSymbols(fontFamily: unknown): ReadonlySet<string> {
+  const face = primaryFace(fontFamily);
+  const charset = face ? FACES.get(face) : undefined;
+  if (charset === undefined) return NO_SYMBOLS;
+  return charset === null ? EVERY_CHARSET_SYMBOLS : SYMBOLS.get(charset) ?? NO_SYMBOLS;
+}
+
 function primaryFace(fontFamily: unknown): string {
   return typeof fontFamily === "string"
     ? fontFamily.split(",")[0]!.trim().replace(/^["']|["']$/g, "").trim().toLowerCase()

@@ -106,7 +106,14 @@ export function createDocumentCausalModelRegistry() {
         for (const holder of entry.holders.values()) holder.retireLegacyAdmission();
         entry.session.provider?.destroy();
         entry.session = createCollabSession({docId: pageId, pageJsonCausalModel: true,
-          ...(epoch === null ? {roomName: null} : {pageJsonCausalEpoch: epoch})});
+          ...(epoch === null ? {roomName: null} : {pageJsonCausalEpoch: epoch,
+            // A room not reached at startup is asked for again quietly, and
+            // not called unreachable at once, while this page is edited and
+            // saved without it: its durable checkpoint adopted (until then, and
+            // after the model failed, the room's failure is told as before).
+            // Nothing here is held for the room's replay: a save is a causal
+            // PATCH against the checkpoint (canonicalDocumentTransportWritable).
+            quietStartupRetry: () => entry.nativeBinding && entry.engine.active() && entry.engine.ready()})});
         entry.sessions.add(entry.session);
         entry.epoch = epoch;
         entry.nativeBinding = epoch !== null;

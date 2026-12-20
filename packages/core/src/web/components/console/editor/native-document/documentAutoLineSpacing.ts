@@ -734,6 +734,29 @@ const INLINE_MATH_VIEW = "span.inline-math-wrapper";
 function mathLineOff(): boolean {
   return typeof window !== "undefined" && (window as Window & {__docsMathLineOff?: boolean}).__docsMathLineOff === true;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function mathLineExtraOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & {__docsMathLineExtraOff?: boolean}).__docsMathLineExtraOff === true;
+}
+/** Cambria Math's line (0.950 em above, 0.222 em below: wordMathMetrics). */
+const CAMBRIA_MATH_LINE_EM = 1.1724;
 function lineFreeNode(name: string): boolean {
   return linePicture(name) || name === SOURCE_PAGE_BREAK_NODE || (name === NOTE_REFERENCE_NODE && !noteRefLineOff()) ||
     (name === INLINE_MATH_NODE && !mathLineOff());
@@ -2221,6 +2244,20 @@ function projectionRun(view: EditorView, cache: Map<string, number>, lineBoxes: 
     if (typeof window !== "undefined" && (window as Window & { __docsMarkLackedFaceOff?: boolean }).__docsMarkLackedFaceOff === true) return `"${family}"`;
     return missingFontStackFrom(missingSubstitutes, family) ?? `"${family}"`;
   };
+  // What a Multiple adds to a line an equation among its words raises
+  // (INLINE_MATH_NODE in a line of text): (m - 1) of the line's single line,
+  // the taller of the paragraph's and Cambria Math's at the formula's size.
+  // Null for a display-standing view, an equation object (its preview is a
+  // picture to Word), or under the switch.
+  const mathLineExtra = (node: ProseMirrorNode, from: number, base: number, multiplier: number): number | null => {
+    if (mathLineOff() || mathLineExtraOff() || oleMathBoxOf(node.attrs.oleBox, String(node.attrs.latex ?? "")) !== null) return null;
+    const element = view.nodeDOM(from);
+    if (!(element instanceof win.HTMLElement) || element.hasAttribute("data-math-display")) return null;
+    const sizePx = Number.parseFloat(fontsOf(element).fontSize);
+    const single = Math.max(base / multiplier, sizePx > 0 ? CAMBRIA_MATH_LINE_EM * sizePx : 0);
+    const extra = (multiplier - 1) * single;
+    return extra > 0.01 ? extra : null;
+  };
   blocks?.beginPass();
   const measured = new Set<ProseMirrorNode>();
   const visit = (block: ProseMirrorNode, position: number): boolean | void => {
@@ -2623,6 +2660,17 @@ function projectionRun(view: EditorView, cache: Map<string, number>, lineBoxes: 
         if (styles.length) {
           const from = position + 1 + offset;
           leaves.push(Decoration.node(from, from + node.nodeSize, {style: styles.join(";")}, spec));
+        }
+        return;
+      }
+      if (node.type.name === INLINE_MATH_NODE) {
+        // An equation among the words (mathLineExtra) raises its line by its
+        // own box; the multiple adds under it what it adds under any line.
+        const extra = base !== null && multiplier > 1 ? mathLineExtra(node, position + 1 + offset, base, multiplier) : null;
+        if (extra !== null) {
+          const from = position + 1 + offset;
+          leaves.push(Decoration.node(from, from + node.nodeSize,
+            {style: `--picture-line-extra:${Math.round(extra * 1000) / 1000}px`}, {autoLinePictureExtra: extra}));
         }
         return;
       }

@@ -394,8 +394,16 @@ export function withoutAnchoredComments(
  */
 const CommentMark = Mark.create({
   name: COMMENT_MARK_NAME,
-  // Inclusive so typing at the edge of a commented range stays inside it.
-  inclusive: true,
+  // Not inclusive: text typed right at either edge of a commented range is not
+  // part of it, as in Word (the range's w:commentRangeStart/End stay where they
+  
+  // word typed at the end of the anchored word became part of the anchor.
+  // `window.__docsCommentEdgeInclusiveOn = true` before the editor is built
+  // brings the old edge behaviour back (read once, at the mark's creation).
+  inclusive() {
+    return typeof window !== "undefined" &&
+      (window as Window & { __docsCommentEdgeInclusiveOn?: boolean }).__docsCommentEdgeInclusiveOn === true;
+  },
   // Word lets comment ranges overlap: two threads can anchor on the same
   // words (Comment059.docx). A mark excludes its own type by default, which
   // dropped the second thread's mark on load and left the saved page and its

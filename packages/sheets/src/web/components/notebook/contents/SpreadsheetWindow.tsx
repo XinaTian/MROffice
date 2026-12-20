@@ -4,6 +4,10 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { inputOutsideDocument, registerInputOutsideDocumentActions, reportInputOutsideDocument, useInputOutsideDocument } from "@mrnote/core/web/lib/input-outside-document.ts";
+import { CELL_DRAFT_COPY_READER, cellDraftReopenAt, cellEntryOf, type SpreadsheetCellDraftCopy } from "../../../lib/spreadsheet/cell-draft-copy";
+import { type HeldGridKey, heldKeysAsCellEntries, heldPasteSelection, holdImportRefusedEntry, holdImportRefusedKey, holdImportRefusedPaste, type ImportHeldPaste, importHeldListing, importHeldListingText, importHeldPasteDraft, type ImportHeldRun, importHeldRunDraft, importHeldRunNext, type ImportPasteUnderway, registerImportHeldCloseActions, replayHeldPaste, saveStatusHoldingInput, statusLabelHoldingInput } from "../../../lib/spreadsheet/import-held-typing";
+import { type HeldKey, ownWindowInput } from "@mrnote/core/web/lib/editor/held-keys.ts";
 import { officePrintedUnderlineDots } from "@mrnote/core/web/lib/spreadsheet/office-printed-underline.ts";
 import { noteDocumentEditable } from "@mrnote/core/web/lib/document-editable.ts";
 import { sheetSaveStallFace, useSaveSurfaceStallReport } from "@mrnote/core/web/lib/save-stall-report.ts";
@@ -90,7 +94,7 @@ import {
 import { DEFAULT_CELL_FONT_SIZE_PT, SpreadsheetCellIndexes, borderLineWidthPx, cellFontTallerThanDefault, cellTextScripted, cellTextTurned, cellTextWraps } from "../../../lib/spreadsheet/cell-indexes";
 import { advancesOf, OFFICE_COMPLEX_WRAP_TEXT, OFFICE_SMALL_EM_DIGIT_MAX_ZOOM, officeComplexOtherAdvances, officeComplexPieceKnown, officeDigitPx, officeHintedWrapRoom, officeSmallEmDigitPx } from "@mrnote/core/web/lib/spreadsheet/office-hinted-wrap.ts";
 import { officeArabicWrapAdvances } from "@mrnote/core/web/lib/spreadsheet/office-arabic.ts";
-import { officeSymbolText } from "../../../lib/spreadsheet/office-symbol-fonts";
+import { officeSymbolText } from "@mrnote/core/web/lib/spreadsheet/office-symbol-fonts.ts";
 import { OFFICE_PRINTED_GDI_MIDDLE_RISE_DOTS, OFFICE_PRINTED_GDI_TOP_DOTS, OFFICE_PRINTED_MERGED_MIDDLE_RISE_DOTS, OFFICE_PRINTED_TEXT_DROP_DOTS, officeBottomPitch, officeBottomRiseDots, officeWrappedMiddleGapPx, officePrintedBoxDots, officePrintedGdiLineDots, officePrintedGothicDescentDots, officePrintedGothicTopDots, officePrintedDescentDots, officePrintedTopDots, officeMergedRowsRiseDots, officeMergedWrappedExtraDots, officePrintedBaselineShiftPx, officePrintedBaselineSnapPx, officeThickBottomRiseDots } from "../../../lib/spreadsheet/office-wrapped-bottom";
 import { officeNormalWrapFirst, officeSpacedWraps, officeWrapSpacedAt } from "../../../lib/spreadsheet/office-complex-wrap";
 import { SpreadsheetRowRevisions } from "../../../lib/spreadsheet/row-revisions";
@@ -152,7 +156,8 @@ import {
   returnFocusToSpreadsheetCellEditor,
   type SpreadsheetCharacterPressed,
 } from "./spreadsheet/spreadsheetCellEditorCharacters";
-import { SpreadsheetDraftInput, createSpreadsheetLiveEdit, flushSpreadsheetDraftInput, insertSpreadsheetDraftText, takeSpreadsheetRichDraftRuns, type SpreadsheetRichDraftIntent, spreadsheetDraftInputIsDirty, type SpreadsheetDraftExitRequest, type SpreadsheetDraftPublishRequest, type SpreadsheetDraftPublishResult } from "./spreadsheet/SpreadsheetDraftInput";
+import { withdrawsOpenEntry } from "@mrnote/core/web/components/notebook/PageReadOnlyShield.tsx";
+import { SpreadsheetDraftInput, createSpreadsheetLiveEdit, flushSpreadsheetDraftInput, insertSpreadsheetDraftText, takeSpreadsheetRichDraftRuns, type SpreadsheetRichDraftIntent, spreadsheetDraftInputIsDirty, withdrawSpreadsheetDraft, type SpreadsheetDraftExitRequest, type SpreadsheetDraftPublishRequest, type SpreadsheetDraftPublishResult } from "./spreadsheet/SpreadsheetDraftInput";
 import {
   createRangePreview,
   createSelectionPaint,
@@ -272,6 +277,7 @@ import { applyCellCommentChange, sheetWithCellNote, sheetWithoutProtection } fro
 import { normalizeNativeFontSize } from "@mrnote/core/web/lib/spreadsheet/native-font-size.ts";
 import { useSpreadsheetTextEngineEpoch } from "./spreadsheet/useSpreadsheetTextEngineEpoch";
 import { useSpreadsheetNativeGrid } from "./spreadsheet/useSpreadsheetNativeGrid";
+import { measureEditorDockRailCover, widestCover } from "./spreadsheet/spreadsheetEditorDockCover";
 import { SpreadsheetFormattedText } from "./spreadsheet/SpreadsheetFormattedText";
 import { PRINTED_LINK_STYLE, SpreadsheetNativeParagraph } from "./spreadsheet/SpreadsheetNativeParagraph";
 import { SpreadsheetNativeText, SpreadsheetNativeTextParts, spreadsheetNativeTextSpacingPx, spreadsheetNativeTextWidthPx } from "./spreadsheet/SpreadsheetNativeText";
@@ -280,6 +286,7 @@ import { pageLayoutListCaretBackground } from "./spreadsheet/pageLayoutListCaret
 import { SpreadsheetPhoneticLayer } from "./spreadsheet/SpreadsheetPhoneticLayer";
 import { ConditionalIconGlyph } from "./spreadsheet/ConditionalIconGlyph";
 import { SpreadsheetCellTextEffects } from "./spreadsheet/SpreadsheetCellTextEffects";
+import { sheetRowHeightView } from "../../../lib/spreadsheet/row-height-runs";
 import { normalizeNativeGrid, resolveNativeRowHeights, nativeDefaultHoldsRows, nativeDefaultViewRows, nativeOpenViewRowsByStated, editNativeRowSizes, clampNativeRowHeight, nativeRowCssClamp, nativeCellPaddingPx, nativeColumnCssClamp, resolveSpreadsheetFontStyle, spreadsheetFontStack, spreadsheetShapeFontStack, setNativeTextDesignedLines, setNativeTextLandscapePrint, nativeTypographyGeneration, officePrintedIndentStepPx, nativeTextPrinterDpi } from "@mrnote/core/web/lib/spreadsheet/native-typography.ts";
 import { SpreadsheetFontRepair } from "./spreadsheet/SpreadsheetFontRepair";
 import { cachedSpreadsheetFontNeeds, inheritSpreadsheetFontNeeds, normalizeSpreadsheetFontFaces, spreadsheetFontFamilyWithAssets, spreadsheetRunFontFamily, useSpreadsheetFontFaces } from "./spreadsheet/useSpreadsheetFontFaces";
@@ -1008,7 +1015,7 @@ import {
   type SpreadsheetPivotChartOptions,
   type SpreadsheetPivotChartType,
 } from "@mrnote/core/web/lib/spreadsheet/pivot-chart.ts";
-import { ERRORS, FormulaResultUnavailableError, isFormulaError, formatCellValue, hyperlinkFormulaLocation, readLiteralCellValue, parseCellRef, shiftFormula, type CellValue, type WorkbookFormulaResultSeed, type EngineValue, columnToLetters, isWebImageValue } from "@mrnote/core/web/lib/spreadsheet/formula-engine.ts";
+import { ERRORS, FormulaResultUnavailableError, isFormulaError, formatCellValue, hyperlinkFormulaLocation, readLiteralCellValue, parseCellRef, shiftFormula, type CellValue, type WorkbookFormulaResultSeed, type EngineValue, columnToLetters, isWebImageValue, pageReadsNameSpaceParenIntersects } from "@mrnote/core/web/lib/spreadsheet/formula-engine.ts";
 import {
   spreadsheetWebImagePicture,
   spreadsheetWebImageRevision,
@@ -1245,6 +1252,7 @@ import {
   autoFitSkipsMergedCell,
   coveredCellRecords,
   coveredCells,
+  heldCoveredCells,
   expandRangeToMergeClosure,
   mergeAcrossSpans,
   mergeAnchorCells,
@@ -1399,6 +1407,7 @@ import {
   officeCombinedRowHeight,
   officeCombinedRowParts,
   officeDigitWidth,
+  pageCountsGdiDigits,
   officeRowHeight,
   officeRowParts,
   stackedTextLetterSpacing,
@@ -1926,17 +1935,17 @@ import {
 import { spreadsheetSmartArtMembersAsShapes } from "../../../lib/spreadsheet/smartart-convert";
 import { SparklineGlyph, sparklineLayerInset } from "./spreadsheet/SpreadsheetSparklineGlyph";
 import { conditionalIconImage, conditionalIconImageReady } from "./spreadsheet/conditionalIconImages";
-import { CELL_BASE_PADDING_X_PX, tableCellPaintCss, cellDisplayTextCss, cellEditorStyle, cellEditorVerticalAlign, cellInlineFormulaEditorCss, cellInputExtraCss, cellStyleCss, cellTextLayerInsetY, cellVerticalAlignCss, conditionalIconBoxCss, effectiveVerticalAlign, EXCEL_CELL_TEXT_MARGINS_PX, fittedCellNumberText, fittedCellNumberWidthPx, shrinkToFitFontSizePx, shrinkToFitRunsFit, spillTextWidthPx, excelAutoFitTextWidthPx, SPREADSHEET_DEFAULT_FONT_SIZE, SPREADSHEET_WRAP_LINE_HEIGHT, spreadsheetWrapMetrics, withoutBorderCss } from "./spreadsheet/spreadsheetCellCss";
+import { CELL_BASE_PADDING_X_PX, tableCellPaintCss, cellDisplayTextCss, cellEditorStyle, cellEditorVerticalAlign, cellInlineFormulaEditorCss, cellInputExtraCss, cellStyleCss, cellTextLayerInsetY, cellVerticalAlignCss, conditionalIconBoxCss, effectiveVerticalAlign, EXCEL_CELL_TEXT_MARGINS_PX, fittedCellNumberText, fittedCellNumberWidthPx, shrinkToFitFontSizePx, shrinkToFitRunsFit, spillTextWidthPx, excelAutoFitTextWidthPx, excelWindowsDigitAutoFitTextWidthPx, SPREADSHEET_DEFAULT_FONT_SIZE, SPREADSHEET_WRAP_LINE_HEIGHT, spreadsheetWrapMetrics, withoutBorderCss } from "./spreadsheet/spreadsheetCellCss";
 import { type SheetModel, type SpreadsheetObject } from "./spreadsheet/spreadsheetSheetModel";
 import { useSpreadsheetPictureObjects } from "./spreadsheet/useSpreadsheetPictureObjects";
-import { registerSpreadsheetGridEventScope, spreadsheetInertCellHandlers, selectSpreadsheetCellEntryText, spreadsheetGridAutoFilterHandlers, spreadsheetGridAuxHandlers, spreadsheetGridControlHandlers, spreadsheetGridDraftHandlers, spreadsheetGridFillHandlers, spreadsheetGridLinkHandlers, spreadsheetGridRowHandlers, spreadsheetGridTableHandlers, spreadsheetRowHeaderHandlers } from "./spreadsheet/spreadsheetGridEventHandlers";
+import { registerSpreadsheetGridEventScope, spreadsheetGridBareHandlers, handSpreadsheetTableKey, spreadsheetInertCellHandlers, selectSpreadsheetCellEntryText, spreadsheetGridAutoFilterHandlers, spreadsheetGridAuxHandlers, spreadsheetGridControlHandlers, spreadsheetGridDraftHandlers, spreadsheetGridFillHandlers, spreadsheetGridLinkHandlers, spreadsheetGridRowHandlers, spreadsheetGridTableHandlers, spreadsheetRowHeaderHandlers } from "./spreadsheet/spreadsheetGridEventHandlers";
 import { DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioItem, DropdownMenuSubTrigger, OfficeHomeMenuTrigger, renderedSpreadsheetControlId, RibbonFontFamilyPicker, RibbonValueCombobox, type SpreadsheetFormulaLibraryOccurrenceId, spreadsheetPageSetupPrintDomProps, SpreadsheetRibbonAction, SpreadsheetRibbonMenuAction } from "./spreadsheet/SpreadsheetRibbonControls";
 import { CHART_FORMAT_VIEWPORT_GUTTER_PX, DEFAULT_SHEET_COLUMNS, DEFAULT_SHEET_ROWS, MAX_SHEET_COLS, MAX_SHEET_ROWS, SPREADSHEET_VIEWPORT_ROW_GROWTH, SPREADSHEET_CELL_HEIGHT_PX, SPREADSHEET_CELL_WIDTH_PX, SPREADSHEET_COLUMN_OUTLINE_BAND_PX, SPREADSHEET_GRID_AXIS_CORNER_LAYER, SPREADSHEET_GRID_AXIS_LAYER, SPREADSHEET_GRID_AXIS_PINNED_LAYER, SPREADSHEET_GRID_BODY_DRAWINGS_LAYER, SPREADSHEET_GRID_CORNER_CELL_ACTIVE_LAYER, SPREADSHEET_GRID_CORNER_CELL_LAYER, SPREADSHEET_GRID_CORNER_DRAWINGS_LAYER, SPREADSHEET_GRID_FROZEN_BAND_DRAWINGS_LAYER, SPREADSHEET_GRID_FROZEN_CELL_ACTIVE_LAYER, SPREADSHEET_GRID_FROZEN_CELL_LAYER, SPREADSHEET_GRID_PAGE_BREAK_LAYER, SPREADSHEET_GRID_UNRENDERED_AXIS_LAYER, SPREADSHEET_HEADER_HEIGHT_PX, SPREADSHEET_HEADER_WIDTH_PX, SPREADSHEET_NO_SCROLL_REACH, SPREADSHEET_RENDER_COL_BUDGET, SPREADSHEET_RENDER_COL_OVERSCAN, SPREADSHEET_RENDER_ROW_BUDGET, SPREADSHEET_RENDER_ROW_OVERSCAN, SPREADSHEET_SMARTART_FRAME_PAD_PX, SPREADSHEET_GRID_ROWS_PER_FRAME,
 } from "./spreadsheet/spreadsheetGridConstants";
 import { columnLabel, spreadsheetRangeA1 } from "./spreadsheet/spreadsheetRangeA1";
 import { fetchDeferredChartObjects, pendingChartIds, pendingCharts, withDeferredChartsFilled } from "../../../lib/spreadsheet/deferred-charts";
 import { fetchDeferredSheetBodies, pendingSheetIds, rememberPlaceholderSheet, sheetsStillLoading, storedContentWithSheetsFilled, storedPlaceholderSheet } from "../../../lib/spreadsheet/deferred-sheets";
-import { isWorkbookStillLoadingError, loadingCommitRefusal, progressiveImportOf, progressiveImportOfBody, rowStillLoading, rowsStillToCome, wholeWorkbookArrived, type ProgressiveImport } from "../../../lib/spreadsheet/progressive-import";
+import { isWorkbookStillLoadingError, loadingCommitRefusal, progressiveImportOf, progressiveImportOfBody, rowStillLoading, rowsStillToCome, watchWholeRead, wholeWorkbookArrived, type ProgressiveImport } from "../../../lib/spreadsheet/progressive-import";
 import { openUpgradeStateOf, registerLiveEditor, type LiveContent, type LiveLineEdit as LiveLineEditInput, type LiveSpreadsheetEditor } from "@mrnote/core/web/lib/live-editor-registry.ts";
 import { emptySheet, hasPersistedContentVersion, normalizeObjects, normalizeSheets, type NormalizeSheetsOutcome, normalizeSpreadsheetAdvancedFilterState, restoreSetAsideValues, type SpreadsheetSetAsideValue } from "./spreadsheet/spreadsheetNormalizeSheets";
 import { sheetAfterCheckboxDelete } from "../../../lib/spreadsheet/checkbox-delete";
@@ -2130,7 +2139,7 @@ import { renderSpreadsheetFillAcrossSheetsDialog } from "./spreadsheet/renderSpr
 import { renderSpreadsheetZoomDialog } from "./spreadsheet/renderSpreadsheetZoomDialog";
 import { renderSpreadsheetIterationDialog, renderSpreadsheetPrecisionWarning, spreadsheetIterationDialogLimits, type SpreadsheetIterationDialogDraft } from "./spreadsheet/renderSpreadsheetIterationDialog";
 import { cellsAtKeysRoundedAsDisplayed, cellsRoundedAsDisplayed } from "@mrnote/core/web/lib/spreadsheet/display-precision.ts";
-import { cellHasTableEdgeMarks, cellsWithTableOwnEdges, sheetWithoutHeaderOwnBorder, tableOwnEdgeKeys, tablesWithOwnBorders } from "@mrnote/core/web/lib/spreadsheet/table-own-borders.ts";
+import { cellHasTableEdgeMarks, cellsWithTableOwnEdges, sheetWithoutHeaderOwnBorder, tableOwnEdgeKeys, tableOwnEdgesAt, tablesWithOwnBorders } from "@mrnote/core/web/lib/spreadsheet/table-own-borders.ts";
 import { renderSpreadsheetMergeStylesDialog } from "./spreadsheet/renderSpreadsheetMergeStylesDialog";
 import { SpreadsheetTouchSelectionLayer } from "./spreadsheet/SpreadsheetTouchSelectionLayer";
 import { syntheticHandleEvent, useSpreadsheetTouchGestures } from "./spreadsheet/useSpreadsheetTouchGestures";
@@ -2140,7 +2149,8 @@ import { OfficeSoftKeyboardLayer } from "@mrnote/core/web/components/office-ribb
 import { softKeyboardCover, softKeyboardInset } from "@mrnote/core/web/lib/soft-keyboard.ts";
 import { reorderIds, useTouchReorder } from "@mrnote/core/web/lib/use-touch-reorder.ts";
 import { useTouchInputMode, type TouchFlickDirection } from "@mrnote/core/web/lib/touch-gestures.ts";
-import { registerSpreadsheetCellMaterializer, spreadsheetCellEditorAt, spreadsheetCellNodeAt, spreadsheetGhostCellHandler } from "./spreadsheet/spreadsheetCellLookup";
+import { registerSpreadsheetCellMaterializer, spreadsheetCellEditorAt, spreadsheetCellNodeAt } from "./spreadsheet/spreadsheetCellLookup";
+import { holdLineEditEntry, lineEditEntryLanding, lineEditHeldCommandOf, lineEditHeldEntryOf, lineEditHeldHasCommand, lineEditHeldMayGo, lineEditHeldPreview, placeGoneLineEditCells, replayLineEditHeldEntries, type LineEditEntryLanding, type LineEditHeldEntry } from "../../../lib/spreadsheet/line-edit-held-keys";
 import { excelDateSystemArg } from "@mrnote/core/web/lib/spreadsheet/excel-1900-calendar.ts";
 import { readErrorCheckingOptions, serverErrorCheckingOptions, subscribeErrorCheckingOptions } from "../../../lib/spreadsheet/error-checking-options";
 import { pageInterfaceLocale } from "@mrnote/core/web/lib/i18n/content-locale.ts";
@@ -2378,10 +2388,7 @@ const SPREADSHEET_LINE_RESIZE_GRIP = "min(6px, 33%)";
 // starts on the next column (pageLayoutSpillReach; lookwin p303-lw).
 const PRINTED_RUN_REACH_ROOM_PX = 2;
 
-// A ghost cell's press, click and double click: its editor mounts and takes them.
-const ghostCellPointerDown = spreadsheetGhostCellHandler(spreadsheetInertCellHandlers.pointerDown);
-const ghostCellClick = spreadsheetGhostCellHandler(spreadsheetInertCellHandlers.click);
-const ghostCellDoubleClick = spreadsheetGhostCellHandler(spreadsheetInertCellHandlers.doubleClick);
+const GRID_PRESS_BODY_KEYS_MS = 5000;
 
 const SPREADSHEET_EMPTY_PREVIEW_CELL: SpreadsheetCell = Object.freeze({ value: "", kind: "text" });
 
@@ -2619,6 +2626,9 @@ function normalizeLoadedContent(pageId: string, content: Record<string, unknown>
   }
   return sheets;
 }
+
+/** What a window measures before its automatic rows are worked out. */
+const NO_AUTO_ROW_MEASUREMENTS: AutoRowMeasurement[] = [];
 
 function SpreadsheetWindow({
   pageId,
@@ -3506,6 +3516,22 @@ function SpreadsheetWindow({
   /** Why the last refusal of the shared editability predicate was the import's,
    * read once by the notice that says so (showProtectNotice below). */
   const importRefusalRef = useRef<"rows" | "workbook" | null>(null);
+  
+
+  const importHeldTypingRef = useRef<ImportHeldRun[]>([]);
+  // The typed entry being committed (setCellValue with `typed`), for the
+  // import's gate to hold rather than refuse; `held` once it did.
+  const typedCommitRef = useRef<{ sheetId: string; row: number; col: number; value: string; held: boolean } | null>(null);
+  
+
+
+  const importHeldPastesRef = useRef<ImportHeldPaste[]>([]);
+  const pasteUnderwayRef = useRef<ImportPasteUnderway | null>(null);
+  const holdImportRefusedPasteRef = useRef<(sheetId: string) => boolean>(() => false);
+  const handleCellPasteForHeldRef = useRef<((event: React.ClipboardEvent<HTMLInputElement>, row: number, col: number) => void) | null>(null);
+  /** Holds a key the import just refused at a cell (set with the notices below);
+   * false: not held, said as before. */
+  const holdImportRefusedKeyRef = useRef<(key: string, sheetId: string, row: number, col: number) => boolean>(() => false);
   /** A command that changes the workbook beyond the read rows' cells: said and
    * refused while it loads (set once the notice exists). */
   const importHoldsWorkbookRef = useRef<() => boolean>(() => false);
@@ -4157,6 +4183,11 @@ function SpreadsheetWindow({
   // explicit edit gesture (double-click, F2, formula bar, or text entry) exposes
   // the raw source in the in-cell editor.
   const cellDraftLoadEpochRef = useRef(0);
+  // The open entry the page closed on without committing, as it failed the
+  
+  const closingInvalidDraftRef = useRef<string | null>(null);
+  // Commits the open entry as the page goes (pagehide), set by the render.
+  const commitEntryOnCloseRef = useRef<(() => void) | null>(null);
   // `mode` is Excel's entry mode (Microsoft Support, "Edit cell contents"):
   // "enter" when the user typed straight over the cell, where the arrow keys
   // enter the entry and move on; "edit" after F2, a double-click or a click in
@@ -8302,11 +8333,11 @@ function SpreadsheetWindow({
     let frame = 0;
     frame = window.requestAnimationFrame(() => {
       frame = window.requestAnimationFrame(() => {
-        if (rootRef.current?.isConnected) noteDocumentEditable();
+        if (rootRef.current?.isConnected) noteDocumentEditable(pageId);
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [surfaceLoaded]);
+  }, [surfaceLoaded, pageId]);
 
   // Let the window chrome guard against closing with an unsaved draft.
   const embeddedRevisionRef = useRef(embeddedWorkbook?.revision);
@@ -8401,6 +8432,8 @@ function SpreadsheetWindow({
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [pageId]);
+  
+  useEffect(() => withdrawsOpenEntry((element) => withdrawSpreadsheetDraft(element)), []);
   useEffect(() => {
     for (const task of validatedDraftTasksRef.current.values()) if (task.snapshot && task.snapshot !== sheets) task.interrupt?.();
   }, [sheets]);
@@ -8482,7 +8515,27 @@ function SpreadsheetWindow({
     const kind = officeSaveAsPdfApplicationStandardFont({ id: sheet.id, chartSheet: sheet.chartSheet, printSettings: sheet.printSettings }, sheets, saveAsPdfOpenSheetId);
     return kind === "draw" ? true : kind;
   }, [sheet.id, sheet.chartSheet, sheet.printSettings, sheets, saveAsPdfOpenSheetId]);
-  const nativeGrid = useSpreadsheetNativeGrid(sheet.nativeGrid, sheet.columnWidths, sheet.defaultColumnWidth, workbookThemeFontKey, workbookThemeFontFamily, workbookThemeHeadingFontFamily, workbookNativeThemeFonts, locale, applicationStandardPrint);
+  // Read-only, from the page's response (a print's payload): drawing only.
+  const pageGdiDigits = pageCountsGdiDigits(embeddedWorkbook ? embeddedWorkbook.pageReadings : autosave.page?.xlsx_page_readings);
+  const pageGdiDigitsRef = useRef(pageGdiDigits);
+  pageGdiDigitsRef.current = pageGdiDigits;
+  
+  // space and ( as an intersection. Read-only, from the page's response.
+  const pageNameSpaceIntersects = pageReadsNameSpaceParenIntersects(embeddedWorkbook ? embeddedWorkbook.pageReadings : autosave.page?.xlsx_page_readings);
+  const nativeGrid = useSpreadsheetNativeGrid(sheet.nativeGrid, sheet.columnWidths, sheet.defaultColumnWidth, workbookThemeFontKey, workbookThemeFontFamily, workbookThemeHeadingFontFamily, workbookNativeThemeFonts, locale, applicationStandardPrint, pageGdiDigits);
+  // What a number's fit counts its digits by (fittedCellNumberText): the
+  // grid's digit for a cell in the Normal font, and for a cell in a font of
+  // its own the digit Windows measures where the page holds reading row 1430.
+  
+  const normalFontFamily = nativeGrid?.grid.font.family;
+  const normalFontSizePt = nativeGrid?.grid.font.sizePt;
+  const numberFitGrid = useMemo(
+    () => ({
+      digitPx: nativeGrid?.digitWidth, gdiDigits: pageGdiDigits,
+      normalFont: normalFontFamily !== undefined && normalFontSizePt !== undefined ? { family: normalFontFamily, sizePt: normalFontSizePt } : undefined,
+    }),
+    [nativeGrid?.digitWidth, normalFontFamily, normalFontSizePt, pageGdiDigits],
+  );
   const columnWidths = nativeGrid?.widths ?? sheet.columnWidths;
   // The face a shape's Han and kana are drawn in when their run leaves its
   // East Asian face to the theme: an East Asian Normal font (lookwin
@@ -8501,14 +8554,22 @@ function SpreadsheetWindow({
   const displayDefaultColumnWidth = nativeGrid?.defaultWidth ?? sheet.defaultColumnWidth ?? DEFAULT_SPREADSHEET_COLUMN_WIDTH_PX;
   // The stored default row height is the workbook's own for its own font; the
   // browser's line box replaces it only once a theme change put another face on.
-  const nativeRows = useMemo(() => resolveNativeRowHeights(sheet.nativeGrid?.rowMetrics,sheet.rowHeights,sheet.defaultRowHeight,
+  // A sheet holding long stretches of equal heights as rowHeightRuns (a page
+  
+  // stated row by row would: a view only, never written back into the
+  // sheet (lib/spreadsheet/row-height-runs). Every other sheet: its own.
+  const rowHeightView = useMemo(() => sheetRowHeightView(sheet),
+    [sheet.rowHeights, sheet.nativeGrid?.rowMetrics, sheet.rowHeightRuns]); // eslint-disable-line react-hooks/exhaustive-deps
+  const viewRowHeights = rowHeightView.rowHeights;
+  const viewRowMetrics = rowHeightView.rowMetrics;
+  const nativeRows = useMemo(() => resolveNativeRowHeights(viewRowMetrics,viewRowHeights,sheet.defaultRowHeight,
     // A default the file does not mark custom is the row Excel fits to the
     // faces of a row's empty positions (officeEmptyRowHeight); a replaced
     // theme font re-measures it in the new face.
     nativeGrid?.fontReplaced ? nativeGrid.fontRowHeight
       : nativeGrid?.automaticDefaultRow ? officeEmptyRowHeight(nativeGrid.rowFont, expandLineStyleRuns(sheet.columnStyles as LineStyleMap | undefined)) : undefined,
     nativeGrid?.fontReplaced === true),
-  [sheet.nativeGrid?.rowMetrics,sheet.rowHeights,sheet.defaultRowHeight,nativeGrid,sheet.columnStyles]);
+  [viewRowMetrics,viewRowHeights,sheet.defaultRowHeight,nativeGrid,sheet.columnStyles]);
   const displayDefaultRowHeight = nativeRows?.defaultHeight ?? sheet.defaultRowHeight ?? DEFAULT_SPREADSHEET_ROW_HEIGHT_PX;
   const displayCellPadding = nativeGrid ? nativeCellPaddingPx(nativeGrid.dpi) : CELL_BASE_PADDING_X_PX;
   // Excel's room for a number is the column less 5px -- 2px margins and the
@@ -10214,6 +10275,7 @@ function SpreadsheetWindow({
     formulaSource,
   } = useSpreadsheetFormulaSource({
     formulaDataSheets,
+    gdiDigits: pageGdiDigits,
     groupHiddenRows,
     hiddenRows,
     manualHiddenRows,
@@ -10367,6 +10429,7 @@ function SpreadsheetWindow({
     date1904: workbookDate1904,
     ...(calculationWorkbookName ? { workbookName: calculationWorkbookName } : {}),
     ...(calculationWorkbookFolder ? { workbookFolder: calculationWorkbookFolder } : {}),
+    ...(pageNameSpaceIntersects ? { nameSpaceParenIntersects: true } : {}),
     // Enable iterative calculation (calcPr@iterate): the session settles a
     // circular reference by passes instead of #CIRCULAR! (X-001).
     iteration: calculationIterationOption(viewOptions, sheets),
@@ -10425,7 +10488,7 @@ function SpreadsheetWindow({
   // Excel sorts or filters the cells selected when the button was pressed,
   // and a selection made after goes where it was made. A command that waited
   // for the calculation read the selection once it was done, and a selection
-  // moved in between dropped the command without a word (xlsx-rounds BL-054,
+  
   // R520-X02 session C: Sort and Filter pressed while calculating, the next
   // cell clicked). The pressed selection is shown again for the command, and
   // the later one given back after it; null when it could not run, said.
@@ -10698,6 +10761,7 @@ function SpreadsheetWindow({
     workbookDateSystemRef,
     workbookName: calculationWorkbookName,
     workbookFolder: calculationWorkbookFolder,
+    nameSpaceParenIntersects: pageNameSpaceIntersects,
   });
 
   // A save was built while a sheet was still its placeholder (buildContent's
@@ -10767,7 +10831,7 @@ function SpreadsheetWindow({
       // (the session lays them): with one, the save stamps the session's answer.
       // Nor does it round to the formats shown (Set precision as displayed).
       const localSeed = sessionSave && viewOptions.precisionAsDisplayed !== true && !nextSheets.some(candidate => sheetPivots(candidate).length > 0)
-        ? localArithmeticWorkbookResults(nextSheets, (index) => buildWorkbookSheetInput(nextSheets[index]),
+        ? localArithmeticWorkbookResults(nextSheets, (index) => buildWorkbookSheetInput(nextSheets[index], { gdiDigits: pageGdiDigits }),
           (cells) => cellIndexes.get(cells as never).formulaKeys) : null;
       const provisionalSeed = sessionSave && !localSeed ? backgroundCalculation.projection ?? new Map<string, EngineValue>() : undefined;
       if (provisionalSeed && !embeddedWorkbookRef.current) provisionalSaveRef.current = provisionalSeed;
@@ -10852,7 +10916,7 @@ function SpreadsheetWindow({
       // order, a chart's number format), and sent up, that saved nothing of the
       // user's: it moved the page's version, so a line edit's Undo was refused,
       // and the file could no longer prove it held the page, so an export was
-      // rebuilt without its drawings (xlsx-rounds R141-X03, R143-X01, R137-X16).
+      
       const loadedSheets = loadedSheetsByPage.get(pageId);
       const contentSheets = (content as { sheets?: unknown }).sheets;
       if (loadedSheets && Array.isArray(contentSheets)) {
@@ -10881,6 +10945,7 @@ function SpreadsheetWindow({
       return persisted;
     },
     [
+      pageGdiDigits,
       calcState.mode,
       backgroundCalculation.projection,
       backgroundCalculation.pending,
@@ -11273,11 +11338,17 @@ function SpreadsheetWindow({
         setSavePreparationError(false);
       } catch { setSavePreparationError(true); }
     };
-    window.addEventListener("pagehide", flush, { capture: true });
+    // The entry open in a cell goes into the workbook first, as Enter would
+    
+    const onPageHide = () => {
+      try { commitEntryOnCloseRef.current?.(); } catch { /* the copy keeps it */ }
+      flush();
+    };
+    window.addEventListener("pagehide", onPageHide, { capture: true });
     return () => {
       if (savePreparationTimerRef.current !== null) clearTimeout(savePreparationTimerRef.current);
       flush();
-      window.removeEventListener("pagehide", flush, { capture: true });
+      window.removeEventListener("pagehide", onPageHide, { capture: true });
     };
   }, [pageId]);
 
@@ -12824,7 +12895,7 @@ function SpreadsheetWindow({
     [evalConditionalFormula, sheet.cells, sheetHyperlinkAreas],
   );
   // The address a printed cell's text carries into the PDF as a link
-  // (xlsx-rounds XC-204): Windows Excel's Save As PDF follows the LAST link
+  
   // the file lists over the cell (printedLinkOverPlace), a HYPERLINK
   // formula's where the cell states none, and writes none for a place in
   // this workbook -- sanitizeHyperlink passes web and mail addresses only.
@@ -14420,7 +14491,7 @@ function SpreadsheetWindow({
         const cell = sheet.cells[key];
         // A copy takes along the link its place follows: the cell's own, or
         // the one the sheet holds over an area there, as the copy's own
-        // (Windows Excel, xlsx-rounds probe/n35-p948 p948b: B2 under A1:C8).
+        
         const copiedLink = linkOverPlace(cell, (sheet as { hyperlinkAreas?: unknown }).hyperlinkAreas, r, c);
         const pivotValue = activePivotOutputCells?.get(key)?.value;
         // A saved (undrawn) report copies the values it shows.
@@ -15514,7 +15585,7 @@ function SpreadsheetWindow({
       const [row, col] = write.key.split(":").map(Number);
       // A form field is an ENTRY like a typed one: 50% is the number 0.5 in a
       // percentage format, not the text "50%" (live audit B282).
-      writeSpreadsheetEntryInto(nextCells, row, col, write.value, locale);
+      writeSpreadsheetEntryInto(nextCells, row, col, write.value, locale, undefined, false, false, base as never);
       lastRow = Math.max(lastRow, row);
     }
     // A record appended under a list that ended at the sheet's stored extent
@@ -17054,6 +17125,9 @@ function SpreadsheetWindow({
       !isCellEditableRef.current(sheet, row, col)
     ) {
       event.preventDefault();
+      // Refused by the import alone: what is typed is held and put in once the
+      
+      if (holdImportRefusedKeyRef.current(event.key, sheet.id, row, col)) return;
       showProtectNotice();
       return;
     }
@@ -18143,6 +18217,15 @@ function SpreadsheetWindow({
   // carries this edge on its facing side (and a heading carries a first row's
   // top / first column's left edge) for it to be drawn at all (video audit
   // S03: top and left borders "did not work", right and bottom did).
+  // The own borders of a table drawn by range (past 200,000 cells) at one
+  
+  const tableOwnEdgesByRangeAt = useCallback(
+    (row: number, col: number) => {
+      const hit = tableRoleAt(row, col);
+      return hit?.table.ownBordersByRange ? tableOwnEdgesAt(hit.table, row, col) : undefined;
+    },
+    [tableRoleAt],
+  );
   const mergeAnchorAt = useMemo(() => {
     const byKey = new Map<string, MergeSpan>();
     const large: MergeSpan[] = [];
@@ -18177,12 +18260,15 @@ function SpreadsheetWindow({
       const own = sheet.cells[`${row}:${col}`]?.style;
       const table = tableStylePaintAt(row, col);
       if (!own && !table) return undefined;
+      // A table drawn by range keeps its own borders over the cell's, as
+      
+      const byRange = table ? tableOwnEdgesByRangeAt(row, col) : undefined;
       const style = table
         ? {
             ...table,
             ...(own ?? {}),
             ...(table.borderEdges || own?.borderEdges
-              ? { borderEdges: { ...(table.borderEdges ?? {}), ...(own?.borderEdges ?? {}) } }
+              ? { borderEdges: { ...(table.borderEdges ?? {}), ...(own?.borderEdges ?? {}), ...(byRange ?? {}) } }
               : {}),
           }
         : own!;
@@ -18192,7 +18278,7 @@ function SpreadsheetWindow({
       const edge = layered ?? resolved?.[key] ?? resolved?.border;
       return typeof edge === "string" && edge ? edge : undefined;
     },
-    [mergeAnchorAt, sheet.cells, tableStylePaintAt],
+    [mergeAnchorAt, sheet.cells, tableStylePaintAt, tableOwnEdgesByRangeAt],
   );
 
   // Resolve font traits after table, cell, pivot and conditional styles so
@@ -18244,7 +18330,12 @@ function SpreadsheetWindow({
       // grid draws them and Excel prints them (R523-X16: a formula rule's thin
       // top edge marks each group's first row; the page printed none of its
       // 82 lines, the API's print alike before eaf0dca9cc9).
-      const shownOwn = borderEdgesUnderRule(tablePaint ? cellStyleOverTableStyle(recordShown) : recordShown, conditionalEdges);
+      const shownBeforeTable = borderEdgesUnderRule(tablePaint ? cellStyleOverTableStyle(recordShown) : recordShown, conditionalEdges);
+      
+      const byRangeEdges = tablePaint && shownBeforeTable?.borderEdges ? tableOwnEdgesByRangeAt(row, col) : undefined;
+      const shownOwn = byRangeEdges
+        ? { ...shownBeforeTable, borderEdges: { ...shownBeforeTable!.borderEdges, ...byRangeEdges } }
+        : shownBeforeTable;
       const printedOwn = printing ? printedStripEdges(shownOwn, { diagonal: Boolean(nativeGrid?.dpi) }) : undefined;
       return resolveCellDisplayStyle(row, col, {
         ...(tablePaint ? cellStyleCss(printedTable?.style ?? tablePaint) : {}),
@@ -18280,7 +18371,7 @@ function SpreadsheetWindow({
       workbookThemeFontFamily,
       workbookThemeHeadingFontFamily,
       workbookThemeColorId,
-      tableStylePaintAt, formulaEvaluator, displayConditionalFormats,
+      tableStylePaintAt, tableOwnEdgesByRangeAt, formulaEvaluator, displayConditionalFormats,
       evalConditionalFormula, condExtentCache, condStatsCache,
       resolvedPivotCellStyle, resolveCellDisplayStyle,
       nativeCellFont,
@@ -18309,11 +18400,20 @@ function SpreadsheetWindow({
             paddingPx: displayCellPadding,
           })
         : undefined;
-      return Math.max(drawn, excel ?? 0) +
+      // A whole number in the Normal font, on a page that counts its columns
+      // in Windows' measured digit: Windows Excel's column for its digits,
+      
+      const windows = nativeGrid && pageGdiDigits
+        ? excelWindowsDigitAutoFitTextWidthPx(text, cell?.style, effective, {
+            digitWidth: nativeGrid.digitWidth, paddingPx: displayCellPadding,
+            normalFont: { family: nativeGrid.grid.font.family, sizePt: nativeGrid.grid.font.sizePt },
+          })
+        : undefined;
+      return (windows ?? Math.max(drawn, excel ?? 0)) +
         cellIconTextAllowance(row, col) +
         (filterButtonAtRef.current(row, col) ? Math.max(0, SPREADSHEET_FILTER_BUTTON_ROOM_PX - displayCellPadding) : 0);
     },
-    [cellIconTextAllowance, displayCellPadding, nativeGrid, pageLayoutCellStyle, workbookFontAssets.aliases],
+    [cellIconTextAllowance, displayCellPadding, nativeGrid, pageGdiDigits, pageLayoutCellStyle, workbookFontAssets.aliases],
   );
 
   const cellNumberFormatLayout = useCallback((row: number, col: number) => {
@@ -18571,9 +18671,9 @@ function SpreadsheetWindow({
     const body = font?.bodyFamily?.trim();
     if (nativeGrid?.dpi !== 96 || !font || font.themeRole !== "minor" || !body || body.toLowerCase() === font.family.trim().toLowerCase()) return undefined;
     const gridDigit = nativeGrid.digitWidth;
-    const wrapDigit = officeDigitWidth({ family: body, sizePt: font.sizePt });
+    const wrapDigit = officeDigitWidth({ family: body, sizePt: font.sizePt }, { gdi: pageGdiDigits });
     return { family: body, gridDigit, wrapDigit };
-  }, [nativeGrid]);
+  }, [nativeGrid, pageGdiDigits]);
   const wrapColumnPx = useCallback((px: number) => {
     if (!officeWrapFace || officeWrapFace.gridDigit === officeWrapFace.wrapDigit) return px;
     const { gridDigit, wrapDigit } = officeWrapFace;
@@ -18589,8 +18689,11 @@ function SpreadsheetWindow({
     // default 7 px steps had 97). The API's normal_digit_px.
     const face = officeWrapFace ? { family: officeWrapFace.family, sizePt: nativeCellFont.sizePt }
       : { family: nativeCellFont.family, sizePt: nativeCellFont.sizePt, record: nativeCellFont.record };
-    return officeDigitPx(face) ?? officeDigitWidth(face);
-  }, [nativeGrid, nativeCellFont, officeWrapFace]);
+    // A page that holds reading row 1430 steps by the digit GDI measured,
+    // the one its columns are counted in (the API's office_digit_width
+    // inside gdi_digit_widths_reading).
+    return officeDigitPx(face) ?? officeDigitWidth(face, { gdi: pageGdiDigits });
+  }, [nativeGrid, nativeCellFont, officeWrapFace, pageGdiDigits]);
   // A sheet opened zoomed out fits its rows with the digit of the Normal
   // font at the view's size, the text measured at 100% (lookwin p239-lw:
   // Calibri 11 at 40-95% steps its room by a 3-7 px digit; R462-X41's
@@ -18620,15 +18723,15 @@ function SpreadsheetWindow({
       : { family: nativeCellFont.family, sizePt: nativeCellFont.sizePt * viewZoom / 100, record: nativeCellFont.record };
     const digit = officeDigitPx(zoomedFace)
       ?? (viewZoom <= OFFICE_SMALL_EM_DIGIT_MAX_ZOOM ? officeSmallEmDigitPx(zoomedFace) : undefined)
-      ?? officeDigitWidth(zoomedFace);
+      ?? officeDigitWidth(zoomedFace, { gdi: pageGdiDigits });
     const before = officeNormalWrapFirst(sheet, { family: nativeCellFont.family, sizePt: nativeCellFont.sizePt });
     // The opened sheet's zoom takes only the rows below this sheet's own
     // opening view (nativeOpenViewRowsByStated).
     const fromRow = viewZoom === officeViewZoom ? 0
-      : nativeOpenViewRowsByStated(sheet.nativeGrid?.rowMetrics, officeViewZoom, sheet.freezeRows, (sheet as { openingTopRow?: unknown }).openingTopRow);
+      : nativeOpenViewRowsByStated(viewRowMetrics, officeViewZoom, sheet.freezeRows, (sheet as { openingTopRow?: unknown }).openingTopRow);
     // A string, so an edit that moves nothing keeps it (the auto-row caches' deps).
     return before ? `${fromRow}@${digit}:${before[0]}:${before[1]}` : `${fromRow}@${digit}`;
-  }, [nativeGrid, nativeCellFont, officeViewZoom, officeOpenedZoom, sheet, officeWrapFace]);
+  }, [nativeGrid, nativeCellFont, officeViewZoom, officeOpenedZoom, sheet, officeWrapFace, pageGdiDigits]);
   const cellNormalDigitPx = useCallback((row: number, col: number) => {
     if (officeZoomedDigit === undefined) return officeNormalDigitPx;
     const [fromText, zoomed] = officeZoomedDigit.split("@");
@@ -18659,9 +18762,9 @@ function SpreadsheetWindow({
   const sheetZoomScale: unknown = (sheet as { zoomScale?: unknown }).zoomScale;
   const sheetOpeningTopRow: unknown = (sheet as { openingTopRow?: unknown }).openingTopRow;
   const viewHeldRows = useMemo(() => {
-    const held = nativeDefaultViewRows(sheet.nativeGrid?.rowMetrics, fileHidesRows, sheetZoomScale, sheet.freezeRows, sheetOpeningTopRow);
+    const held = nativeDefaultViewRows(viewRowMetrics, fileHidesRows, sheetZoomScale, sheet.freezeRows, sheetOpeningTopRow);
     const font = sheet.nativeGrid?.font;
-    const heightPt = sheet.nativeGrid?.rowMetrics?.default.heightPt;
+    const heightPt = viewRowMetrics?.default.heightPt;
     if (held === undefined || !font?.bodyFamily || font.family.trim().toLowerCase() !== font.bodyFamily.trim().toLowerCase() || heightPt === undefined) return held;
     // Where the Normal font is the theme's body face (a Google Sheets export,
     // Arial over Arial) every row keeps the default, unless a cell in the
@@ -18701,7 +18804,7 @@ function SpreadsheetWindow({
       if (parts && parts.descent > normalParts.descent) return held;
     }
     return undefined;
-  }, [sheet.nativeGrid?.rowMetrics, sheet.nativeGrid?.font, sheet.cells, sheet.defaultStyle, fileHidesRows, sheetZoomScale, sheet.freezeRows, sheetOpeningTopRow, pageLayoutCellStyle]);
+  }, [viewRowMetrics, sheet.nativeGrid?.font, sheet.cells, sheet.defaultStyle, fileHidesRows, sheetZoomScale, sheet.freezeRows, sheetOpeningTopRow, pageLayoutCellStyle]);
   // The rows of a Windows grid holding a Superscript / Subscript cell or run,
   // as a key: one string while they stay the same, so an edit elsewhere keeps
   // every cell's measurement (the literal-edit replay compares it by value).
@@ -18745,8 +18848,8 @@ function SpreadsheetWindow({
   const autoRowCellEntries = useCallback((cell: SpreadsheetCell, key: string) => {
     const entries: AutoRowMeasurement[] = [];
     let grows = false;
-    const sourceDefault = sheet.nativeGrid?.rowMetrics?.default;
-    const holdsAllRows = nativeDefaultHoldsRows(sheet.nativeGrid?.rowMetrics, fileHidesRows);
+    const sourceDefault = viewRowMetrics?.default;
+    const holdsAllRows = nativeDefaultHoldsRows(viewRowMetrics, fileHidesRows);
     const defaultHoldsRow = (row: number) => holdsAllRows && (viewHeldRows === undefined || row < viewHeldRows);
     const automaticNativeBase = nativeGrid?.dpi === 72 && sourceDefault && !sourceDefault.customHeight && sheet.defaultRowHeight === sourceDefault.pixels;
     (() => {
@@ -18803,9 +18906,9 @@ function SpreadsheetWindow({
         // (X-036): its other cells are re-measured, so its turned ones must
         // be (R552-X54: row 1 stores 98.4 pt for labels turned 180 in C:BL;
         // the wrapped A1 alone was measured and printed the row 24 pt).
-        const storedTurned = sheet.nativeGrid?.rowMetrics?.rows[String(row)];
-        if (sheet.rowHeights?.[String(row)] !== undefined &&
-            !(storedTurned && !storedTurned.customHeight && sheet.rowHeights[String(row)] === storedTurned.pixels)) return;
+        const storedTurned = viewRowMetrics?.rows[String(row)];
+        if (viewRowHeights?.[String(row)] !== undefined &&
+            !(storedTurned && !storedTurned.customHeight && viewRowHeights[String(row)] === storedTurned.pixels)) return;
         const span = spanAt(row, col, mergeSpans);
         if (span && (span.rowSpan > 1 || span.colSpan > 1)) return;
         const text = cellDisplayValue(cell, row, col, false);
@@ -18826,8 +18929,8 @@ function SpreadsheetWindow({
           cell.style?.textRotation || cell.style?.verticalText || isCheckboxCell(cell.style)) return;
       // A manually fixed native default fixes the otherwise unspecified rows.
       // (Unless a row of the sheet states a custom height: nativeDefaultHoldsRows.)
-      if (defaultHoldsRow(row) && sheet.rowHeights?.[String(row)] === undefined) return;
-      if (automaticNativeBase && sheet.rowHeights?.[String(row)] === undefined) {
+      if (defaultHoldsRow(row) && viewRowHeights?.[String(row)] === undefined) return;
+      if (automaticNativeBase && viewRowHeights?.[String(row)] === undefined) {
         const span = spanAt(row, col, mergeSpans);
         const anchor = anchorOf(row, col, mergeSpans);
         const text = cellDisplayValue(cell, row, col, false);
@@ -18870,9 +18973,9 @@ function SpreadsheetWindow({
         const anchorSpan = spanAt(anchor.row, anchor.col, mergeSpans);
         if (anchor.row !== row || !anchorSpan || anchorSpan.rowSpan > 1 || !largeFont || nativeGrid?.dpi !== 96 || defaultHoldsRow(row) ||
             cellDisplayValue(cell, row, col, false)) return;
-        const storedCovered = sheet.nativeGrid?.rowMetrics?.rows[String(row)];
-        if (sheet.rowHeights?.[String(row)] !== undefined &&
-            !(storedCovered && !storedCovered.customHeight && sheet.rowHeights[String(row)] === storedCovered.pixels)) return;
+        const storedCovered = viewRowMetrics?.rows[String(row)];
+        if (viewRowHeights?.[String(row)] !== undefined &&
+            !(storedCovered && !storedCovered.customHeight && viewRowHeights[String(row)] === storedCovered.pixels)) return;
         const coveredCss = cellDisplayTextCss(pageLayoutCellStyle(row, col, cell));
         grows = true;
         entries.push({ row, width: intrinsicColWidth(col), text: "", singleLine: true, dpi: nativeGrid.dpi, paddingX: displayCellPadding,
@@ -18901,9 +19004,9 @@ function SpreadsheetWindow({
         // p210d-lw: an empty Arial 20 cell, with or without ht, 34 px under a
         // 15, 12.75 or 20 pt custom default).
         if (!tall || nativeGrid?.dpi !== 96 || (span && span.rowSpan > 1) || defaultHoldsRow(row)) return;
-        const storedEmpty = sheet.nativeGrid?.rowMetrics?.rows[String(row)];
-        if (sheet.rowHeights?.[String(row)] !== undefined &&
-            !(storedEmpty && !storedEmpty.customHeight && sheet.rowHeights[String(row)] === storedEmpty.pixels)) return;
+        const storedEmpty = viewRowMetrics?.rows[String(row)];
+        if (viewRowHeights?.[String(row)] !== undefined &&
+            !(storedEmpty && !storedEmpty.customHeight && viewRowHeights[String(row)] === storedEmpty.pixels)) return;
         const emptyCss = cellDisplayTextCss(pageLayoutCellStyle(row, col, cell));
         grows = true;
         entries.push({ row, width: intrinsicColWidth(col), text: "", singleLine: true, dpi: nativeGrid.dpi, paddingX: displayCellPadding,
@@ -18928,9 +19031,9 @@ function SpreadsheetWindow({
       // A row whose stored height Excel did not fix (no customHeight, still
       // as imported) is an automatic row: it is measured too, and grows to
       // its content below (X-036).
-      const storedNative = sheet.nativeGrid?.rowMetrics?.rows[String(row)];
-      if (sheet.rowHeights?.[String(row)] !== undefined &&
-          !(storedNative && !storedNative.customHeight && sheet.rowHeights[String(row)] === storedNative.pixels)) return;
+      const storedNative = viewRowMetrics?.rows[String(row)];
+      if (viewRowHeights?.[String(row)] !== undefined &&
+          !(storedNative && !storedNative.customHeight && viewRowHeights[String(row)] === storedNative.pixels)) return;
       // A cell without a size of its own is drawn at the grid's default
       // size; the probe has to lay it out at that size too, not the 12px it
       // falls back to, or an Alt+Enter cell's row comes out a line short of
@@ -18965,16 +19068,35 @@ function SpreadsheetWindow({
     cellNormalDigitPx, cellWrapsSpaced, fileHidesRows, viewHeldRows, wrapColumnPx, displayDefaultRowHeight, ownFaceMayStandTaller, scriptedRows]);
 
   const [{ autoRowCandidatesByCells, autoRowCellMeasurements }] = useState(createSpreadsheetWindowCaches);
+  // The automatic row heights are worked out once the grid has taken its
+  // first commit and can be typed in, in a task of their own. The first
+  // frame never drew them anyway (they are measured after it, in chunks), so
+  // it is the same picture; what moves is the walk over every candidate cell
+  // of the sheet (15-34% of a large workbook's mount, import speed 226/227),
+  // out of the task that makes the grid editable. Until then nothing is
+  // measured, the window reads busy (a print waits), and a row height's
+  // commit still learns exactly whether a row fits its content (`rows`).
+  const [autoRowsArmed, setAutoRowsArmed] = useState(false);
+  useEffect(() => {
+    if (autoRowsArmed) return;
+    const timer = setTimeout(() => setAutoRowsArmed(true), 0);
+    return () => clearTimeout(timer);
+  }, [autoRowsArmed]);
   const autoRowCandidates = useMemo(() => {
+    const sourceDefault = viewRowMetrics?.default;
+    const automaticNativeBase = nativeGrid?.dpi === 72 && sourceDefault && !sourceDefault.customHeight && sheet.defaultRowHeight === sourceDefault.pixels;
+    if (!autoRowsArmed) {
+      const cells = sheet.cells;
+      const keys = cellIndex.autoHeightKeys;
+      return { measurements: NO_AUTO_ROW_MEASUREMENTS, rows: new AutoGrowRows(new Set(), () => automaticNativeBase ? Object.keys(cells) : keys, (key) => autoRowCellEntries(cells[key], key).grows) };
+    }
     const measurements: AutoRowMeasurement[] = [];
     const rows = new Set<number>();
-    const sourceDefault = sheet.nativeGrid?.rowMetrics?.default;
-    const automaticNativeBase = nativeGrid?.dpi === 72 && sourceDefault && !sourceDefault.customHeight && sheet.defaultRowHeight === sourceDefault.pixels;
     // Everything below besides the cells and formula results. A literal-only
     // edit of cells that are no candidates, made while the worker still
     // carries the same results and nothing style-derived (conditional formats,
     // tables, pivots) can react to a value, measures exactly like its source.
-    const inheritanceDeps = [cellIndex.autoHeightKeys, sheet.rowCount, sheet.columnCount, sheet.rowHeights, sourceDefault, sheet.defaultRowHeight,
+    const inheritanceDeps = [cellIndex.autoHeightKeys, sheet.rowCount, sheet.columnCount, viewRowHeights, sourceDefault, sheet.defaultRowHeight,
       mergeSpans, intrinsicColWidth, nativeGrid, displayCellPadding, fontRunStyle, workbookThemeFontFamily, workbookThemeHeadingFontFamily,
       workbookThemeColorId, workbookThemeAccentColors, tableStylePreview, workbookNativeTableStyles, nativeCellFont, workbookFontAssets.aliases, rowEmptyFonts,
       officeNormalDigitPx, officeZoomedDigit, sheetSpacedWrap, scriptedRowsKey];
@@ -19006,9 +19128,9 @@ function SpreadsheetWindow({
     // whether one could grow it (`rows`), which a row height's commit asks.
     // So that is read then (AutoGrowRows): a sheet of 2,311 fixed rows had
     // every candidate's display text worked out at open, 730 ms of it.
-    const storedNativeRows = sheet.nativeGrid?.rowMetrics?.rows;
+    const storedNativeRows = viewRowMetrics?.rows;
     const fixedRow = (row: number) => {
-      const stored = sheet.rowHeights?.[String(row)];
+      const stored = viewRowHeights?.[String(row)];
       if (stored === undefined) return false;
       const native = storedNativeRows?.[String(row)];
       return !(native && !native.customHeight && stored === native.pixels);
@@ -19040,12 +19162,12 @@ function SpreadsheetWindow({
       }
     }
     return remember({ measurements, rows: new AutoGrowRows(rows, deferred, (key) => autoRowCellEntries(deferredCells[key], key).grows) });
-  }, [autoRowCandidatesByCells, autoRowCellMeasurements, cellIndex.autoHeightKeys, sheet.cells, sheet.rowCount, sheet.columnCount, sheet.rowHeights, sheet.nativeGrid?.rowMetrics, sheet.defaultRowHeight, mergeSpans,
+  }, [autoRowsArmed, autoRowCandidatesByCells, autoRowCellMeasurements, cellIndex.autoHeightKeys, sheet.cells, sheet.rowCount, sheet.columnCount, viewRowHeights, viewRowMetrics, sheet.defaultRowHeight, mergeSpans,
     intrinsicColWidth, cellDisplayValue, pageLayoutCellStyle, nativeGrid, displayCellPadding, hasNativeTextLayout, fontRunStyle, formulaEvaluator,
     backgroundCalculation.pending, backgroundCalculation.projection, conditionalFormats, dataTables, activePivotOutputCells,
     workbookThemeFontFamily, workbookThemeHeadingFontFamily, workbookThemeColorId, workbookThemeAccentColors, tableStylePreview, workbookNativeTableStyles, nativeCellFont, workbookFontAssets.aliases,
     rowContext, sheet, sheets, displayConditionalFormats, viewOptions, displayDefaultRowHeight, autoRowCellEntries, officeNormalDigitPx, officeZoomedDigit, sheetSpacedWrap, scriptedRowsKey]);
-  const measuredRowHeights = useSpreadsheetAutoRowHeights(rootRef, autoRowCandidates.measurements, displayDefaultRowHeight ?? effectiveDefaultRowHeight, `${pageId}:${sheet.id}`);
+  const measuredRowHeights = useSpreadsheetAutoRowHeights(rootRef, autoRowCandidates.measurements, displayDefaultRowHeight ?? effectiveDefaultRowHeight, `${pageId}:${sheet.id}`, !autoRowsArmed);
   // The automatic heights of the selected rows with the selection's cells in
   // a previewed font, by the measurement the press's rows go through. The
   // rest of those rows' cells stand as they are, measured once a preview.
@@ -19168,7 +19290,7 @@ function SpreadsheetWindow({
   // The rows the file holds a record of, where its line formats' blanks were
   // painted onto the grid (lineFormatRecordedRows); undefined on a tiled body.
   const statedRowSpans = (sheet as { rowSpans?: unknown }).rowSpans;
-  const statedRowRecords = sheet.nativeGrid?.rowMetrics?.rows;
+  const statedRowRecords = viewRowMetrics?.rows;
   const lineRecordedRow = useMemo(() => lineFormatRecordedRows(
     { rowSpans: statedRowSpans, rowStyles: sheet.rowStyles, columnStyles: sheet.columnStyles }, statedRowRecords,
     tiledRef.current?.isTiledSheet(sheet.id) === true),
@@ -19176,14 +19298,14 @@ function SpreadsheetWindow({
   const statedRefit = useMemo((): { floors?: Map<string, number>; kept: Set<string> } | undefined => {
     // Asked again when the hinted wrap's extra table lands (advancesOf below).
     void textEngineEpoch;
-    const metrics = sheet.nativeGrid?.rowMetrics;
+    const metrics = viewRowMetrics;
     // Below Excel's opening view the rows of a held custom default are fitted
     // as under a fitted one (nativeDefaultViewRows); the view's keep it.
     const customFit = customDefaultFits(metrics, fileHidesRows) || viewHeldRows !== undefined;
     if (!printPresentation || nativeGrid?.dpi !== 96 || !metrics) return undefined;
     // Every row stating a height without customHeight, as Excel saved it.
     const statedRows = () => Object.entries(metrics.rows).flatMap(([row, source]) =>
-      !source.customHeight && sheet.rowHeights?.[row] === source.pixels ? [row] : []);
+      !source.customHeight && viewRowHeights?.[row] === source.pixels ? [row] : []);
     // The default row must be Excel's own fit too (nativeRows' automatic
     // default): where a face of the row's empty positions is one the tables
     // lack, Excel's rows are not known, and every row keeps its height --
@@ -19202,7 +19324,7 @@ function SpreadsheetWindow({
     }
     const floors = new Map<string, number>();
     for (const [row, source] of Object.entries(metrics.rows)) {
-      if (!source.customHeight && sheet.rowHeights?.[row] === source.pixels) floors.set(row, 0);
+      if (!source.customHeight && viewRowHeights?.[row] === source.pixels) floors.set(row, 0);
     }
     if (floors.size === 0 && !customFit) return undefined;
     const dropped = new Set<string>();
@@ -19224,7 +19346,7 @@ function SpreadsheetWindow({
       const separator = key.indexOf(":");
       const rowKey = key.slice(0, separator);
       const cell = sheet.cells[key];
-      if (customFit && !dropped.has(rowKey) && !floors.has(rowKey) && sheet.rowHeights?.[rowKey] === undefined
+      if (customFit && !dropped.has(rowKey) && !floors.has(rowKey) && viewRowHeights?.[rowKey] === undefined
         && metrics.rows[rowKey] === undefined && cell && !isMaterializedLineStyleBlank(cell)
         && !(recordedRow && (cell.value ?? "") === "" && !recordedRow(Number(rowKey)))) {
         // A row the file holds a cell of is fitted, to its text and to its
@@ -19255,7 +19377,7 @@ function SpreadsheetWindow({
       // face the tables lack, keep the row the file states.
       const stackedSpan = cell.style?.verticalText && !cell.style?.textRotation ? spanAt(row, col, mergeSpans) : undefined;
       if (cell.style?.verticalText && !cell.style?.textRotation && (!stackedSpan || (stackedSpan.rowSpan <= 1 && stackedSpan.colSpan <= 1))) {
-        const statedPx = sheet.rowHeights?.[rowKey];
+        const statedPx = viewRowHeights?.[rowKey];
         const face = officeKnownStyleFace(cellDisplayTextCss(pageLayoutCellStyle(row, col, cell)));
         const shownStacked = (cell.value ?? "") === "" ? "" : cellDisplayValue(cell, row, col, false);
         const fit = face && typeof statedPx === "number"
@@ -19396,7 +19518,7 @@ function SpreadsheetWindow({
       for (const row of [...floors.keys()]) if (Number(row) < viewHeldRows) floors.delete(row);
     }
     return { ...(floors.size ? { floors } : {}), kept: dropped };
-  }, [printPresentation, sheet.nativeGrid?.rowMetrics, sheet.nativeGrid?.font, nativeGrid, sheet.rowHeights, sheet.cells, sheet.columnStyles, pageLayoutCellStyle, fontRunStyle,
+  }, [printPresentation, viewRowMetrics, sheet.nativeGrid?.font, nativeGrid, viewRowHeights, sheet.cells, sheet.columnStyles, pageLayoutCellStyle, fontRunStyle,
     cellDisplayValue, mergeSpans, fileHidesRows, viewHeldRows, textEngineEpoch, intrinsicColWidth, lineRecordedRow, wrapColumnPx, cellNormalDigitPx]);
   const statedRefitRows = statedRefit?.floors;
   // The rows of that kind whose fit is not Windows Excel's own measure (a face
@@ -19407,7 +19529,7 @@ function SpreadsheetWindow({
   // print, grew to 27: 124 pages for Excel's 121).
   const statedKeptRows = statedRefit?.kept;
   const rowHeights = useMemo(() => {
-    const stored = nativeRows?.heights ?? sheet.rowHeights;
+    const stored = nativeRows?.heights ?? viewRowHeights;
     if (!automaticRowHeights && !statedRefitRows?.size) return stored;
     const merged: Record<string, number> = { ...automaticRowHeights, ...stored };
     // A stored height without customHeight is the height Excel last fitted
@@ -19416,11 +19538,11 @@ function SpreadsheetWindow({
     // row instead of being cut at its top (X-036: C28 row 6, ht 30 with
     // three wrapped lines). It only grows; a row the content fits keeps the
     // file's height.
-    const native = sheet.nativeGrid?.rowMetrics?.rows;
+    const native = viewRowMetrics?.rows;
     if (native) {
       for (const [row, height] of Object.entries(automaticRowHeights ?? {})) {
         const source = native[row];
-        if (source && !source.customHeight && sheet.rowHeights?.[row] === source.pixels && height > (merged[row] ?? 0)
+        if (source && !source.customHeight && viewRowHeights?.[row] === source.pixels && height > (merged[row] ?? 0)
           && !statedKeptRows?.has(row)) {
           merged[row] = height;
         }
@@ -19432,7 +19554,7 @@ function SpreadsheetWindow({
       // row stating a height without customHeight neither (lookwin p210-lw:
       // ht 30 over one short Arial 10 line stands 17 px under a 15 pt custom
       // default): its floor is the Normal font's own row (statedRefitRows).
-      const customFit = customDefaultFits(sheet.nativeGrid?.rowMetrics, fileHidesRows) || viewHeldRows !== undefined;
+      const customFit = customDefaultFits(viewRowMetrics, fileHidesRows) || viewHeldRows !== undefined;
       const ownRows = sheet.rowStyles as LineStyleMap | undefined;
       for (const [row, floor] of statedRefitRows) {
         // A row with a format of its own fits one line of that format where
@@ -19451,7 +19573,7 @@ function SpreadsheetWindow({
       }
     }
     return merged;
-  }, [automaticRowHeights, sheet.rowHeights, nativeRows, sheet.nativeGrid?.rowMetrics, statedRefitRows, statedKeptRows, displayDefaultRowHeight,
+  }, [automaticRowHeights, viewRowHeights, nativeRows, viewRowMetrics, statedRefitRows, statedKeptRows, displayDefaultRowHeight,
     effectiveDefaultRowHeight, borderRowExtras, sheet.rowStyles, rowEmptyFonts, emptyColumnFonts, fileHidesRows, viewHeldRows]);
   const intrinsicRowHeight = useMemo(
     () =>
@@ -19577,7 +19699,7 @@ function SpreadsheetWindow({
                 own,
                 workbookFontAssets.aliases,
                 css,
-                nativeGrid?.digitWidth,
+                numberFitGrid,
               );
             }
           }
@@ -19848,8 +19970,12 @@ function SpreadsheetWindow({
     const viewLeft = toContentPx(Math.abs(wrap.scrollLeft));
     // A task pane floating over the grid's edge hides what is under it: the
     // cell must clear the card (screen px; a right-to-left sheet starts at
-    // the right).
-    const paneCover = readOfficeTaskPaneCover(wrap);
+    // the right). So does the extensions dock's rail on the window's right
+    
+    const paneCover = widestCover(
+      readOfficeTaskPaneCover(wrap),
+      measureEditorDockRailCover(wrap),
+    );
     const startCoverPx = gridRtl ? paneCover.right : paneCover.left;
     const endCoverPx = Math.min(
       Math.max(0, wrap.clientWidth - 1),
@@ -20743,7 +20869,7 @@ function SpreadsheetWindow({
   } | null>(null);
   useLayoutEffect(() => {
     const previous = rowScrollAnchorRef.current;
-    const stored = nativeRows?.heights ?? sheet.rowHeights;
+    const stored = nativeRows?.heights ?? viewRowHeights;
     rowScrollAnchorRef.current = { resolver: rowHeight, sheetId: sheet.id, frozenRows: freeze.freezeRows, automatic: automaticRowHeights, stored };
     if (!previous || previous.resolver === rowHeight || previous.sheetId !== sheet.id) return;
     if (previous.frozenRows !== freeze.freezeRows || splitActive || spreadsheetViewMode !== "normal") return;
@@ -22579,8 +22705,358 @@ function SpreadsheetWindow({
     tiled: () => tiledRef.current,
     readCurrentContent: async () => (dataDialogWriteAllowedRef.current ? await prepareCurrentContentRef.current() : null),
     applyRecoveredContent,
+    
+    // it is typed, so a tab closed or a browser crashed before Enter offers it
+    // back on the next opening.
+    cellDraft: () => {
+      if (!editingCell || editingCell.sheetId !== sheet.id) return null;
+      const key = `${editingCell.row}:${editingCell.col}`;
+      const identity = `${pageId}:${cellDraftLoadEpochRef.current}:${sheet.id}:${key}`;
+      if (cellLiveEdit.openIdentity() !== identity) return null;
+      const text = cellLiveEdit.read(identity, CELL_DRAFT_COPY_READER);
+      if (text === null) return null;
+      const base = editStartRef.current?.key === key ? editStartRef.current.value : cellEntryOf(sheet.cells[key]);
+      if (text === base) return null;
+      return { sheetId: sheet.id, row: editingCell.row, col: editingCell.col, text, base,
+        ...(closingInvalidDraftRef.current === identity ? { invalid: true } : {}) };
+    },
     t,
   });
+  const noteCellDraftCopy = saveResilience.noteCellDraft;
+  useEffect(() => cellLiveEdit.subscribe(noteCellDraftCopy), [cellLiveEdit, noteCellDraftCopy]);
+  useEffect(() => { noteCellDraftCopy(); }, [editingCell, noteCellDraftCopy]);
+  
+  // Enter commits it as typing would have.
+  type CellDraftReopenResult = "entered" | "offered" | "kept";
+  const pendingCellDraftRestoreRef = useRef<{ draft: SpreadsheetCellDraftCopy; text: string; chosen: boolean; settle: (result: CellDraftReopenResult) => void } | null>(null);
+  const restoreCellDraftRef = useRef<((draft: SpreadsheetCellDraftCopy, text: string, chosen?: boolean) => Promise<CellDraftReopenResult>) | null>(null);
+  // What the reopening below reads and calls a frame or more later: this
+  // render's, not the one the click began in.
+  const cellDraftReopenRef = useRef({ beginCellEditing, scrollCellIntoView, sheetId: sheet.id });
+  cellDraftReopenRef.current = { beginCellEditing, scrollCellIntoView, sheetId: sheet.id };
+  const offerEntryAsideRef = useRef(saveResilience.offerEntryAside);
+  offerEntryAsideRef.current = saveResilience.offerEntryAside;
+  // The entry is opened in its cell only once the cell's value is known to be
+  // the one it was typed over (a tiled sheet's tile read first; unread, or
+  // holding another value, it is offered beside that value), and counts as
+  // back only once the cell's editor shows it; an editor that does not open
+  
+  // and the copy was deleted; Z8 on an unread tile was taken for empty).
+  const restoreCellDraft = async (draft: SpreadsheetCellDraftCopy, text: string, chosen = false): Promise<CellDraftReopenResult> => {
+    const frame = () => new Promise<void>((settled) => window.requestAnimationFrame(() => settled()));
+    const offerBeside = async (current: string, unread: boolean): Promise<CellDraftReopenResult> => {
+      const offered = await offerEntryAsideRef.current({ ...draft, text }, current, { lineEditRefused: false, currentUnread: unread });
+      if (offered === "kept") return "offered";
+      if (!offered) toast({ title: t("spreadsheet.saveResilience.cellDraft.title"), description: text });
+      return "kept";
+    };
+    if (draft.sheetId !== cellDraftReopenRef.current.sheetId) {
+      // Typed on another sheet: that sheet is opened first, then the cell.
+      const index = liveSheetsRef.current.findIndex((candidate) => candidate.id === draft.sheetId);
+      if (index < 0) {
+        toast({ title: t("spreadsheet.saveResilience.cellDraft.title"), description: text });
+        return "kept";
+      }
+      const result = new Promise<CellDraftReopenResult>((settle) => {
+        pendingCellDraftRestoreRef.current = { draft, text, chosen, settle };
+      });
+      writeActiveSheetIndex(index);
+      return result;
+    }
+    const key = `${draft.row}:${draft.col}`;
+    setActiveCell({ row: draft.row, col: draft.col });
+    cellDraftReopenRef.current.scrollCellIntoView(draft.row, draft.col);
+    // The cell's value as the window holds it: on a tiled sheet, once the
+    // tile holding its row is read into the model (about 5 s at most).
+    const tiled = tiledRef.current;
+    let read = !tiled?.isTiledSheet(draft.sheetId) || tiled.rowsRead(draft.sheetId, draft.row, draft.row);
+    if (!read && tiled) {
+      void tiled.readRows(draft.sheetId, draft.row, draft.row).catch(() => undefined);
+      for (let frames = 0; frames < 300 && !read; frames += 1) {
+        await frame();
+        read = tiled.rowsRead(draft.sheetId, draft.row, draft.row);
+      }
+    }
+    
+    // the clipboard then, not opened as an entry; one that does not go in is
+    // offered again beside the cell, never dropped. It waits for the
+    // calculation and is pasted on the selection it was made on, not the
+    
+    // replayHeldPaste).
+    if (draft.paste) {
+      const html = draft.paste.html;
+      const where = heldPasteSelection({ row: draft.row, col: draft.col, rect: draft.paste.rect });
+      const onSheet = () => editorMountedRef.current && draft.sheetId === cellDraftReopenRef.current.sheetId;
+      let before = liveSheetsRef.current;
+      const outcome = !onSheet() || !handleCellPasteForHeldRef.current ? "aside" : await replayHeldPaste({
+        settled: async () => onSheet() && (await waitForSettledWorkbook({
+          live: () => liveSheetsRef.current,
+          barrier: () => calculationBarrierRef.current(),
+          stillWanted: onSheet,
+          nextFrame: frame,
+        })) === "settled" && onSheet(),
+        select: () => {
+          setActiveCell(where.active);
+          setSelectionAnchor(where.anchor);
+        },
+        shown: () => where.shown(computedSelectionRef.current),
+        paste: () => {
+          const paste = handleCellPasteForHeldRef.current;
+          if (!paste || !onSheet()) return;
+          before = liveSheetsRef.current;
+          const target = { dataset: { editing: "false" } };
+          const getData = (type: string) => (type === "text/html" ? html : type === "text/plain" ? text : "");
+          paste({ currentTarget: target, target, clipboardData: { getData, files: [] }, preventDefault() {}, stopPropagation() {} } as unknown as React.ClipboardEvent<HTMLInputElement>, draft.row, draft.col);
+        },
+        changed: () => liveSheetsRef.current !== before,
+        frame,
+      });
+      if (outcome === "entered") return "entered";
+      return offerBeside(cellEntryOf(liveSheetsRef.current.find((candidate) => candidate.id === draft.sheetId)?.cells[key]), !read);
+    }
+    const model = liveSheetsRef.current.find((candidate) => candidate.id === draft.sheetId);
+    const where = cellDraftReopenAt(draft, { chosen, read, current: cellEntryOf(model?.cells[key]) });
+    if (where.kind === "saved") return "entered";
+    if (where.kind === "choose") return offerBeside(where.current, where.unread);
+    if (draft.sheetId !== cellDraftReopenRef.current.sheetId || !cellDraftReopenRef.current.beginCellEditing(draft.row, draft.col, null, "edit")) {
+      return offerBeside(cellEntryOf(model?.cells[key]), !read);
+    }
+    for (let frames = 0; frames < 60; frames += 1) {
+      await frame();
+      const input = spreadsheetCellEditorAt<HTMLInputElement>(rootRef.current, key, '[data-editing="true"]');
+      if (!input) continue;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+      if (input.value === text) return "entered";
+    }
+    return offerBeside(cellEntryOf(liveSheetsRef.current.find((candidate) => candidate.id === draft.sheetId)?.cells[key]), !read);
+  };
+  restoreCellDraftRef.current = restoreCellDraft;
+  // The keys a shared window held while it checked its verdict or before this
+  
+  // its sheet and cell; given back as one entry opened in the cell they were
+  // typed at (restoreCellDraft: beside a value the cell has, never over it),
+  // only when every key was a character or a Backspace at the active cell of
+  // the sheet shown, not in an open entry. Anything else -- a key without its
+  // place, another cell, a key of another kind, a window behind -- is not
+  // taken: the hold keeps it on this device and shows it to insert or copy.
+  useEffect(() => {
+    if (!windowId) return undefined;
+    const here = () => {
+      const model = liveSheetsRef.current[liveActiveSheetIndexRef.current];
+      return { sheetId: model?.id ?? null, row: activeCellLiveRef.current.row, col: activeCellLiveRef.current.col, editing: editingCellViewRef.current !== null };
+    };
+    const giveRun = (keys: readonly HeldKey[]): boolean | Promise<boolean> => {
+      const now = here();
+      const sheetId = now.sheetId;
+      const entries = heldKeysAsCellEntries(keys as readonly HeldGridKey[], now);
+      if (sheetId === null || !entries) return false;
+      // An entry Enter or Tab ended goes in as typed only into an empty cell
+      // this window may edit; otherwise the hold keeps every key and shows
+      // them (nothing is written over a value without a word).
+      const model = liveSheetsRef.current[liveActiveSheetIndexRef.current];
+      const tiled = tiledRef.current;
+      for (const entry of entries) {
+        if (!entry.end || !entry.text) continue;
+        if (model?.id !== sheetId || cellEntryOf(model.cells[`${entry.row}:${entry.col}`]) !== "" ||
+          (tiled?.isTiledSheet(sheetId) && !tiled.rowsRead(sheetId, entry.row, entry.row)) ||
+          !isCellEditableRef.current(model, entry.row, entry.col)) return false;
+      }
+      const frame = () => new Promise<void>((settled) => window.requestAnimationFrame(() => settled()));
+      // Settled once every entry is in (or offered beside its cell): the hold
+      // keeps what is typed meanwhile and gives it after (how.following).
+      return (async () => {
+        for (const entry of entries) {
+          for (let frames = 0; frames < 300 && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) await frame();
+          const draft = { sheetId, row: entry.row, col: entry.col, text: entry.text, base: "" };
+          if (!entry.end) {
+            await restoreCellDraftRef.current?.(draft, entry.text);
+            continue;
+          }
+          if (entry.text && setCellValueForHeldRef.current(entry.row, entry.col, entry.text, { typed: true }) === null) {
+            await restoreCellDraftRef.current?.(draft, entry.text);
+            continue;
+          }
+          moveForHeldRef.current(entry.end.key, entry.end.shift, entry.row, entry.col);
+          await frame();
+        }
+        return true;
+      })();
+    };
+    return ownWindowInput(windowId, {
+      takesInput: (host) => rootRef.current !== null && host.contains(rootRef.current),
+      // A cell's own input (the active cell has the focus in it, `data-cell`)
+      // is where the page is typed, not a field of the window's own: its keys
+      // are held while the verdict is checked like a document's (X1164f: the
+      // shield let "1", "2", "3" by as a field's, none was held, and the whole
+      // entry was refused). An entry open in it is the cell's too.
+      ownsField: (target) => {
+        const root = rootRef.current;
+        const input = target.closest("input[data-cell]");
+        return root !== null && input !== null && root.contains(input);
+      },
+      pressContext: () => here(),
+      give: (_host, held, how) => {
+        if (how.behind || how.more) return false;
+        
+        // order, night 434): they go after those, into the entry they opened,
+        // as typing would; an Enter or Tab that ends it begins a new run at
+        // the cell it moved to. Not a character, Backspace, Enter or Tab: not
+        // taken (the hold keeps them and shows them).
+        const editorOf = () => {
+          const open = editingCellViewRef.current;
+          return open ? spreadsheetCellEditorAt<HTMLInputElement>(rootRef.current, `${open.row}:${open.col}`, '[data-editing="true"]') : null;
+        };
+        if (how.following && editorOf()) {
+          if (!held.every((key) => key.kind === "text" || key.kind === "backspace" || key.kind === "enter" || key.kind === "tab")) return false;
+          const frame = () => new Promise<void>((settled) => window.requestAnimationFrame(() => settled()));
+          const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          return (async () => {
+            for (let index = 0; index < held.length; index += 1) {
+              const key = held[index];
+              const input = editorOf();
+              if (!input) {
+                const rest = giveRun(held.slice(index));
+                return rest === false ? false : await rest;
+              }
+              if (key.kind === "text" || key.kind === "backspace") {
+                setValue?.call(input, key.kind === "text" ? input.value + key.text : Array.from(input.value).slice(0, -1).join(""));
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                continue;
+              }
+              const shift = "shift" in key && key.shift === true;
+              input.dispatchEvent(new KeyboardEvent("keydown", { key: key.kind === "enter" ? "Enter" : "Tab", shiftKey: shift, bubbles: true, cancelable: true }));
+              await frame();
+              await frame();
+            }
+            return true;
+          })();
+        }
+        return giveRun(held);
+      },
+    });
+  }, [windowId]);
+  // The entry open in a cell of `sheetId` as a line edit shown first is taken
+  
+  // typed. Left open, it named a cell of the lines as shown, and Enter, the
+  // cell's value no longer the one it was typed over, ended it without a word
+  
+  const takeOpenLineEditEntryRef = useRef<(sheetId: string) => { row: number; col: number; text: string } | null>(() => null);
+  takeOpenLineEditEntryRef.current = (sheetId) => {
+    const editing = editingCellViewRef.current;
+    if (!editing || editing.sheetId !== sheetId) return null;
+    const key = `${editing.row}:${editing.col}`;
+    const identity = `${pageId}:${cellDraftLoadEpochRef.current}:${sheetId}:${key}`;
+    if (cellLiveEdit.openIdentity() !== identity) return null;
+    const text = cellLiveEdit.read(identity, CELL_DRAFT_COPY_READER);
+    const base = editStartRef.current?.key === key ? editStartRef.current.value : "";
+    cellLiveEdit.surrender(identity);
+    setEditingCell(null);
+    return text === null || text === base ? null : { row: editing.row, col: editing.col, text };
+  };
+  // ...and where it goes (lib/spreadsheet/line-edit-held-keys
+  // lineEditEntryLanding): open again in its cell, as it was, once the window
+  // shows the lines without the edit; over a value, set aside as this
+  // browser's copy and offered beside the value, to choose which the cell
+  // keeps. Never dropped, never written over a value without a word.
+  const landLineEditEntryRef = useRef<(sheetId: string, text: string, landing: LineEditEntryLanding) => void>(() => {});
+  // Collecting, while the window is about to reload the page over the lines
+  
+  // of which the reload took with it; the caller keeps it as this browser's
+  // copy first.
+  const lineEditEntriesForReloadRef = useRef<Array<{ sheetId: string; text: string; landing: LineEditEntryLanding }> | null>(null);
+  const keepEntryCopyRef = useRef(saveResilience.keepEntryCopy);
+  keepEntryCopyRef.current = saveResilience.keepEntryCopy;
+  
+  // written as this browser's copy as it is held (a tab closed, a reload or a
+  // crash during the import lost it without a word), and the window says how
+  // many there are (lib/input-outside-document) so that nothing reads Saved
+  // over them. `placing`: taken out of the two lists to be put in their
+  // cells, not there yet.
+  const heldEntriesRef = useRef(saveResilience.heldEntries);
+  heldEntriesRef.current = saveResilience.heldEntries;
+  const importHeldIdsRef = useRef(new WeakMap<object, string>());
+  const importHeldSeqRef = useRef(0);
+  const importHeldKnownRef = useRef(new Set<string>());
+  const importHeldPlacingRef = useRef({ typing: 0, pastes: 0 });
+  const importHeldWindowGoneRef = useRef(false);
+  const [importHeld, setImportHeld] = useState({ count: 0, revision: 0 });
+  const reportImportHeldRef = useRef<(gone?: boolean) => void>(() => {});
+  reportImportHeldRef.current = (gone = false) => {
+    const typing = gone ? 0 : importHeldTypingRef.current.length + importHeldPlacingRef.current.typing;
+    const pastes = gone ? 0 : importHeldPastesRef.current.length + importHeldPlacingRef.current.pastes;
+    if (windowId) {
+      reportInputOutsideDocument(windowId, "sheet-import-held-typing", typing);
+      reportInputOutsideDocument(windowId, "sheet-import-held-pastes", pastes);
+    }
+    if (!gone) setImportHeld((before) => ({ count: typing + pastes, revision: before.revision + 1 }));
+  };
+  const noteImportHeldRef = useRef(() => {});
+  noteImportHeldRef.current = () => {
+    const ids = importHeldIdsRef.current;
+    const idOf = (held: object) => {
+      let id = ids.get(held);
+      if (!id) {
+        importHeldSeqRef.current += 1;
+        id = `import-held:${importHeldSeqRef.current}`;
+        ids.set(held, id);
+      }
+      return id;
+    };
+    const now = new Set<string>();
+    for (const run of importHeldTypingRef.current) {
+      const id = idOf(run);
+      now.add(id);
+      heldEntriesRef.current.hold(id, importHeldRunDraft(run));
+    }
+    for (const paste of importHeldPastesRef.current) {
+      const id = idOf(paste);
+      now.add(id);
+      heldEntriesRef.current.hold(id, importHeldPasteDraft(paste));
+    }
+    // A run typed and then deleted whole is no longer held.
+    for (const id of importHeldKnownRef.current) if (!now.has(id)) heldEntriesRef.current.release(id);
+    importHeldKnownRef.current = now;
+    reportImportHeldRef.current();
+  };
+  // Held entries whose copy could not be written, said with what they hold
+  // as the window lets go of them.
+  const sayHeldEntriesUnkeptRef = useRef<() => void>(() => {});
+  sayHeldEntriesUnkeptRef.current = () => {
+    void heldEntriesRef.current.flush().then((unkept) => {
+      for (const draft of unkept) {
+        toast({ title: t("spreadsheet.saveResilience.cellDraft.notKept", { cell: `${columnLabel(draft.col)}${draft.row + 1}` }), description: draft.text, variant: "destructive" });
+      }
+    }).catch(() => {});
+  };
+  landLineEditEntryRef.current = (sheetId, text, landing) => {
+    const forReload = lineEditEntriesForReloadRef.current;
+    if (forReload) {
+      forReload.push({ sheetId, text, landing });
+      return;
+    }
+    const draft: SpreadsheetCellDraftCopy = { sheetId, row: landing.row, col: landing.col, text, base: "" };
+    if (landing.kind === "aside") {
+      void saveResilience.offerEntryAside(draft, landing.current).then((offered) => {
+        if (!offered) toast({ title: t("spreadsheet.saveResilience.cellDraft.title"), description: text });
+      });
+      return;
+    }
+    void (async () => {
+      await new Promise((settled) => setTimeout(settled, 50));
+      for (let frames = 0; frames < 300 && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) {
+        await new Promise<void>((settled) => requestAnimationFrame(() => settled()));
+      }
+      await restoreCellDraftRef.current?.(draft, text);
+    })();
+  };
+  useEffect(() => {
+    const pending = pendingCellDraftRestoreRef.current;
+    if (!pending || pending.draft.sheetId !== sheet.id) return;
+    pendingCellDraftRestoreRef.current = null;
+    void (restoreCellDraftRef.current?.(pending.draft, pending.text, pending.chosen) ?? Promise.resolve<CellDraftReopenResult>("kept")).then(pending.settle);
+  }, [sheet.id]);
   resilienceNoteDraftRef.current = saveResilience.noteDraft;
   resilienceKeepAsideRef.current = saveResilience.keepAside;
   resilienceKeepsAsideRef.current = !guestMode && !embeddedWorkbook && !previewSurface && Boolean(pageId);
@@ -23390,9 +23866,74 @@ function SpreadsheetWindow({
     },
     [showSheetNotice, t],
   );
+  // `window.__xlsxImportHoldsTypingOff = true`: refused and said, as before.
+  holdImportRefusedKeyRef.current = (key, sheetId, row, col) => {
+    const held = importRefusalRef.current;
+    if (!held || !progressiveImportRef.current) return false;
+    if (typeof window !== "undefined" && (window as Window & { __xlsxImportHoldsTypingOff?: boolean }).__xlsxImportHoldsTypingOff === true) return false;
+    if (!holdImportRefusedKey(importHeldTypingRef.current, key, { sheetId, row, col })) return false;
+    noteImportHeldRef.current();
+    importRefusalRef.current = null;
+    showSheetNotice(t(held === "rows" ? "spreadsheet.progressiveImport.rowsTypingHeld" : "spreadsheet.progressiveImport.workbookTypingHeld"));
+    return true;
+  };
+  // A key that finds the page's body a moment after a press on this grid: the press chose a cell and nothing took the
+  // keyboard from it but the browser, so the key is that cell's, as the table's own are (handSpreadsheetTableKey).
+  // Only while that is still so: within 5 s, no press elsewhere since, the active cell the press left when let go, the
+  // same grid and sheet. Otherwise the key is refused and said, never dropped unsaid nor put in another cell
+  
+  useEffect(() => {
+    let pressed: { at: number; table: HTMLTableElement; sheet: number; cell: string | null } | null = null;
+    const cellKey = () => `${activeCellLiveRef.current.row}:${activeCellLiveRef.current.col}`;
+    const onPress = (event: PointerEvent) => {
+      const table = gridCanvasTableRef.current;
+      pressed = table && event.target instanceof Node && table.contains(event.target)
+        ? { at: performance.now(), table, sheet: liveActiveSheetIndexRef.current, cell: null }
+        : null;
+    };
+    // Before the drag's own let-go handlers: the cell the press chose, not one a drop moved to.
+    const onLetGo = () => {
+      if (pressed && pressed.cell === null) pressed.cell = cellKey();
+    };
+    const onBodyKey = (event: KeyboardEvent) => {
+      if (!pressed || event.target !== document.body || event.defaultPrevented || performance.now() - pressed.at > GRID_PRESS_BODY_KEYS_MS) return;
+      const table = gridCanvasTableRef.current;
+      const refuse = () => showProtectNotice(t("pages.typingNotReceivedRetype"));
+      if (
+        !table || table !== pressed.table || !table.isConnected || liveActiveSheetIndexRef.current !== pressed.sheet ||
+        (pressed.cell !== null && pressed.cell !== cellKey())
+      ) {
+        if (event.key.length === 1 || ["Enter", "Backspace", "Delete", "F2"].includes(event.key)) {
+          event.preventDefault();
+          refuse();
+        }
+        return;
+      }
+      handSpreadsheetTableKey(event, table, activeCellLiveRef.current, refuse);
+    };
+    document.addEventListener("pointerdown", onPress, true);
+    document.addEventListener("pointerup", onLetGo, true);
+    document.addEventListener("keydown", onBodyKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPress, true);
+      document.removeEventListener("pointerup", onLetGo, true);
+      document.removeEventListener("keydown", onBodyKey);
+    };
+  }, [showProtectNotice, t]);
   importHoldsWorkbookRef.current = () => {
     if (!progressiveImportRef.current) return false;
+    if (holdImportRefusedPasteRef.current(liveSheetsRef.current[liveActiveSheetIndexRef.current]?.id ?? sheet.id)) return true;
     showSheetNotice(t("spreadsheet.progressiveImport.workbookBlocked"));
+    return true;
+  };
+  // A paste the import refuses is held as it came off the clipboard and
+  
+  // the same switch puts both back to refused and said.
+  holdImportRefusedPasteRef.current = (sheetId) => {
+    if (typeof window !== "undefined" && (window as Window & { __xlsxImportHoldsTypingOff?: boolean }).__xlsxImportHoldsTypingOff === true) return false;
+    if (!holdImportRefusedPaste(importHeldPastesRef.current, pasteUnderwayRef.current, sheetId)) return false;
+    noteImportHeldRef.current();
+    showSheetNotice(t("spreadsheet.progressiveImport.pasteHeld"));
     return true;
   };
   waitForWholeWorkbookRef.current = (kind, run, format) => {
@@ -23716,7 +24257,7 @@ function SpreadsheetWindow({
           : null;
         const relayKeys = structural ? [...new Set([...knownChange.keys, ...structural])] : knownChange.keys;
         // No table on this sheet: cells pasted from one take off the sides it
-        // laid on them and get their own edges back (xlsx-rounds R488-X26).
+        
         const laid = anyOwn
           ? cellsWithTableOwnEdges(nextSheet.cells, relayKeys, ownTables)
           : cellsWithTableOwnEdges(
@@ -23738,7 +24279,7 @@ function SpreadsheetWindow({
       // No button leaves a value of its own in part of a legacy array formula
       // (Excel: "You can't change part of an array"): Fill, Replace All, Sort,
       // the fill handle, Paste Special, Text to Columns and Flash Fill commit
-      // here, and the save writes no edit of a sheet in that state (xlsx-rounds
+      
       
       if (calculationMutation === "content" && nextSheet.cells !== sheet.cells && arrayPartWrittenBetween(sheet.cells, nextSheet.cells)) {
         showProtectNotice(t("spreadsheet.arrayPartBlocked"));
@@ -23801,6 +24342,22 @@ function SpreadsheetWindow({
             knownChange?.before === sheet.cells && knownChange.after === nextSheet.cells ? knownChange.keys : null,
           );
         if (refusal) {
+          // A typed entry (Enter, Tab, the formula bar) is held as committed
+          // and put in once the workbook is whole, as its keys would have been
+          
+          // editor had taken every key. Anything else is refused and said.
+          if (holdImportRefusedPasteRef.current(sheet.id)) return sheets;
+          const typedNow = typedCommitRef.current;
+          if (
+            typedNow && typedNow.sheetId === sheet.id &&
+            !(typeof window !== "undefined" && (window as Window & { __xlsxImportHoldsTypingOff?: boolean }).__xlsxImportHoldsTypingOff === true) &&
+            holdImportRefusedEntry(importHeldTypingRef.current, typedNow, typedNow.value)
+          ) {
+            typedNow.held = true;
+            noteImportHeldRef.current();
+            showProtectNotice(t(refusal === "rows" ? "spreadsheet.progressiveImport.rowsTypingHeld" : "spreadsheet.progressiveImport.workbookTypingHeld"));
+            return sheets;
+          }
           showProtectNotice(t(refusal === "rows" ? "spreadsheet.progressiveImport.rowsBlocked" : "spreadsheet.progressiveImport.workbookBlocked"));
           return sheets;
         }
@@ -24076,7 +24633,7 @@ function SpreadsheetWindow({
       // output cell under the deleted line read as overwritten, and a row
       // deleted above a report (the editor-command host away, the window
       // deleting it itself) was refused as a locked cell on a sheet with no
-      // protection, the rows kept and the page unsaved (xlsx-rounds BL-055,
+      
       // R512-X02 Feuil1 row 31 over PivotTable 2).
       if (
         changeLogStep === null &&
@@ -24767,12 +25324,21 @@ function SpreadsheetWindow({
       const area = target?.dataTables?.find((table) => table.id === run.targetTableId)?.range;
       if (!target || !area) continue;
       const grid = resolveSpreadsheetNativeGrid(normalizeNativeGrid(target.nativeGrid), target.columnWidths, target.defaultColumnWidth,
-        workbookThemeFontKey, workbookThemeFontFamily, workbookThemeHeadingFontFamily);
+        workbookThemeFontKey, workbookThemeFontFamily, workbookThemeHeadingFontFamily, undefined, false, pageGdiDigits);
       const defaultWidth = clampColumnWidth(grid?.defaultWidth ?? target.defaultColumnWidth ?? DEFAULT_SPREADSHEET_COLUMN_WIDTH_PX, SPREADSHEET_CELL_WIDTH_PX);
       const sizes = dataQueryOutputColumnTexts(target, area).map(({ col, cells }) => {
         let longest = ""; let widest = 0;
         for (const cell of cells) {
-          const width = spreadsheetWrapMetrics(cell.style as SpreadsheetCell["style"], workbookFontAssets.aliases).measure(cell.text);
+          // A whole number in the Normal font, on a page that counts
+          // Windows' digit: Windows Excel's column, as AutoFit Column Width
+          
+          const windows = grid && pageGdiDigits
+            ? excelWindowsDigitAutoFitTextWidthPx(cell.text, cell.style as SpreadsheetCell["style"], undefined, {
+                digitWidth: grid.digitWidth, paddingPx: nativeCellPaddingPx(grid.dpi),
+                normalFont: { family: grid.grid.font.family, sizePt: grid.grid.font.sizePt },
+              })
+            : undefined;
+          const width = windows ?? spreadsheetWrapMetrics(cell.style as SpreadsheetCell["style"], workbookFontAssets.aliases).measure(cell.text);
           if (width > widest) { widest = width; longest = cell.text; }
         }
         return { index: col, size: autoFitColumnWidth(longest, defaultWidth, {
@@ -25525,6 +26091,15 @@ function SpreadsheetWindow({
     fillDragRef.current = null;
   }, []);
 
+  
+  // opened again shows where it was left, a sheet not opened yet starts at A1.
+  const sheetViewMemoryRef = useRef(new Map<string, { active: { row: number; col: number }; anchor: { row: number; col: number } | null | undefined; left: number; top: number }>());
+  const pendingSheetScrollRef = useRef<{ left: number; top: number } | null>(null);
+  
+  // that shows the sheet gives it to the sheet's active cell (layout effect
+  // after handleSheetTabClick), before any key typed after the click arrives.
+  const focusGridAfterSheetSwitchRef = useRef(false);
+  const [sheetSwitchFocusNonce, setSheetSwitchFocusNonce] = useState(0);
   const activateSheetTab = useCallback(
     (index: number) => {
       const target = sheets[index];
@@ -25544,19 +26119,36 @@ function SpreadsheetWindow({
         setFollowingAgentDraft(pageId, index >= sheets.length - 1);
       }
       invalidateMoveCopySheetDialogAuthority();
-      // Tab navigation already selects A1. Reset both viewport authorities in
-      // the same action, before the next sheet can inherit a deep old offset
-      // and expand its blank capacity around that unrelated position.
+      const wrapNow = gridWrapRef.current;
+      if (target.id !== sheet.id) {
+        sheetViewMemoryRef.current.set(sheet.id, {
+          active: activeCellLiveRef.current,
+          anchor: selectionAnchorLiveRef.current,
+          left: wrapNow?.scrollLeft ?? 0,
+          top: wrapNow?.scrollTop ?? 0,
+        });
+      }
+      const kept = target.id !== sheet.id ? sheetViewMemoryRef.current.get(target.id) : undefined;
+      const inTarget = (cell: { row: number; col: number }) => ({
+        row: Math.max(0, Math.min(cell.row, (target.rowCount ?? cell.row + 1) - 1)),
+        col: Math.max(0, Math.min(cell.col, (target.columnCount ?? cell.col + 1) - 1)),
+      });
+      const viewBack = kept ? { ...kept, active: inTarget(kept.active), anchor: kept.anchor ? inTarget(kept.anchor) : kept.anchor } : undefined;
+      // Tab navigation selects the sheet's own last cell (A1 the first time).
+      // Reset both viewport authorities in the same action, before the next
+      // sheet can inherit a deep old offset and expand its blank capacity
+      // around that unrelated position; its own offset comes back after.
       gridScrollBatch.cancel();
-      setGridScroll({ left: 0, top: 0 });
+      setGridScroll(viewBack ? { left: viewBack.left, top: viewBack.top } : { left: 0, top: 0 });
+      pendingSheetScrollRef.current = viewBack ? { left: viewBack.left, top: viewBack.top } : null;
       setGridScrollReach(SPREADSHEET_NO_SCROLL_REACH);
       if (gridWrapRef.current) {
         gridWrapRef.current.scrollLeft = 0;
         gridWrapRef.current.scrollTop = 0;
       }
       writeActiveSheetIndex(index);
-      setActiveCell({ row: 0, col: 0 });
-      setSelectionAnchor({ row: 0, col: 0 });
+      setActiveCell(viewBack?.active ?? { row: 0, col: 0 });
+      setSelectionAnchor(viewBack ? viewBack.anchor ?? viewBack.active : { row: 0, col: 0 });
       setCommentDraft("");
       setCommentOpen(false);
       setSelectedObjectId(null);
@@ -25576,6 +26168,7 @@ function SpreadsheetWindow({
       invalidateMoveCopySheetDialogAuthority,
       pageId,
       scheduleRaf,
+      sheet.id,
       sheets,
       showProtectNotice,
       t,
@@ -25691,11 +26284,39 @@ function SpreadsheetWindow({
         { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey },
       );
       setSheetGroupIds(result.group);
+      
+      // (Excel), never to the tab button, where they reached nothing.
+      focusGridAfterSheetSwitchRef.current = true;
+      setSheetSwitchFocusNonce((n) => n + 1);
       if (result.activeIndex !== activeSheetIndex) activateSheetTab(result.activeIndex);
       else setTabMenuIndex(null);
     },
     [activateSheetTab, activeSheetIndex, sheets],
   );
+  useLayoutEffect(() => {
+    const scroll = pendingSheetScrollRef.current;
+    if (scroll && gridWrapRef.current) {
+      pendingSheetScrollRef.current = null;
+      gridWrapRef.current.scrollLeft = scroll.left;
+      gridWrapRef.current.scrollTop = scroll.top;
+    }
+    if (!focusGridAfterSheetSwitchRef.current) return;
+    // A rename box or the tab menu keeps the keyboard.
+    if (renamingTabIndex !== null || tabMenuIndex !== null) {
+      focusGridAfterSheetSwitchRef.current = false;
+      return;
+    }
+    const give = () => {
+      if (!focusGridAfterSheetSwitchRef.current) return true;
+      const input = spreadsheetCellEditorAt<HTMLInputElement>(rootRef.current, `${activeCell.row}:${activeCell.col}`);
+      if (!input) return false;
+      focusGridAfterSheetSwitchRef.current = false;
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+      return true;
+    };
+    // Not drawn in this commit (a sheet still coming in): the next frame.
+    if (!give()) scheduleRaf(() => { give(); });
+  }, [activeCell.col, activeCell.row, renamingTabIndex, scheduleRaf, sheet.id, sheetSwitchFocusNonce, tabMenuIndex]);
   // With EVERY sheet grouped, browsing to another sheet ungroups them
   // (Support, "Group worksheets"); a partial group survives browsing inside it.
   const sheetGroupBrowseRef = useRef(sheet.id);
@@ -26395,10 +27016,12 @@ function SpreadsheetWindow({
             if (!reload) throw new Error("unsaved");
             // A save of the cell just undone may land while the edit is undone:
             // the server wrote nothing, and the Undo runs again over that save
-            // (xlsx-rounds R133-X02, the inserted row left in the file).
+            
             for (let attempt = 1; ; attempt += 1) {
               try {
-                await undoTiledLineEdit(pageId, lineEdit);
+                const undone = await undoTiledLineEdit(pageId, lineEdit);
+                // Its own: a poll answered before this does not follow it.
+                if (undone !== null) tiledRef.current?.noteOwnLineEdit(undone);
                 break;
               } catch (error) {
                 if (attempt >= 4 || !tiledLineEditMayRunAgain(error, lineEdit.contentVersion, null)) throw error;
@@ -26909,7 +27532,7 @@ function SpreadsheetWindow({
   // edit answers it (takeServerLineMove), or takes it back.
   const showTiledLineEditFirst = (
     sheetId: string, op: "insert" | "delete", axis: "row" | "col", at: number, requested: number,
-  ): (() => void) | null => {
+  ): ((leaveEntry?: boolean) => void) | null => {
     const live = liveSheetsRef.current;
     const index = liveActiveSheetIndexRef.current;
     const current = live[index];
@@ -26936,22 +27559,33 @@ function SpreadsheetWindow({
     focusCell();
     scheduleRaf(focusCell);
     const shownEdit: SheetLineEdit = { axis, op, at, count: outcome.count };
-    return () => {
+    return (leaveEntry = false) => {
+      
+      // makes the edit itself at once (it stays where it was typed).
+      const entry = leaveEntry ? null : takeOpenLineEditEntryRef.current(current.id);
       // What was typed since named cells of the lines as shown: each goes back
       // with its line to where the line stands without the edit, and is
       // entered there as a commit of its own (the replay below). One typed
-      // into a line the edit inserted has no line left to go to. Dropped,
-      // every cell typed while the server was asked was gone without a word.
+      // into a line the edit inserted has no line left to go to: entered in
+      
+      // cell typed while the server was asked was gone without a word.
       const typed = tiledLineEditHeldCellsRef.current;
       tiledLineEditHeldCellsRef.current = null;
       applyTiledModelRef.current(() => live);
       tiled.holdCollect(false);
       lineMoveAutosaveRef.current.releaseReplacementHold?.();
       const gone = new Map<string, SpreadsheetCell | undefined>();
-      const back = typed ? heldCellsBeforeLineEdit(typed, shownEdit, current.name, gone) : null;
-      if (back?.size) tiledLineEditReplayRef.current = back;
-      // Typed into a line the refused edit inserted: handed back, not dropped.
+      const back = typed ? heldCellsBeforeLineEdit(typed, shownEdit, current.name, gone) : new Map<string, SpreadsheetCell | undefined>();
+      const entryOf = (key: string) => cellEntryOf(current.cells[key]);
+      placeGoneLineEditCells(gone, back, entryOf);
+      if (back.size) tiledLineEditReplayRef.current = back;
+      // Typed into a line the refused edit inserted, over a value: handed
+      // back, not dropped.
       if (gone.size) void setTypingAsideRef.current(current.id, gone);
+      if (entry) {
+        landLineEditEntryRef.current(current.id, entry.text,
+          lineEditEntryLanding(entry, shownEdit, (row, col) => entryOf(`${row}:${col}`), (key) => back.has(key)));
+      }
     };
   };
   const showTiledLineEditFirstRef = useRef(showTiledLineEditFirst);
@@ -27286,10 +27920,58 @@ function SpreadsheetWindow({
       importSwitchingRef.current = false;
     }
   }, [buildPersistedContent, referenceStyle, scheduleTiledFlush, setProgressiveImport, setTiledSaving, syncHistoryAvailability, viewOptions]);
-  takeWholeWorkbookRef.current = takeWholeWorkbook;
+  
+  // import holds is listed for the person, not left unseen in memory.
+  const importSwitchFailuresRef = useRef(0);
+  const [importSwitchStalled, setImportSwitchStalled] = useState(false);
+  takeWholeWorkbookRef.current = async () => {
+    const tried = Boolean(tiledRef.current && progressiveImportRef.current && !importSwitchingRef.current);
+    const taken = await takeWholeWorkbook();
+    if (taken) {
+      importSwitchFailuresRef.current = 0;
+      setImportSwitchStalled(false);
+    } else if (tried) {
+      importSwitchFailuresRef.current += 1;
+      if (importSwitchFailuresRef.current >= 3) setImportSwitchStalled(true);
+    }
+    return taken;
+  };
+  const inputOutside = Math.max(useInputOutsideDocument(windowId ?? null), importHeld.count);
+  // The save status and its words as the status bar has them, before what
+  // is held outside the workbook is said with them.
+  const saveStatusShown = autosave.hasConflict
+                  ? "conflict"
+                  : autosave.syncedToServer && autosave.saveStatus === "unsaved"
+                    ? "synced"
+                    // Edits held on this device because the workbook's rooms
+                    // cannot take them (lib/collab/room-unreachable).
+                    : autosave.notConnected
+                    ? "offline"
+                    : autosave.error && autosave.saveStatus === "unsaved"
+                      ? "error"
+                      : autosave.saveSlow
+                        ? "saving"
+                        : autosave.saveStatus;
+  const saveStatusLabelShown = !autosave.hasConflict && autosave.syncedToServer && autosave.saveStatus === "unsaved"
+                  ? t("pages.synced")
+                  : !autosave.hasConflict && autosave.notConnected
+                  ? t("pages.notConnectedKeptOnDevice")
+                  : !autosave.hasConflict && !(autosave.error && autosave.saveStatus === "unsaved") && autosave.saveSlow
+                    ? t("pages.savingSlow")
+                    : t(`pages.${autosave.saveStatus}` as "pages.saving");
+  // Listed while the import is failing or its switch keeps failing: what was
+  // typed and pasted, by cell, to read and to copy.
+  const importHeldShown = progressiveImport !== null && importHeld.count > 0 && (Boolean(progressiveImport.failed) || importSwitchStalled)
+    ? importHeldListing(importHeldTypingRef.current, importHeldPastesRef.current, (sheetId, row, col) => {
+      const held = liveSheetsRef.current.find((candidate) => candidate.id === sheetId);
+      const cell = `${columnLabel(col)}${row + 1}`;
+      return held && liveSheetsRef.current.length > 1 ? `${held.name}!${cell}` : cell;
+    })
+    : [];
   // While it loads: the manifest is asked every few seconds (asking it also
-  // has the server read the rest again when its read went away or failed).
-  // The page's "saved" news brings the new body sooner (handleLoadedPage).
+  // has the server read the rest again when its read went away or failed),
+  // and at once when the page's "saved" news comes (watchWholeRead): the
+  // page's own re-read (handleLoadedPage) does not always take that body.
   useEffect(() => {
     if (!progressiveImport || !tiledWorkbook) return;
     let stopped = false;
@@ -27310,8 +27992,8 @@ function SpreadsheetWindow({
         })
         .catch(() => {});
     };
-    const timer = setInterval(check, 4_000);
-    return () => { stopped = true; clearInterval(timer); controller.abort(); };
+    const stopWatching = watchWholeRead(() => tiledRef.current?.pageId ?? null, check);
+    return () => { stopped = true; stopWatching(); controller.abort(); };
   }, [progressiveImport, tiledWorkbook, setProgressiveImport]);
   const tiledLineEditRunningRef = useRef(false);
   // A line edit that did not happen says so until it is dismissed or tried
@@ -27320,6 +28002,124 @@ function SpreadsheetWindow({
   const [tiledLineEditBusy, setTiledLineEditBusy] = useState(false);
   /** The busy cover over a line edit already shown: 1 clear, 2 saying it waits. */
   const [tiledLineEditShown, setTiledLineEditShown] = useState<0 | 1 | 2>(0);
+  // Typed while the lines move on the server and the window does not show it
+  
+  // shows, is done or has failed, in the cell then selected (moved with its
+  // line, or where it was when nothing moved). Refused, the keys of those
+  // seconds went nowhere without a word. (lib/spreadsheet/line-edit-held-keys)
+  const [lineEditHeld, setLineEditHeld] = useState<{
+    entries: LineEditHeldEntry[];
+    at: { left: number; top: number; width: number; height: number } | null;
+  }>({ entries: [], at: null });
+  const lineEditHeldRef = useRef<LineEditHeldEntry[]>([]);
+  const lineEditHeldReplayingRef = useRef(false);
+  
+  // Undo held over an edit that then did not happen finds it unchanged.
+  const lineEditUndoBeforeRef = useRef<string | null>(null);
+  const tiledUndoStepKey = () => {
+    const step = tiledLineEditUndo(pageId);
+    return step ? `${step.revision}:${step.contentVersion}` : null;
+  };
+  const holdLineEditInput = (entry: LineEditHeldEntry, target: EventTarget | null) => {
+    const grid = gridWrapRef.current;
+    // A field of the window's own (the name box, the formula bar) keeps its keys out.
+    if (target instanceof Node && target !== rootRef.current && !grid?.contains(target)) return;
+    lineEditHeldRef.current = holdLineEditEntry(lineEditHeldRef.current, entry);
+    const entries = lineEditHeldRef.current;
+    setLineEditHeld((current) => {
+      if (current.at) return { entries, at: current.at };
+      const { row, col } = activeCellLiveRef.current;
+      const cell = spreadsheetCellEditorAt<HTMLElement>(grid, `${row}:${col}`);
+      const root = rootRef.current?.getBoundingClientRect();
+      const box = cell?.getBoundingClientRect();
+      return {
+        entries,
+        at: root && box ? { left: box.left - root.left, top: box.top - root.top, width: box.width, height: box.height } : null,
+      };
+    });
+  };
+  const holdKeyWhileLineEditRuns = (event: React.KeyboardEvent) => {
+    if (lineEditHeldReplayingRef.current) return;
+    const entry = lineEditHeldEntryOf(event.nativeEvent);
+    stopWhileLineEditRuns(event);
+    if (entry) holdLineEditInput(entry, event.target);
+  };
+  // A shown edit lets the grid be typed into, and refuses other commands; an
+  
+  // typed after it is held behind it (holdKeyWhileLineEditRuns, in order).
+  const holdCommandsWhileLineEditShows = (event: React.KeyboardEvent) => {
+    const entry = tiledLineEditBusy && !lineEditHeldReplayingRef.current ? lineEditHeldCommandOf(event.nativeEvent) : null;
+    stopCommandsWhileLineEditShows(event);
+    if (entry) holdLineEditInput(entry, event.target);
+  };
+  const holdPasteWhileLineEditRuns = (event: React.ClipboardEvent) => {
+    if (lineEditHeldReplayingRef.current) return;
+    stopWhileLineEditRuns(event);
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const html = event.clipboardData?.getData("text/html") ?? "";
+    if (text || html) holdLineEditInput({ kind: "paste", text, html }, event.target);
+  };
+  // The menu or the ribbon pressed for the edit had the keyboard: the cell
+  // takes it, so what is typed next is held for it (as an edit shown first does).
+  useEffect(() => {
+    if (!tiledLineEditBusy || tiledLineEditShown) return;
+    const focusCell = () => {
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && !gridWrapRef.current?.contains(focused) && !focused.closest('[role="menu"]')) return;
+      const { row, col } = activeCellLiveRef.current;
+      spreadsheetCellEditorAt<HTMLInputElement>(gridWrapRef.current, `${row}:${col}`)?.focus({ preventScroll: true });
+    };
+    focusCell();
+    const frame = requestAnimationFrame(focusCell);
+    return () => cancelAnimationFrame(frame);
+  }, [tiledLineEditBusy, tiledLineEditShown]);
+  useEffect(() => {
+    if (lineEditHeldReplayingRef.current) return;
+    if (!lineEditHeldMayGo(lineEditHeldRef.current, tiledLineEditBusy, tiledLineEditShown !== 0)) return;
+    const entries = lineEditHeldRef.current;
+    lineEditHeldRef.current = [];
+    lineEditHeldReplayingRef.current = true;
+    const frames = (count: number) => new Promise<void>((done) => {
+      const step = (left: number) => (left > 0 ? requestAnimationFrame(() => step(left - 1)) : done());
+      step(count);
+    });
+    // The cell selected once the lines have moved: the focused one, or the
+    // active cell's when the keyboard is elsewhere.
+    const target = () => {
+      const grid = gridWrapRef.current;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && grid?.contains(focused) && focused.matches('[data-testid="spreadsheet-cell"][data-cell]')) return focused;
+      const { row, col } = activeCellLiveRef.current;
+      return spreadsheetCellEditorAt<HTMLElement>(grid, `${row}:${col}`) ?? null;
+    };
+    
+    // that did not happen (refused, failed) has no step of it to take back,
+    // and the step before it is not what was pressed: it goes, said by the
+    // edit's own failure. One that starts a line edit of its own (the Undo of
+    // the insert) keeps what follows held until that edit is done.
+    let halted = false;
+    const runHeldCommand = (command: "undo" | "redo") => {
+      if (command === "undo") {
+        if (tiledUndoStepKey() === lineEditUndoBeforeRef.current) return true;
+        undoSheets();
+      } else {
+        redoSheets();
+      }
+      halted = tiledLineEditRunningRef.current;
+      return !halted;
+    };
+    void (async () => {
+      let entered = 0;
+      try {
+        await frames(3);
+        entered = await replayLineEditHeldEntries(entries, target, () => frames(2), runHeldCommand);
+      } finally {
+        lineEditHeldReplayingRef.current = false;
+        if (halted) lineEditHeldRef.current = [...entries.slice(entered), ...lineEditHeldRef.current];
+        setLineEditHeld({ entries: lineEditHeldRef.current, at: null });
+      }
+    })();
+  }, [tiledLineEditBusy, tiledLineEditShown, lineEditHeld, undoSheets, redoSheets, pageId]);
   // What was typed while the server made a shown line edit: a commit of its own
   // on the server's answer, so it is saved and can be undone like any other.
   const replayTypedHeldCells = () => {
@@ -27355,7 +28155,7 @@ function SpreadsheetWindow({
       inWindow?: () => "done" | "refused" | "none",
       /** Shows the edit in the window at once, for a workbook wholly here; the
        * answer takes it back. Null when it cannot be shown first. */
-      showFirst?: () => (() => void) | null,
+      showFirst?: () => ((leaveEntry?: boolean) => void) | null,
     ) => {
       if (tiledLineEditRunningRef.current) {
         showProtectNotice(t("spreadsheet.tiledWorkbook.lineEditWorking"));
@@ -27364,12 +28164,13 @@ function SpreadsheetWindow({
       // The server moves the lines of the whole workbook: once it is whole.
       if (importHoldsWorkbookRef.current()) return;
       tiledLineEditRunningRef.current = true;
+      lineEditUndoBeforeRef.current = tiledUndoStepKey();
       setTiledLineEditFailure(null);
       // The window takes no input until the edit is done or has failed; on
       // success it stays so until the page is read again.
       setTiledLineEditBusy(true);
       let reloading = false;
-      let takeBack: (() => void) | null = null;
+      let takeBack: ((leaveEntry?: boolean) => void) | null = null;
       let waitNotice: ReturnType<typeof setTimeout> | null = null;
       // A sheet the window cannot show the edit on first (read around the
       // screen): typing goes on while the server moves the lines, every cell
@@ -27434,7 +28235,7 @@ function SpreadsheetWindow({
       // Nothing waits to be saved: the edit shows in this very press, and keys
       // pressed from here on reach the cell. Secured first, it showed half a
       // second later, and what was typed in between was refused without a word
-      // (xlsx-rounds R137-X06, typed in 844 ms).
+      
       if (showFirst && tiledLineEditCleanRef.current()) {
         takeBack = showFirst();
         if (takeBack) {
@@ -27485,6 +28286,9 @@ function SpreadsheetWindow({
           const savedDraft = persistedPageDraftCustody(pageId);
           try {
             const step = await sendTiledLineEdit(pageId, { sheet: sheetId, axis, at, delta, base_content_version: version });
+            // This window's own edit: a poll answered since the server took it
+            
+            tiledRef.current?.noteOwnLineEdit(step.revision);
             rememberTiledLineEditUndo(pageId, step);
             keepTiledLineEditWindowInFront(pageId);
             retirePageDraftIfUnchanged(pageId, savedDraft);
@@ -27513,12 +28317,12 @@ function SpreadsheetWindow({
                 }
               }
               if (takeBack) {
-                takeBack();
+                takeBack(true);
                 takeBack = null;
                 // The edit runs on the sheet the window shows: once it is
                 // back. The window renders it when it can; run before, the
                 // edit read a workbook the window had not drawn yet, was
-                // refused without a word and the rows stayed (xlsx-rounds
+                
                 // BL-055: R512-X02 on a busy machine, no editor-command host).
                 await new Promise((settled) => setTimeout(settled, 50));
                 for (let frames = 0; frames < 300 && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) {
@@ -27567,14 +28371,40 @@ function SpreadsheetWindow({
               // the tiles' revision before the edit: a move the server kept or
               // took back since moves it on the way in. Reloaded with it in
               // memory, every one of those cells was gone.
-              if (takeBack) {
-                takeBack();
-                takeBack = null;
+              
+              // the reload to take: kept as this browser's copy first, and
+              // offered back by the check on opening. Reopened, then reloaded
+              // over, what was being typed went without a word.
+              const entries: Array<{ sheetId: string; text: string; landing: LineEditEntryLanding }> = [];
+              lineEditEntriesForReloadRef.current = entries;
+              try {
+                if (takeBack) {
+                  takeBack();
+                  takeBack = null;
+                }
+              } finally {
+                lineEditEntriesForReloadRef.current = null;
               }
               releaseTyped();
               const typed = tiledLineEditReplayRef.current;
               tiledLineEditReplayRef.current = null;
               failed(t("spreadsheet.tiledWorkbook.lineEditRefused"));
+              let entriesKept = true;
+              for (const entry of entries) {
+                const draft: SpreadsheetCellDraftCopy = { sheetId: entry.sheetId, row: entry.landing.row, col: entry.landing.col, text: entry.text, base: "" };
+                if (!(await keepEntryCopyRef.current(draft).catch(() => false))) entriesKept = false;
+              }
+              if (!entriesKept) {
+                // This browser could not keep it: not reloaded over it. The
+                // window stays as the server's refusal left it, the entry is
+                // opened again or offered beside the value, as when the page
+                // did not move, and the notice is said now.
+                takeTiledLineEditFailure(pageId);
+                reloading = false;
+                if (typed) tiledLineEditReplayRef.current = typed;
+                for (const entry of entries) landLineEditEntryRef.current(entry.sheetId, entry.text, entry.landing);
+                return;
+              }
               await reloadKeepingTypedRef.current(reload, typed ? [{ sheetId, cells: typed }] : [], tiledRef.current?.revision ?? null);
               return;
             }
@@ -27763,7 +28593,7 @@ function SpreadsheetWindow({
   editTiledLinesRef.current = editTiledLines;
   // The sheet a refused line edit was made on: the page read again opens on
   // the workbook's saved active sheet, and the person was elsewhere
-  // (xlsx-rounds R427-X86: a co-editor's refused row insert on "Unpivoted"
+  
   // came back on "About", its notice over a sheet it did not concern).
   const [tiledLineEditFailureSheet, setTiledLineEditFailureSheet] = useState<string | null>(null);
   useEffect(() => {
@@ -37001,6 +37831,7 @@ function SpreadsheetWindow({
             // about its alignment point, as Excel draws it (probe
             // lf13-xlsx-picshscale, TRIAGE 100b), as a slide's picture does.
             evenScaleShadowUnder
+            castByDrawing
             testId={`spreadsheet-page-layout-picture-effects-${object.id}`}
           >
             {pictureContent}
@@ -42952,21 +43783,29 @@ function SpreadsheetWindow({
         toast({ variant: "destructive", description: messages[plan.reason] });
         return null;
       }
-      let committed: SheetModel[];
-      if (plan.workbookChanged) committed = commitSheets(plan.sheets);
-      else {
-        const mappedCellMutation =
-          plan.plainCell && row === activeCell.row && col === activeCell.col
-            ? {
-                kind: "mapped-cell" as const,
-                key: `${row}:${col}`,
-                authority: sheetViewMappedCellAuthorityRef.current,
-              }
-            : undefined;
-        if (plan.plainCell) knownCellChangeRef.current = { before: sheet.cells, after: plan.sheet.cells, keys: [`${row}:${col}`] };
-        committed = replaceActiveSheet(plan.sheet, undefined, "content", mappedCellMutation);
+      let committed: SheetModel[] = sheets;
+      const typedCommit = entry?.typed ? { sheetId: sheet.id, row, col, value, held: false } : null;
+      typedCommitRef.current = typedCommit;
+      try {
+        if (plan.workbookChanged) committed = commitSheets(plan.sheets);
+        else {
+          const mappedCellMutation =
+            plan.plainCell && row === activeCell.row && col === activeCell.col
+              ? {
+                  kind: "mapped-cell" as const,
+                  key: `${row}:${col}`,
+                  authority: sheetViewMappedCellAuthorityRef.current,
+                }
+              : undefined;
+          if (plan.plainCell) knownCellChangeRef.current = { before: sheet.cells, after: plan.sheet.cells, keys: [`${row}:${col}`] };
+          committed = replaceActiveSheet(plan.sheet, undefined, "content", mappedCellMutation);
+        }
+      } finally {
+        if (typedCommitRef.current === typedCommit) typedCommitRef.current = null;
       }
-      if (committed === sheets) return null;
+      // Held by the import's gate: the entry is done with here (its editor
+      // closes, Enter moves on) and goes in once the workbook is whole.
+      if (committed === sheets) return typedCommit?.held ? sheets : null;
       setTableAutoCorrectOffer(
         plan.autoCorrect
           ? {
@@ -43000,6 +43839,153 @@ function SpreadsheetWindow({
       workbookThemePaletteId,
     ],
   );
+  
+  
+  // still being typed at, offered beside a value the cell has by then
+  
+  // browser's copy, offered when the workbook opens again.
+  const setCellValueForHeldRef = useRef(setCellValue);
+  setCellValueForHeldRef.current = setCellValue;
+  const moveForHeldRef = useRef(moveActiveCellForEntry);
+  moveForHeldRef.current = moveActiveCellForEntry;
+  useEffect(() => {
+    if (progressiveImport !== null || (importHeldTypingRef.current.length === 0 && importHeldPastesRef.current.length === 0)) return undefined;
+    let gone = false;
+    const frame = () => new Promise<void>((settled) => window.requestAnimationFrame(() => settled()));
+    const draftOf = (run: ImportHeldRun): SpreadsheetCellDraftCopy => importHeldRunDraft(run);
+    // Placed: in its cell, opened in it, or offered beside it with a copy of
+    // its own, so the copy made as it was held goes; anything else leaves
+    
+    const placed = (held: object, kind: "typing" | "pastes", result: "entered" | "offered" | "kept" | undefined) => {
+      const id = importHeldIdsRef.current.get(held);
+      if (id) heldEntriesRef.current.release(id, result !== "entered" && result !== "offered");
+      importHeldPlacingRef.current[kind] = Math.max(0, importHeldPlacingRef.current[kind] - 1);
+      reportImportHeldRef.current();
+    };
+    // Interrupted before all were placed: what is left is held again, with
+    // the copies made as it was held, and is put in the next time round. A
+    // window that has gone has said what has no copy as it went.
+    const leave = (runsLeft: ImportHeldRun[], pastesLeft: ImportHeldPaste[]) => {
+      importHeldTypingRef.current.unshift(...runsLeft);
+      importHeldPastesRef.current.unshift(...pastesLeft);
+      importHeldPlacingRef.current = { typing: 0, pastes: 0 };
+      if (!importHeldWindowGoneRef.current) noteImportHeldRef.current();
+    };
+    void (async () => {
+      await frame();
+      if (gone) return;
+      const runs = importHeldTypingRef.current.splice(0);
+      const pastes = importHeldPastesRef.current.splice(0);
+      importHeldKnownRef.current = new Set();
+      importHeldPlacingRef.current = { typing: runs.length, pastes: pastes.length };
+      reportImportHeldRef.current();
+      for (let index = 0; index < runs.length; index += 1) {
+        const run = runs[index];
+        if (!run) continue;
+        for (let frames = 0; frames < 300 && !gone && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) await frame();
+        if (gone) {
+          leave(runs.slice(index), pastes);
+          return;
+        }
+        // The sheet it was typed on is shown, and a tiled sheet's row read,
+        // before the cell is judged (importHeldRunNext): an entry is entered
+        // where it was typed or offered beside what the cell holds, not left
+        // open in an editor while the runs after it are entered.
+        let next: ReturnType<typeof importHeldRunNext> = "restore";
+        for (let step = 0; step < 4 && !gone; step += 1) {
+          const model = liveSheetsRef.current[liveActiveSheetIndexRef.current];
+          const tiled = tiledRef.current;
+          const isTiled = Boolean(tiled?.isTiledSheet(run.sheetId));
+          const onSheet = model?.id === run.sheetId;
+          next = importHeldRunNext(run, index === runs.length - 1, {
+            activeSheetId: model?.id ?? null,
+            sheetExists: liveSheetsRef.current.some((candidate) => candidate.id === run.sheetId),
+            active: model ? { sheetId: model.id, row: activeCellLiveRef.current.row, col: activeCellLiveRef.current.col } : null,
+            tiled: isTiled,
+            rowRead: !isTiled || Boolean(tiled?.rowsRead(run.sheetId, run.row, run.row)),
+            cell: onSheet ? cellEntryOf(model.cells[`${run.row}:${run.col}`]) : "",
+            editable: onSheet && isCellEditableRef.current(model, run.row, run.col),
+          });
+          if (next === "switch-sheet") {
+            writeActiveSheetIndex(liveSheetsRef.current.findIndex((candidate) => candidate.id === run.sheetId));
+            for (let frames = 0; frames < 300 && !gone && cellDraftReopenRef.current.sheetId !== run.sheetId; frames += 1) await frame();
+            for (let frames = 0; frames < 300 && !gone && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) await frame();
+          } else if (next === "read-rows") {
+            void tiled?.readRows(run.sheetId, run.row, run.row).catch(() => undefined);
+            for (let frames = 0; frames < 300 && !gone && !tiled?.rowsRead(run.sheetId, run.row, run.row); frames += 1) await frame();
+            for (let frames = 0; frames < 300 && !gone && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) await frame();
+          } else break;
+        }
+        if (gone) {
+          leave(runs.slice(index), pastes);
+          return;
+        }
+        // The sheet was not shown, or its row not read, in time: the run
+        // takes the reopening's way (its cell's editor) -- said, so a case
+        
+        if (next === "switch-sheet" || next === "read-rows") {
+          reportClientError(
+            { name: "SpreadsheetImportHeldRunTimeout", message: next === "switch-sheet" ? "import_held_run_switch_timeout" : "import_held_run_read_timeout" },
+            { source: "window", windowType: "spreadsheet" },
+          );
+        }
+        if (next === "enter" && setCellValueForHeldRef.current(run.row, run.col, run.text, { typed: true }) !== null) {
+          placed(run, "typing", "entered");
+          await frame();
+          continue;
+        }
+        placed(run, "typing", await restoreCellDraftRef.current?.(draftOf(run), run.text));
+      }
+      // What was pasted, after what was typed, in the order it was pasted.
+      for (let index = 0; index < pastes.length; index += 1) {
+        const paste = pastes[index];
+        if (!paste) continue;
+        for (let frames = 0; frames < 300 && !gone && renderedSheetsRef.current !== liveSheetsRef.current; frames += 1) await frame();
+        if (gone) {
+          leave([], pastes.slice(index));
+          return;
+        }
+        placed(paste, "pastes", await restoreCellDraftRef.current?.(importHeldPasteDraft(paste), paste.text));
+      }
+    })();
+    return () => { gone = true; };
+  }, [progressiveImport]);
+  // ...and what the import never finished taking is kept the same way.
+  
+  // not be written is said with what it holds, not let go unseen.
+  useEffect(() => {
+    importHeldWindowGoneRef.current = false;
+    return () => {
+      importHeldWindowGoneRef.current = true;
+      reportImportHeldRef.current(true);
+      if (heldEntriesRef.current.size() > 0) sayHeldEntriesUnkeptRef.current();
+    };
+  }, []);
+
+  // The window's close prompt (components/notebook/InputOutsideDocumentCloseDialog)
+  
+  // sources list their entries by cell, offer no insert -- nothing goes into
+  // the workbook before the import is done; it goes back to its cell by
+  // itself -- and answer "kept on this device" from the entries' copies: asked
+  // now, it keeps what has no written copy yet within the call and starts the
+  // writes, so the prompt's second ask (on "Close anyway") sees them written.
+  const importHeldActionsTRef = useRef(t);
+  importHeldActionsTRef.current = t;
+  useEffect(() => {
+    if (!windowId) return undefined;
+    return registerImportHeldCloseActions(windowId, {
+      typing: () => importHeldTypingRef.current,
+      pastes: () => importHeldPastesRef.current,
+      cellName: (sheetId, row, col) => {
+        const sheets = liveSheetsRef.current;
+        const held = sheets.find((candidate) => candidate.id === sheetId);
+        const cell = `${columnLabel(col)}${row + 1}`;
+        return held && sheets.length > 1 ? `${held.name}!${cell}` : cell;
+      },
+      say: (key) => importHeldActionsTRef.current(key),
+      keptOnDevice: () => heldEntriesRef.current.keptOnDevice(),
+    });
+  }, [windowId]);
 
   // Page Layout's cell editor is a plain controlled input: the entry stays a
   // draft while it is typed ("0." is not yet 0) and is committed as an entry
@@ -43164,6 +44150,47 @@ function SpreadsheetWindow({
   // The render that is current when a stale one has to hand an entry over.
   useLayoutEffect(() => { commitPlainCellDraftExitRef.current = commitPlainCellDraftExit; });
 
+  
+  // committed as Enter commits it, but nothing that would ask (AutoComplete,
+  // an alert) and the selection stays. An entry the cell's data validation
+  // refuses, or that this render cannot write, is not committed; the
+  // workbook's copy keeps it and offers it back on the next opening.
+  const commitEntryOnClose = () => {
+    if (!editingCell || editingCell.sheetId !== sheet.id || autosave.readOnly || !editorMountedRef.current ||
+        !dataDialogWriteAllowedRef.current) return;
+    const { row, col } = editingCell;
+    const key = `${row}:${col}`;
+    const identity = `${pageId}:${cellDraftLoadEpochRef.current}:${sheet.id}:${key}`;
+    if (cellLiveEdit.openIdentity() !== identity) return;
+    const text = cellLiveEdit.read(identity, CELL_DRAFT_COPY_READER);
+    if (text === null) return;
+    const base = editStartRef.current?.key === key ? editStartRef.current.value : cellEntryOf(sheet.cells[key]);
+    if (text === base || !isEditableCell(row, col) || liveSheetsRef.current !== sheets ||
+        liveActiveSheetIndexRef.current !== activeSheetIndex) return;
+    const typed = formulaFromInput(text, row, col);
+    const value = typed.trimStart().startsWith("=") ? typed : applyAutoCorrect(typed, currentAutoCorrectEntries());
+    const rule = ruleForCell(validations, row, col);
+    if (rule) {
+      const result = validateValue(rule, value, validationContextAt(row, col));
+      if (!result.ok && (result.failure === "resolver-unavailable" || rule.showErrorMessage !== false)) {
+        closingInvalidDraftRef.current = identity;
+        noteCellDraftCopy();
+        return;
+      }
+    }
+    const previousCell = sheet.cells[key];
+    const richRuns = takeSpreadsheetRichDraftRuns(`${sheet.id}:${row}:${col}`, value);
+    const editedRuns = richRuns ??
+      (editingCell.mode === "edit" && previousCell?.runs && !value.trim().startsWith("=")
+        ? runsForEditedText(previousCell.runs, value)
+        : undefined);
+    const committed = setCellValue(row, col, value, { typed: true, ...(editedRuns ? { editedRuns } : {}) });
+    if (!committed) return;
+    editStartRef.current = { key, value: committed[activeSheetIndex]?.cells[key]?.value ?? value };
+    setEditingCell((current) => current?.sheetId === sheet.id && current.row === row && current.col === col ? null : current);
+  };
+  useLayoutEffect(() => { commitEntryOnCloseRef.current = commitEntryOnClose; });
+
   const retainedValidatedDraft = (row: number, col: number) => {
     const id = `${sheet.id}:${row}:${col}`;
     const retained = retainedValidatedDraftsRef.current.get(id);
@@ -43197,7 +44224,7 @@ function SpreadsheetWindow({
         }
       });
       const read = (sheets: SheetModel[], known: ReadonlyMap<string, EngineValue>) => deriveCalculationPivots(sheets.map(candidateSheet => ({ sheet: candidateSheet,
-        input: buildWorkbookSheetInput(candidateSheet, { withFilterHiddenRows: true }) })) as unknown as BackgroundCalculationHostBinding[], known)?.id ?? null;
+        input: buildWorkbookSheetInput(candidateSheet, { withFilterHiddenRows: true, gdiDigits: pageGdiDigits }) })) as unknown as BackgroundCalculationHostBinding[], known)?.id ?? null;
       return { pivots: deriveCalculationPivots(formulaSource.bindings, values), changed: read(live, values) !== read(candidate, unknown) };
     },
     source: () => ({ sheets: liveSheetsRef.current, activeIndex: liveActiveSheetIndexRef.current, actorId: reviewCommentActorId }),
@@ -43356,7 +44383,7 @@ function SpreadsheetWindow({
             if (!authority) return "rejected";
             const token: WorksheetCalculationToken = { pageId: authority.pageId, loadEpoch: authority.loadEpoch,
               generation: authority.generation, workbookRevision: authority.workbookRevision, topologyRevision: authority.topologyRevision, targetSheetId: null };
-            const inputs = plan.sheets.map(candidate => buildWorkbookSheetInput(candidate, { withFilterHiddenRows: true }));
+            const inputs = plan.sheets.map(candidate => buildWorkbookSheetInput(candidate, { withFilterHiddenRows: true, gdiDigits: pageGdiDigits }));
             const host = new BackgroundCalculationHost();
             const prepared = host.reset(token, plan.sheets.map((candidate, index) => ({ sheet: candidate, input: inputs[index],
               rawSemanticsKey: calculationRawSemanticsKey(candidate), resolverContext: { options: inputs[index].options, serialized: backgroundInputContexts.get(inputs[index]) ?? {} } })),
@@ -43954,7 +44981,7 @@ function SpreadsheetWindow({
         shiftFormula,
         isLocked: (row, col) => !isEditableCell(row, col),
         writeEntry: (cells, row, col, value) =>
-          writeSpreadsheetEntryInto(cells, row, col, value, locale),
+          writeSpreadsheetEntryInto(cells, row, col, value, locale, undefined, false, false, sheet as never),
         mergeCells: (cells, span) => mergedCellMap([span], cells),
         newObjectId: () => crypto.randomUUID(),
       });
@@ -45474,6 +46501,7 @@ function SpreadsheetWindow({
     runFlashFill,
     runPasteOptionsChoice,
   } = useSpreadsheetClipboardPaste({
+    pasteUnderwayRef,
     writeOpenEntryTextRef,
     activeCell,
     calculationPendingRef,
@@ -45547,6 +46575,7 @@ function SpreadsheetWindow({
     validations,
     workbookDateSystemRef,
   });
+  handleCellPasteForHeldRef.current = handleCellPaste;
   const choosePasteOption = (choice: PasteOptionsChoice) => {
     const offer = pasteOptionsOffer;
     if (!offer || choice === offer.choice) return;
@@ -46705,7 +47734,10 @@ function SpreadsheetWindow({
 
   const coveredCellKeys = useMemo(() => {
     // Model merges and imported per-cell spans share the same covered set.
-    const covered = coveredCells(mergeSpans);
+    // The cells drawn as covered are those a held span reaches (see
+    // heldCoveredCells): a row past the cut of a merge that runs to the
+    // sheet's edge keeps a cell in every column.
+    const covered = heldCoveredCells(mergeSpans);
     for (const { row, column, rowSpan, colSpan } of cellIndex.spans) {
       for (let rowOffset = 0; rowOffset < rowSpan; rowOffset += 1) {
         for (let colOffset = 0; colOffset < colSpan; colOffset += 1) {
@@ -46887,15 +47919,16 @@ function SpreadsheetWindow({
   useEffect(() => () => { copilotValuesCacheRef.current?.clear(); copilotValuesCacheRef.current = null; }, []);
   const copilotValues = useMemo<CopilotWorkbookValues | undefined>(() => {
     // The view keys the cache: a new view plans the preview again.
-    void copilotValuesRevision; void pivotCollapsed; void pivotOutputLabels;
+    void copilotValuesRevision; void pivotCollapsed; void pivotOutputLabels; void pageGdiDigits;
     return (content) => (copilotValuesCacheRef.current ??= new WorkbookValuesCache({
-      fetch: (source) => fetchCopilotWorkbookResults(source, { labels: pivotOutputLabelsRef.current, collapsed: pivotCollapsedRef.current }),
+      fetch: (source) => fetchCopilotWorkbookResults(source, { labels: pivotOutputLabelsRef.current, collapsed: pivotCollapsedRef.current, gdiDigits: pageGdiDigitsRef.current }),
       // A collapse or a language change lays the reports out anew.
-      viewKey: () => pivotViewKey(pivotOutputLabelsRef.current, pivotCollapsedRef.current),
+      // The page's reading of its columns is part of the view: CELL("width") reads it.
+      viewKey: () => `${pivotViewKey(pivotOutputLabelsRef.current, pivotCollapsedRef.current)}|${pageGdiDigitsRef.current ? "gdi" : ""}`,
       retryAfterMs: 15_000,
       onSettled: () => setCopilotValuesRevision((revision) => revision + 1),
     })).lookup(content);
-  }, [copilotValuesRevision, pivotCollapsed, pivotOutputLabels]);
+  }, [copilotValuesRevision, pivotCollapsed, pivotOutputLabels, pageGdiDigits]);
   const copilotValuesPending = useCallback(() => {
     void copilotValuesRevision;
     return copilotValuesCacheRef.current?.pending === true;
@@ -47378,7 +48411,8 @@ function SpreadsheetWindow({
     
     // (Copy as Picture's drawing, unsaved edits included) -- never the cells' bare values.
     holdsUnsavedChanges: () =>
-      Boolean(autosave.isDirty || autosave.isSaving || sourceAutosave.isDirty || autosave.hasConflict),
+      
+      Boolean(autosave.isDirty || autosave.isSaving || sourceAutosave.isDirty || autosave.hasConflict) || inputOutsideDocument(windowId) > 0,
     rangePicture: (sheetId, rect, scale) => {
       if (sheetId !== sheet.id || autosave.loading) return null;
       const area = (rect.r2 - rect.r1 + 1) * (rect.c2 - rect.c1 + 1);
@@ -47466,6 +48500,7 @@ function SpreadsheetWindow({
         ...(workbookDateSystemRef.current ? { dateSystem: workbookDateSystemRef.current } : {}),
         ...(workbookStructureProtection ? { workbookStructureProtection: workbookStructureProtection as unknown as LiveContent } : {}),
         imported: spreadsheetNativeWriteRoute === "patchback",
+        gdiDigits: pageGdiDigits,
         partialSheetIds: sheets
           .filter((candidate) => candidate.sheetPending || (tiled?.isTiledSheet(candidate.id) && !tiled.isWhollyResident(candidate.id)))
           .map((candidate) => candidate.id),
@@ -55500,7 +56535,7 @@ function SpreadsheetWindow({
           // The rules the dialogs edit are read through the sheet's used rows
           // (the loader clamps them for the grid to draw); one they leave
           // where it was keeps the areas the page read, a whole column to the
-          // grid's last row (xlsx-rounds R316-X13: a new rule cut the file's
+          
           // A5:AK1048576 to A5:AK80). The extent above grows only for the
           // rules as edited.
           nextSheet.conditionalFormats = rulesKeepingStoredAreas(
@@ -56504,7 +57539,7 @@ function SpreadsheetWindow({
       // keeps its address). Another cell's entry focused here became the
       // active cell -- not the nearest shown one but the nearest with an
       // entry, a canvas row drawing none: R512-X02's A31 went to A11, twenty
-      // rows up, 0.3 s after Delete Sheet Rows (xlsx-rounds BL-037).
+      
     });
   };
   returnFocusToActiveCellRef.current = returnFocusToActiveCell;
@@ -58706,15 +59741,11 @@ function SpreadsheetWindow({
   });
   // A sheet reached from the keyboard opens on A1 as its tab opens it; the
   // keys that follow must land in that A1, not in the old sheet's cell input.
-  const focusFirstCellAfterSheetSwitch = () =>
-    scheduleRaf(() => {
-      const input = gridWrapRef.current?.querySelector<HTMLInputElement>(
-        '[data-testid="spreadsheet-cell"][data-cell="0:0"]',
-      );
-      if (input && document.activeElement !== input) {
-        input.focus({ preventScroll: true });
-      }
-    });
+  
+  const focusFirstCellAfterSheetSwitch = () => {
+    focusGridAfterSheetSwitchRef.current = true;
+    setSheetSwitchFocusNonce((n) => n + 1);
+  };
   // Ctrl+PageDown / Ctrl+PageUp: the next (previous) visible sheet; nothing
   // past the last (first) one.
   const activateAdjacentSheet = (direction: 1 | -1): boolean => {
@@ -61365,11 +62396,11 @@ function SpreadsheetWindow({
       })();
       if (office) {
         return fittedCellNumberText(value, formatted, general, office.available, cell?.style, workbookFontAssets.aliases,
-          effective, nativeGrid?.digitWidth, office.measure, office.hashRoom, office.key);
+          effective, numberFitGrid, office.measure, office.hashRoom, office.key);
       }
       return fittedCellNumberText(value, formatted, general,
         Math.max(0, room - numberFitMarginPx - iconRoom),
-        cell?.style, workbookFontAssets.aliases, effective, nativeGrid?.digitWidth, drawn);
+        cell?.style, workbookFontAssets.aliases, effective, numberFitGrid, drawn);
     })();
     // Drawn with the viewer's decimal and thousands separators, as the grid
     // draws it; the fit reads the code's own text.
@@ -63855,10 +64886,10 @@ function SpreadsheetWindow({
       // (lib/native-drag-guard, shared by every editor body).
       onDragStartCapture={refuseStrayNativeDrag}
       onDoubleClickCapture={previewSurface ? stopPreviewSurfaceEvent : undefined}
-      onKeyDownCapture={tiledLineEditShown ? stopCommandsWhileLineEditShows : tiledLineEditBusy ? stopWhileLineEditRuns : previewSurface ? stopPreviewSurfaceEntry : undefined}
+      onKeyDownCapture={tiledLineEditBusy && (!tiledLineEditShown || lineEditHeld.entries.length > 0) ? holdKeyWhileLineEditRuns : tiledLineEditShown ? holdCommandsWhileLineEditShows : previewSurface ? stopPreviewSurfaceEntry : undefined}
       onPointerDownCapture={tiledLineEditShown ? stopOutsideGridWhileLineEditShows : undefined}
       onBeforeInputCapture={tiledLineEditBusy && !tiledLineEditShown ? stopWhileLineEditRuns : undefined}
-      onPasteCapture={tiledLineEditBusy ? stopWhileLineEditRuns : undefined}
+      onPasteCapture={tiledLineEditBusy ? holdPasteWhileLineEditRuns : undefined}
       onCutCapture={tiledLineEditBusy ? stopWhileLineEditRuns : undefined}
       onDropCapture={tiledLineEditBusy ? stopWhileLineEditRuns : undefined}
       aria-busy={tiledLineEditBusy || undefined}
@@ -63949,6 +64980,34 @@ function SpreadsheetWindow({
       /> : null}
       {/* IMAGE pictures from a host the member has not allowed: ask. */}
       <SpreadsheetWebImageHostConsent />
+      {importHeldShown.length > 0 ? (
+        <WindowNotice
+          title={t("spreadsheet.progressiveImport.heldList.title")}
+          label={t("spreadsheet.progressiveImport.heldList.title")}
+          description={t("spreadsheet.progressiveImport.heldList.body", { count: importHeldShown.length })}
+          scopeKey={`${pageId}:import-held`}
+          autoOpen
+          passive
+          testId="spreadsheet-import-held-notice"
+        >
+          <ul data-testid="spreadsheet-import-held-list" className={windowNoticeStyles.list}>
+            {importHeldShown.map((entry, index) => (
+              <li key={`${entry.cell}:${index}`} data-testid="spreadsheet-import-held-entry" className={windowNoticeStyles.issue}>
+                <h3>{entry.cell}</h3>
+                <p style={{ userSelect: "text", whiteSpace: "pre-wrap" }}>{entry.text}</p>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className={windowNoticeStyles.action}
+            data-testid="spreadsheet-import-held-copy"
+            onClick={() => {
+              const text = importHeldListingText(importHeldShown);
+              void (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard")))
+                .then(() => toast({ title: t("spreadsheet.progressiveImport.heldList.copied") }))
+                .catch(() => toast({ title: t("spreadsheet.progressiveImport.heldList.title"), description: text }));
+            }}>{t("spreadsheet.progressiveImport.heldList.copy")}</button>
+        </WindowNotice>
+      ) : null}
       {keptWorkbookDifferences.length > 0 ? (
         <WindowNotice
           title={t("pages.recoveredCopy.title")}
@@ -64850,6 +65909,7 @@ function SpreadsheetWindow({
         readOnly={autosave.readOnly}
         serverVersion={autosave.page?.content_version ?? 0}
         applyRecoveredContent={applyRecoveredContent}
+        onRestoreCellDraft={restoreCellDraft}
         t={t}
       />
       <ImportedEditableStatusBar
@@ -66239,26 +67299,14 @@ function SpreadsheetWindow({
                 // workbook whose last save failed, read as such.
                 // A save the server is slow to finish reads as saving, not
                 // as a held or failed one.
-                status: autosave.hasConflict
-                  ? "conflict"
-                  : autosave.syncedToServer && autosave.saveStatus === "unsaved"
-                    ? "synced"
-                    // Edits held on this device because the workbook's rooms
-                    // cannot take them (lib/collab/room-unreachable).
-                    : autosave.notConnected
-                    ? "offline"
-                    : autosave.error && autosave.saveStatus === "unsaved"
-                      ? "error"
-                      : autosave.saveSlow
-                        ? "saving"
-                        : autosave.saveStatus,
-                statusLabel: !autosave.hasConflict && autosave.syncedToServer && autosave.saveStatus === "unsaved"
-                  ? t("pages.synced")
-                  : !autosave.hasConflict && autosave.notConnected
-                  ? t("pages.notConnectedKeptOnDevice")
-                  : !autosave.hasConflict && !(autosave.error && autosave.saveStatus === "unsaved") && autosave.saveSlow
-                    ? t("pages.savingSlow")
-                    : t(`pages.${autosave.saveStatus}` as "pages.saving"),
+                // Input held outside the workbook (what the import holds,
+                
+                // and every other status (not connected, a slow save, saving,
+                // a conflict, a failed save) keeps its words with the count
+                // beside them.
+                status: saveStatusHoldingInput(saveStatusShown, inputOutside),
+                statusLabel: statusLabelHoldingInput(saveStatusLabelShown, saveStatusShown === "saved",
+                  inputOutside > 0 ? t("pages.inputOutsideDocument", { count: inputOutside }) : null),
                 actionLabel: t("pages.save"), autosave: officeAutosaveLabels(t), onSave: saveNow,
                 disabled: Boolean(embeddedWorkbook?.saveDisabledReason) || autosave.loading || autosave.readOnly || autosave.saveStatus === "saving",
                 disabledReason: embeddedWorkbook?.saveDisabledReason ?? (autosave.readOnly ? readOnlyReasonText : undefined),
@@ -72389,6 +73437,33 @@ function SpreadsheetWindow({
           >
             {t("spreadsheet.tiledWorkbook.lineEditWorking")}
           </div>
+          {lineEditHeld.entries.some((entry) => entry.kind !== "command") ? (
+            
+            // is said in the status bar instead.
+            <div
+              data-testid="spreadsheet-line-edit-held-keys"
+              aria-label={t("spreadsheet.tiledWorkbook.lineEditWorking")}
+              style={{
+                position: "absolute",
+                left: lineEditHeld.at?.left ?? "50%",
+                top: lineEditHeld.at?.top ?? 96,
+                minWidth: lineEditHeld.at?.width ?? 120,
+                height: lineEditHeld.at?.height ?? 22,
+                boxSizing: "border-box",
+                padding: "0 4px",
+                display: "flex",
+                alignItems: "center",
+                fontSize: 12,
+                whiteSpace: "pre",
+                color: "var(--text, #111827)",
+                background: "var(--surface, #ffffff)",
+                outline: "2px dashed var(--accent, #217346)",
+                opacity: 0.85,
+              }}
+            >
+              {lineEditHeldPreview(lineEditHeld.entries)}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {tiledLineEditFailure ? (
@@ -73072,6 +74147,30 @@ function SpreadsheetWindow({
                           ) {
                             event.preventDefault();
                             setTabMenuIndex(index);
+                            return;
+                          }
+                          
+                          // holds the keyboard goes to the active cell; with
+                          // no cell drawn it is refused out loud, never lost.
+                          if (isSpreadsheetImeKeydown(event.nativeEvent)) return;
+                          const typed = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
+                          const pasted = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
+                          if (!typed && !pasted) return;
+                          const at = activeCellLiveRef.current;
+                          const cell = spreadsheetCellEditorAt<HTMLInputElement>(rootRef.current, `${at.row}:${at.col}`);
+                          if (!cell) {
+                            event.preventDefault();
+                            showProtectNotice(t("spreadsheet.sheetLoadingOpensSoon"));
+                            return;
+                          }
+                          // The keyboard moves before the browser inserts
+                          // the character (or fires the paste), so both land
+                          // in the cell; the cell's own key rules (a locked
+                          // cell, a ready entry) hear the key first and may
+                          // still refuse it.
+                          cell.focus({ preventScroll: true });
+                          if (typed && !cell.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, code: event.nativeEvent.code, shiftKey: event.shiftKey, bubbles: true, cancelable: true }))) {
+                            event.preventDefault();
                           }
                         }}
                         onDoubleClick={() => {
@@ -73662,6 +74761,10 @@ function SpreadsheetWindow({
               gridPageKeyRef.current(event, activeCellLiveRef.current);
               return;
             }
+            if (
+              event.target === gridCanvasTableRef.current && gridCanvasTableRef.current &&
+              handSpreadsheetTableKey(event, gridCanvasTableRef.current, activeCellLiveRef.current, () => showProtectNotice(t("pages.typingNotReceivedRetype")))
+            ) return;
             if (
               !splitActive ||
               event.key !== "F6" ||
@@ -74336,6 +75439,11 @@ function SpreadsheetWindow({
               // rendered count. Cell aria-rowindex/colindex (below) stay A1-aligned.
               role="grid"
               tabIndex={-1}
+              // A press on a gridline or a ghost cell is its cell's (spreadsheetGridBareHandlers).
+              onPointerDown={spreadsheetGridBareHandlers.pointerDown}
+              onClick={spreadsheetGridBareHandlers.click}
+              onDoubleClick={spreadsheetGridBareHandlers.doubleClick}
+              onContextMenu={spreadsheetGridBareHandlers.contextMenu}
               aria-label={t("spreadsheet.gridLabel")}
               aria-rowcount={gridAriaRowCount(gridRowCount)}
               aria-colcount={gridAriaColCount(gridColumnCount)}
@@ -75575,7 +76683,7 @@ function SpreadsheetWindow({
                                 cell?.style,
                                 workbookFontAssets.aliases,
                                 baseCellStyle,
-                                nativeGrid?.digitWidth,
+                                numberFitGrid,
                               );
                         // A number that needs more than the inset leaves
                         // narrows it, on its open side first (the left of a
@@ -76473,10 +77581,6 @@ function SpreadsheetWindow({
                                 }
                               : {})}
                             style={cellElementStyle}
-                            // A ghost cell's press, click and double click
-                            // mount its editor and go to it (never a link's
-                            // cell, whose handlers are above).
-                            {...(ghostCell ? { onPointerDown: ghostCellPointerDown, onClick: ghostCellClick, onDoubleClick: ghostCellDoubleClick } : {})}
                           >
                             {autoFilterArrow && worksheetAutoFilterArrows ? (
                               <button
@@ -77122,7 +78226,7 @@ function SpreadsheetWindow({
                                       cell?.style,
                                       workbookFontAssets.aliases,
                                       { ...baseCellStyle, ...pivotOutputStyle },
-                                      nativeGrid?.digitWidth,
+                                      numberFitGrid,
                                     );
                               // The value's layout operators, as an ordinary
                               // cell draws them: an Accounting `* ` fill puts
@@ -79793,6 +80897,7 @@ function SpreadsheetWindow({
                         // Excel scales an even outer shadow about its alignment
                         // point (lf13-xlsx-picshscale, TRIAGE 100b).
                         evenScaleShadowUnder
+                        castByDrawing
                         testId={`spreadsheet-picture-effects-${object.id}`}
                       >
                       {(spreadsheetPictureStyleShown(object) ?? null) &&
@@ -81823,6 +82928,7 @@ function SpreadsheetWindow({
         />
       ) : null}
       {(previewSurface && !chromeLocked) || embeddedWorkbook?.presentation === "grid" || embeddedWorkbook?.presentation === "print" ? null : renderSpreadsheetStatusBar({
+        lineEditCommandHeld: lineEditHeldHasCommand(lineEditHeld.entries),
         activeCell,
         chromeReveal,
         activeCellDisplayLabel,

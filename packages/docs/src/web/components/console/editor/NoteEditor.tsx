@@ -22,7 +22,7 @@ import { documentLiveSurface, useDocumentLiveTransforms } from "@mrnote/core/web
 import { publishDocumentFieldIdentity } from "./native-document/documentFieldExtension";
 import { OfficeSemanticIcon } from "@mrnote/core/web/components/office-ribbon/icons/OfficeSemanticIcon.tsx";
 import { officeAutosaveEnabled, officeAutosaveLabels } from "@mrnote/core/web/lib/office-autosave-preference.ts";
-import { DocumentDisplayFontRepair } from "./native-document/DocumentDisplayFontRepair";
+import { DocumentDisplayFontRepair, DocumentDisplayFontRetryNotice } from "./native-document/DocumentDisplayFontRepair";
 import { editorViewDom } from "@mrnote/core/web/components/console/editor/native-document/editorViewDom.ts";
 import { PAGE_LEDGER_BACKGROUND_ATTR, PAGE_LEDGER_DEFERRED_ATTR } from "@mrnote/core/web/components/console/editor/native-document/documentLayoutStatus.ts";
 import { useDocumentDisplayFonts, useHandedDocumentDisplayFonts } from "./native-document/useDocumentDisplayFonts";
@@ -84,6 +84,7 @@ import {
   useAutosavedPageDocument,
   type PageDocumentDraft,
   type PageSaveStatus,
+  type RereadLanding,
   type AutosavedPageLoadSource,
   type PageCausalUpgradeHolder,
 } from "@mrnote/core/web/hooks/useAutosavedPageDocument.ts";
@@ -109,14 +110,14 @@ import { toast } from "@mrnote/core/web/hooks/use-toast.ts";
 import { INK_TAKEN_BY_ROOM_EVENT } from "./native-document/inkLossWatch";
 import { registerInkErasureAwareness } from "@mrnote/core/web/lib/collab/ink-erasure-journal.ts";
 import { useChangedState } from "@mrnote/core/web/hooks/useChangedState.ts";
-import { useSaveElapsed } from "@mrnote/core/web/hooks/useSaveElapsed.ts";
+import { formatSaveElapsed, useSaveElapsed } from "@mrnote/core/web/hooks/useSaveElapsed.ts";
 import { parse as parseMarkdown } from "@mrnote/core/web/lib/markdown/index.ts";
 import {
   canCompileFileAsEditableDocument,
   isComplexImportTooLarge,
 } from "@mrnote/core/web/lib/document-import/editableDocumentFile.ts";
 import { isOfficeImportConnectionRequired } from "../../../lib/document-import/officeImportProjectionClient";
-import { previewHandOverPending } from "../../../lib/document-import/preview-edits";
+import { notePreviewCaretUnplaced, previewCaretUnplaced, previewHandOverPending } from "../../../lib/document-import/preview-edits";
 import type {
   DocxRootImportPlan,
   DocxRootImportSource,
@@ -158,10 +159,12 @@ import { EditorLoadingState } from "@mrnote/core/web/components/ui/editor-loadin
 import { LocalFilePreviewContext, useImportPreviewAbove, useLocalFilePreviewInScope } from "@mrnote/core/web/components/ui/local-file-preview-context.ts";
 import ImportPreviewStay from "@mrnote/core/web/components/notebook/ImportPreviewStay.tsx";
 import { PAGE_HYDRATED_ATTRIBUTE } from "../../../lib/document-import/page-hydrated";
+import { statusLabelWithInputOutside, useInputOutsideDocument } from "@mrnote/core/web/lib/input-outside-document.ts";
 import { usePreviewEditsRecovery } from "../../../lib/document-import/preview-edits-recovery";
 import { importEditableFirstPagesEnabled } from "@mrnote/core/web/lib/document-import/editable-first-pages.ts";
 import BacklinksPanel from "@mrnote/core/web/components/console/editor/BacklinksPanel.tsx";
 import CommentsPanel from "@mrnote/core/web/components/console/editor/CommentsPanel.tsx";
+import DocumentNewCommentLayer, { createNewCommentLayerStore, newCommentLayerStoreFor } from "@mrnote/core/web/components/console/editor/DocumentNewCommentLayer.tsx";
 import DocumentOutlinePanel from "./DocumentOutlinePanel";
 import {
   OPEN_AI_REVIEW_EVENT,
@@ -284,8 +287,12 @@ import { createNativeDocumentCommandBus } from "./native-document/commandBus";
 import { DocumentWorkbookPersistenceContext } from "./extensions/DocumentWorkbookPersistence";
 import { selectionNearInlineContent } from "@mrnote/core/web/components/console/editor/native-document/safeTextSelection.ts";
 import { documentCaretPlaceFrom, documentCaretPosition, documentCaretTopBlock, documentHandoverPlace, type DocumentCaretPlace } from "./native-document/documentCaretPlace";
+import { useRefusedDocumentEdits } from "@mrnote/core/web/components/console/editor/useRefusedDocumentEdits.ts";
+import { refusedEditsText } from "@mrnote/core/web/lib/editor/refused-document-edits.ts";
 import { assertPageKey } from "@mrnote/core/web/lib/page-key-guard.ts";
-import { heldKeysFrom, heldKeysGiven, holdKeysThroughHandover, keyHeldForDocument, typeHeldKeys, viewTakesInputNow, type HandoverKeys, type HeldKeysTarget } from "@mrnote/core/web/lib/editor/held-keys.ts";
+import { forOwnWindow, registerCommandSurface } from "@mrnote/core/web/lib/editor/window-command-target.ts";
+import { holdKeysForOpeningField } from "@mrnote/core/web/lib/editor/opening-field-keys.ts";
+import { documentTakesKeyboardAfterHold, handOverQueueHolds, handoverKeysKeptAtLimitOff, sayHandoverKeysKept, heldKeysFrom, heldKeysGiven, holdKeysThroughHandover, keepKeysWithoutPlace, keyHeldForDocument, typeHeldKeys, viewTakesInputNow, type HandoverKeys, type HeldKeysTarget } from "@mrnote/core/web/lib/editor/held-keys.ts";
 import { hasPageReveal, subscribePageReveal, takePageReveal } from "@mrnote/core/web/lib/page-reveal.ts";
 import { trackInsertionRange, type LiveInsertionRange } from "./native-document/liveInsertionRange";
 import { dismissDocumentObjectFromSurface } from "@mrnote/core/web/components/console/editor/native-document/documentBoundaryInteraction.ts";
@@ -382,7 +389,7 @@ import {
 import {
   pageWritableUnknownCause,
   useLastVerifiedPageCollabBinding,
-  usePageWritable,
+  usePageWritableThroughOutages,
   type PageWritable as PageWritableVerdict,
 } from "@mrnote/core/web/lib/collab/page-writable.ts";
 
@@ -418,6 +425,7 @@ import { COLLAB_INITIAL_SYNC_BUDGET_MS } from "@mrnote/core/web/lib/collab/ws-pr
 import { observeReadonlyDocumentProjection } from "@mrnote/core/web/lib/collab/readonly-document-projection.ts";
 import {
   autoRecoverPrincipal,
+  AUTORECOVER_BASE_KEY,
   clearCurrentAutoRecover,
   deleteAutoRecoverCopy,
   finishAutoRecoverDiscard,
@@ -464,6 +472,7 @@ import {
   type ClosingEditsRead,
   type EditedNode,
 } from "@mrnote/core/web/lib/autorecover-closing-edits.ts";
+import { flushIslandDrafts, islandDraftsUnwritten } from "@mrnote/core/web/lib/editor/island-draft.ts";
 import { closingBlockChanges, closingEditsBody, newClosingEditsId, noteClosingEditsSent, takeLandedClosingEdits } from "@mrnote/core/web/lib/page-closing-edits.ts";
 import { sendPageClosingEdits, type PageClosingEditsRequest } from "@mrnote/core/web/lib/page-collab-sdk.ts";
 import type { PageContentDocument } from "@mrnote/core/web/hooks/usePageContentSync.ts";
@@ -633,6 +642,8 @@ import {
   documentPartsArrivingAttrs,
   documentPartsViewStopped as documentPartsViewStoppedFor,
   documentPartsCount,
+  contentHoldingStoredAttrs,
+  storedAttrsReadingIsNoEdit,
   knownDocumentPartsPage,
   rememberDocumentPartsPage,
   storedFormOfBlocks,
@@ -641,8 +652,15 @@ import {
   draftChangesOutsideView,
   draftBaseInEditorForm,
   draftBlocksChangedFrom,
+  remoteSaveMovesPartsBase,
+  copyBaseOfItsParts,
+  documentAttrDefaults,
+  draftAttrsForPartsView,
   type DocumentPartRoomsView,
 } from "@mrnote/core/web/lib/document-page-parts.ts";
+import { bodyUnderDraft, rereadInPlaceOff } from "@mrnote/core/web/lib/document-body-reread.ts";
+import { carryViewEditsIntoRehydration, rehydrateCarriesEditsOff, type RehydrateCarry } from "@mrnote/core/web/lib/document-rehydrate-carry.ts";
+import type { MergeBlock } from "@mrnote/core/web/lib/collab/canonical-block-merge.ts";
 import { DocumentPartsNotice } from "@mrnote/core/web/components/notebook/contents/office/DocumentPartsNotice.tsx";
 import {
   readDocumentSideBySideLayout,
@@ -661,7 +679,7 @@ import {
 } from "@mrnote/core/web/components/console/editor/documentSynchronizedScrolling.ts";
 import PageSaveConflictBanner from "@mrnote/core/web/components/notebook/PageSaveConflictBanner.tsx";
 import WindowNotice from "@mrnote/core/web/components/notebook/WindowNotice.tsx";
-import RecoveredCopiesNotice from "@mrnote/core/web/components/notebook/RecoveredCopiesNotice.tsx";
+import RecoveredCopiesNotice, { type RecoveredCopyAction } from "@mrnote/core/web/components/notebook/RecoveredCopiesNotice.tsx";
 import windowNoticeStyles from "@mrnote/core/web/components/notebook/DocumentIssueNotice.module.css";
 
 import "katex/dist/katex.min.css";
@@ -755,16 +773,32 @@ const PAGE_PREVIEW_STORAGE_PREFIX = "mrnote.pagePreview.v2";
 const DOCS_AUTOSAVE_SCOPE = "docs";
 /** Merge rounds of a save conflict before the conflict banner is shown. */
 const CONFLICT_MERGE_ROUNDS = 10;
+
+
+
+function conflictMergeSaysSavingOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsConflictMergeSaysSavingOff?: boolean }).__docsConflictMergeSaysSavingOff === true;
+}
 /** How long a conflict's kept edits wait for the page read again to be in the view before they are merged as it is. */
 const CONFLICT_MERGE_READING_WAIT_MS = 30_000;
 /** An AutoRecover copy's `extra` key for the body of the save that was on
  * its way when the copy was written (a reload may beat its answer). */
 const AUTORECOVER_SENT_KEY = "docsSentBody";
-/** ...and for the body the copy was edited from, its merge base when the page
- * has moved on: without one every block that reads differently is kept twice. */
-const AUTORECOVER_BASE_KEY = "docsBaseBody";
+/** The page type whose verdict rule the Docs window follows, in its frame, its
+ * editor and its saves alike (page-writable pageVerdictKeptMs). */
+const DOCUMENT_VERDICT_TYPE = "document";
 /** A block a merge kept twice: the page's block and the copy kept beside it. */
 type DocsRecoveryConflict = { kept: string; copy: string };
+/** The view's edits carried into a second hydration (document-rehydrate-carry). */
+type RehydrateCarried = {
+  readonly blocks: MergeBlock[];
+  readonly carried: readonly string[];
+  readonly conflicts: DocsRecoveryConflict[];
+};
+/** A reading this view asked for in place of what it holds (a discard), put in
+ * as it is when it comes within this long. */
+const REHYDRATE_DISCARD_OWNS_MS = 120_000;
 /** A view's unsaved edits kept aside for a new binding (or for the parts its
  * page is held as from now on), with the body they were made on, and the
  * AutoRecover slot keeping them meanwhile when there is one. */
@@ -833,6 +867,8 @@ function documentEditsSince(content: unknown, base: unknown): DocumentEdits | nu
 type DocumentHandover = {
   pageId: string;
   place: DocumentCaretPlace | null;
+  /** The keyboard was this editor's as it was armed: given back with its input. */
+  hadKeyboard?: boolean;
   /** The hydration count when it began: the parts view is a later one. */
   hydration: number;
   armedAt: number;
@@ -858,6 +894,8 @@ type DocumentHandover = {
   view?: unknown;
   /** A settle round is waiting (one at a time). */
   settling?: boolean;
+  /** When a first-pages hand-over's unplaced caret was first met (settleWholeViewHandover). */
+  unplacedSince?: number;
   /** The whole view's own unsaved edits as it was armed (documentEditsSince
    * against the body last saved), kept with the keys until a set-aside copy
    * holds them (keepDocumentForParts). */
@@ -866,6 +904,10 @@ type DocumentHandover = {
 /** How long a handover waits for the whole view's edits to be merged into the
  * parts before it types the keys held since (and holds every key meanwhile). */
 const DOCUMENT_HANDOVER_MERGE_WAIT_MS = 300_000;
+/** How long the keys held through a hand-over wait for the author's own press
+ * in the page when a first-pages hand-over found no place for their caret
+ * (preview-edits previewCaretUnplaced); then they are kept to insert or copy. */
+const DOCUMENT_HANDOVER_UNPLACED_WAIT_MS = 3_000;
 /** Harness switch (`window.__docsHandoverTrace = []`): what each step of a
  * whole view's handover to the parts did. */
 /** A kept layout's fonts asked for as its row is found (RestoredSnapshot.fontsHold);
@@ -877,10 +919,36 @@ function earlySnapshotFonts(): boolean {
 function docsHandoverTraceOn(): boolean {
   return typeof window !== "undefined" && Array.isArray((window as Window & { __docsHandoverTrace?: unknown[] }).__docsHandoverTrace);
 }
+ 
+function clickPlacesCaretOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsClickPlacesCaretOff?: boolean }).__docsClickPlacesCaretOff === true;
+}
 function traceDocsHandover(entry: Record<string, unknown>): void {
   const sink = typeof window === "undefined" ? null : (window as Window & { __docsHandoverTrace?: unknown[] }).__docsHandoverTrace;
   if (Array.isArray(sink) && sink.length < 400) sink.push({ t: Math.round(performance.now()), ...entry });
 }
+/** `window.__docsCleanViewSendsBodyOff = true`: an update of a view the reader has not touched queues its body as before. */
+function cleanViewSendsBodyOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsCleanViewSendsBodyOff?: boolean }).__docsCleanViewSendsBodyOff === true;
+}
+/** The meta keys of an update's transactions, for the handover trace only (empty without it). */
+function transactionMetaKeys(transaction: unknown, appended: readonly unknown[] = []): string[] {
+  if (!docsHandoverTraceOn()) return [];
+  const keys = new Set<string>();
+  for (const tr of [transaction, ...appended]) {
+    const meta = tr && typeof tr === "object" ? (tr as { meta?: unknown }).meta : null;
+    if (meta && typeof meta === "object") for (const key of Object.keys(meta)) keys.add(key.slice(0, 40));
+  }
+  return [...keys].slice(0, 12);
+}
+/** `window.__docsViewBehindDeliveryEditableOff = true`: a view showing an older page than the one handed to it takes input as before. */
+function viewBehindDeliveryEditableOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsViewBehindDeliveryEditableOff?: boolean }).__docsViewBehindDeliveryEditableOff === true;
+}
+/** How long a view showing an older page than the one handed to it stays shut at most (then as before: its body goes on the version it shows). */
+const VIEW_BEHIND_DELIVERY_SHUT_MS = 20_000;
 const DOCS_CONFLICTS_PREFIX = "mrai.docs.recoveryConflicts:";
 function readDocsRecoveryConflicts(pageId: string): DocsRecoveryConflict[] {
   try {
@@ -916,6 +984,8 @@ function documentBlockPosition(editor: Editor, blockId: string): number | null {
  * updates before it is compared: a save takes seconds under load, and what the
  * closing tab sent and what the copy says are the same edit. */
 const AUTORECOVER_CLOSING_SAVE_WAIT_MS = 15_000;
+/** How often the page is read again for a closing tab's save it does not show. */
+const CLOSING_SAVE_REREADS = 3;
 
 
 const AUTORECOVER_UNDELIVERED_AFTER_MS = 5_000;
@@ -2179,25 +2249,51 @@ function restorePanelFocus(
  * Run a footnote/endnote insert and hand the caret to the new note's body.
  * A failed insert (read-only, no notes extension) returns the caret to the
  * document, which is where the ribbon press left it before.
+ * Inserted from the body's keyboard (⌘⌥F, or such a shortcut held while the
+ * page took no input and run as it took input: lib/editor/held-keys), what is
+ * typed before the note's body has the keyboard is the note's, as in Word:
+ * held for it (lib/editor/opening-field-keys), never typed into the body.
+ * `inserted`: whether a note was made (the held shortcut ran).
  */
 function insertNoteAndFocusIt(
   editor: Editor | null,
   insert: () => boolean,
-): (() => void) | null {
-  if (!editor || editor.isDestroyed) return null;
+): { cancel: (() => void) | null; inserted: boolean } {
+  if (!editor || editor.isDestroyed) return { cancel: null, inserted: false };
   const before = new Set(readFootnotes(editor.state.doc).map((note) => note.id));
   if (!insert()) {
     editor.commands.focus();
-    return null;
+    return { cancel: null, inserted: false };
   }
   const added = readFootnotes(editor.state.doc).find((note) => !before.has(note.id));
   if (!added) {
     editor.commands.focus();
-    return null;
+    return { cancel: null, inserted: false };
   }
-  return focusInsertedNoteBody(editor, added.id, () => {
+  const view = editor.view;
+  const releaseKeys = !view.isDestroyed && view.hasFocus()
+    ? holdKeysForOpeningField({
+        dom: view.dom,
+        isField: (element) => element.closest(`[data-footnote-body="${CSS.escape(added.id)}"]`) !== null,
+      })
+    : null;
+  const cancelFocus = focusInsertedNoteBody(editor, added.id, () => {
+    releaseKeys?.();
     if (!editor.isDestroyed) editor.commands.focus();
   });
+  return {
+    cancel: () => {
+      cancelFocus();
+      releaseKeys?.();
+    },
+    inserted: true,
+  };
+}
+
+/** The toolbar's held-shortcut runner asks whether its command ran here (DocumentToolbar heldCommandEvent). */
+function sayCommandRan(event: Event, ran: boolean): void {
+  const detail = (event as CustomEvent<{ ran?: boolean } | null>).detail;
+  if (detail && typeof detail === "object") detail.ran = ran;
 }
 
 
@@ -2574,6 +2670,17 @@ export default function NoteEditor({
   // unaffected whether the panel is open or shut.
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [newCommentRequestId, setNewCommentRequestId] = useState(0);
+  // The new-comment box, its text and its anchor: a layer of this window that
+  // stays while the page under it is read again (DocumentNewCommentLayer), one
+  // for each page. `window.__docsNewCommentLayerOff = true` (read as the
+  // editor mounts): the pane's own box, as before.
+  const newCommentLayer = useMemo(
+    () => (typeof window !== "undefined" &&
+      (window as Window & { __docsNewCommentLayerOff?: boolean }).__docsNewCommentLayerOff === true
+      ? null : (windowId ? newCommentLayerStoreFor(windowId, pageId) : createNewCommentLayerStore())),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one store for each window and page, kept across the editor's mounts
+    [pageId, windowId],
+  );
   const [commentFocusRequest, setCommentFocusRequest] = useState<{
     threadId: string;
     requestId: number;
@@ -2788,6 +2895,26 @@ export default function NoteEditor({
   }, [pasteMode]);
   const editorHydratedRef = useRef(false);
   const latestContentRef = useRef<Record<string, unknown> | null>(null);
+  /** The content the view was last given (a hydration, a page read again in
+   * place), as stored: what the view's own edits since are read against when
+   * the page is put into it again (document-rehydrate-carry). Null: the view
+   * holds a room's document, or nothing yet. */
+  const hydratedBodyRef = useRef<{ pageId: string; editor: unknown; content: Record<string, unknown> } | null>(null);
+  /** When this view last asked for its page to be read again in place of what
+   * it holds (discardLocalAndReload), having kept what the view held itself
+   * ("kept": that reading is put in as it is), or having failed to ("set-aside":
+   * the view is set aside and offered as the reading goes in, never carried
+   * into a reading its reader chose over it). Asked without a keep, the
+   * reading carries the view's edits as any second hydration does. */
+  const discardReloadAskedRef = useRef<{ at: number; mode: "kept" | "set-aside" } | null>(null);
+  /** A second hydration of the page on the screen: what the view holds beyond
+   * the content it was last given, carried into the content about to be given
+   * it (`plan`, before it goes in; `landed`, once it is in). Set below, with
+   * the page's parts. */
+  const rehydrateCarryRef = useRef<{
+    plan: (why: readonly string[], next: Record<string, unknown>) => RehydrateCarried | null;
+    landed: (carried: RehydrateCarried, next: Record<string, unknown>) => void;
+  }>({ plan: () => null, landed: () => undefined });
   const acknowledgedDocumentBaselineRef =
     useRef<AcknowledgedDocumentBaseline | null>(null);
   const intentionalEmptyOverwriteRef =
@@ -2797,6 +2924,10 @@ export default function NoteEditor({
   // 10k-formula import does not immediately upload/patchback its entire JSON on
   // every open (and sit in "保存中…" for minutes).
   const suppressEditorUpdateRef = useRef(false);
+  // An import's closing reading on a page with nothing unsaved is being
+  // dispatched: its update queues no save (applyStoredAttrs); all else of
+  // the update runs as ever.
+  const storedReadingQueuesNoSaveRef = useRef(false);
   // Large-document keystroke batching. onUpdate used to run getJSON() +
   // normalizeDocumentForSave() + getText() synchronously on EVERY
   // keystroke — three full-document traversals that froze typing for
@@ -2865,6 +2996,7 @@ export default function NoteEditor({
   const paginationDeferredRef = useRef(false);
   const paginationSettleTimerRef = useRef<number | null>(null);
   const saveSettledCurrentDocumentRef = useRef<(() => Promise<unknown>) | null>(null);
+  const readSettledDocumentContentVersionRef = useRef<((compare: "document" | "blocks") => number | null) | null>(null);
   // A save the room could not take yet (canonical preparation refused: the
   // room not open, write authority blinking, a bridge issue it recovers from)
   // is made again by itself, ever more slowly, so a Save with AutoSave off
@@ -2888,9 +3020,33 @@ export default function NoteEditor({
   if (typingSerializeGateRef.current === null) typingSerializeGateRef.current = createTypingSaveGate();
   // An open header/footer pane's draft, written to the document on demand
   // (SheetBandEditLayer registers it): a save takes it first.
-  const bandDraftFlushRef = useRef<(() => void) | null>(null);
+  // So are the islands of the document being typed into (an entry of a table
+  // of contents; lib/editor/island-draft, which keeps them by the editor's
+  // element): more than one draft can be open, each written when asked.
+  const draftFlushesRef = useRef(new Set<() => void>());
+  const registerDraftFlush = useCallback((flush: () => void): (() => void) => {
+    draftFlushesRef.current.add(flush);
+    return () => {
+      draftFlushesRef.current.delete(flush);
+    };
+  }, []);
+  const bandDraftFlushReleaseRef = useRef<(() => void) | null>(null);
   const registerBandDraftFlush = useCallback((flush: (() => void) | null) => {
-    bandDraftFlushRef.current = flush;
+    bandDraftFlushReleaseRef.current?.();
+    bandDraftFlushReleaseRef.current = flush ? registerDraftFlush(flush) : null;
+  }, [registerDraftFlush]);
+  /** The editor's element, for the islands under it (set once there is an
+   * editor; kept as the view goes, so the last flush still finds them). */
+  const islandDraftRootRef = useRef<HTMLElement | null>(null);
+  const flushOpenDrafts = useCallback(() => {
+    for (const flush of Array.from(draftFlushesRef.current)) {
+      try {
+        flush();
+      } catch {
+        // one draft that cannot be written leaves the others to theirs
+      }
+    }
+    flushIslandDrafts(islandDraftRootRef.current);
   }, []);
   const flushPendingContentSerialize = useCallback(() => {
     if (serializeTimerRef.current !== null) {
@@ -2904,7 +3060,7 @@ export default function NoteEditor({
     run?.();
   }, []);
   const prepareDocumentSave = useCallback((): boolean => {
-    bandDraftFlushRef.current?.();
+    flushOpenDrafts();
     flushPendingContentSerialize();
     // An IME composition's words reach the collaborative document as they are
     // typed, but its serialization waits for the composition to settle, so
@@ -2918,7 +3074,7 @@ export default function NoteEditor({
     if (isImeCompositionActive(owner.view)) return false;
     settleImeSerializeQueueFor(owner);
     return true;
-  }, [flushPendingContentSerialize, settleImeSerializeQueueFor]);
+  }, [flushOpenDrafts, flushPendingContentSerialize, settleImeSerializeQueueFor]);
   useLayoutEffect(
     () => () => {
       // Run before the autosave hook's passive page-change/unmount cleanup.
@@ -2927,8 +3083,8 @@ export default function NoteEditor({
       // its autosave effect can still flush that draft. Waiting for a passive
       // effect here lets the hook reset its shared refs first and can either
       // lose the edit or queue it against the next page. An open header or
-      // footer draft is written into the document first.
-      bandDraftFlushRef.current?.();
+      // footer draft, and an island typed into, is written into the document first.
+      flushOpenDrafts();
       flushPendingContentSerialize();
       const owner = imeSerializeOwnerRef.current;
       if (owner?.pageId === pageId) {
@@ -2965,6 +3121,8 @@ export default function NoteEditor({
   // rewrites THIS page) re-applies the new body — a normal save does NOT bump
   // the nonce, so typing never resets the editor.
   const hydratedReloadNonceRef = useRef(-1);
+  // The version of the page this view last took in (0: none known).
+  const hydratedContentVersionRef = useRef(0);
   const hydrationGenerationRef = useRef(0);
   const hydrationApplyAttemptsRef = useRef<HydrationApplyAttemptState | null>(
     null,
@@ -3230,6 +3388,13 @@ export default function NoteEditor({
   // The drafts they could not take yet: a save of one sent nothing, and what
   // it answers (the page as it was) is no receipt of it.
   const documentPartsNotTakenRef = useRef(new WeakSet<object>());
+  // The local edit generation whose page draft the parts said holds nothing
+  // of the page's to send (its body unchanged or its room's; its later parts
+  // saved on their own): no receipt of the page's will ever acknowledge it,
+  // so it reads as saved once the parts hold nothing unsaved (see the settle
+  // effect below). -1: none. `currentLocalGenerationRef` reads the generation.
+  const documentPartsNothingToSendAtRef = useRef(-1);
+  const currentLocalGenerationRef = useRef<() => number>(() => -1);
   const prepareDocumentPartsDraft = useCallback((draft: PageDocumentDraft): PageDocumentDraft => {
     const prepare = documentPartsPrepareRef.current;
     const content = draft.content_json;
@@ -3259,9 +3424,41 @@ export default function NoteEditor({
       // The body's room holds it (and saves it): the page's save has nothing
       // of the body to send, and must send nothing: the stored body it knows
       // is behind the room's saves.
-      return typeof draft.title === "string" && draft.title !== documentPartsSavedTitleRef.current
-        ? { title: draft.title } : {};
+      const titled = typeof draft.title === "string" && draft.title !== documentPartsSavedTitleRef.current;
+      documentPartsNothingToSendAtRef.current = titled ? -1 : currentLocalGenerationRef.current();
+      return titled ? { title: draft.title } : {};
     }
+    // An edit of a later part only: the body the view would send holds the
+    // author content of the body as last read or saved, the title too. The
+    // part's own save carries the edit; the page's save has nothing of the
+    // body to send, as when the body's room holds it. Sent, the unchanged body
+    // (0.5 MB of r286d01) took the workspace's write lock first and the part's
+    // save waited behind it, then the server declined it as untouched (speed
+    
+    // whole-page PATCH of the unchanged body held, and the same body was sent
+    // once more on its receipt). `window.__docsPartsUnchangedBodySentOn = true`:
+    // sent, as before.
+    const titled = typeof draft.title === "string" && draft.title !== documentPartsSavedTitleRef.current;
+    const storedBody = documentPartsStoredBodyRef.current;
+    if (!titled && storedBody && typeof storedBody === "object" && draft.large_removal !== true &&
+        draft.allow_empty_content_overwrite !== true && !draft.intentional_empty_content_overwrite &&
+        (window as Window & { __docsPartsUnchangedBodySentOn?: boolean }).__docsPartsUnchangedBodySentOn !== true) {
+      const editorSchema = paginationEditorRef.current?.schema;
+      let unchanged = false;
+      try {
+        unchanged = Boolean(editorSchema) && sameDocumentAuthorContent(
+          prepared as Record<string, unknown>, storedBody as Record<string, unknown>,
+          documentRootDefaults(editorSchema as Parameters<typeof documentRootDefaults>[0]));
+      } catch {
+        unchanged = false;
+      }
+      if (unchanged) {
+        documentPartsNothingToSendAtRef.current = currentLocalGenerationRef.current();
+        traceDocsHandover({ step: "parts-body-unchanged-not-sent" });
+        return {};
+      }
+    }
+    documentPartsNothingToSendAtRef.current = -1;
     // A body cut to under half is said meant (the server refuses one said by
     // no one): only this view, holding the body, says it.
     const { large_removal: _earlier, ...rest } = draft;
@@ -3279,6 +3476,8 @@ export default function NoteEditor({
     revisionMatters: () => causalRevisionMattersRef.current,
   });
   const canonicalReady = documentCausalModel?.model.ready === true;
+  const canonicalReadyRef = useRef(canonicalReady);
+  canonicalReadyRef.current = canonicalReady;
 
   // The run that is writing this page owns it until it publishes: the window
   // shows the document filling in and refuses input meanwhile. Both facts come
@@ -3314,7 +3513,33 @@ export default function NoteEditor({
   // below, after the handover it starts).
   const onDocumentSaveRefusedRef = useRef<(error: ApiRequestError) => boolean>(() => false);
   const onDocumentSaveRefused = useCallback((error: ApiRequestError) => onDocumentSaveRefusedRef.current(error), []);
+  // The page read again into this very view (set below, with its parts).
+  const landRereadPageRef = useRef<(page: PageItem, ready: () => boolean) => Promise<RereadLanding>>(async () => ({ result: "rebind" }));
+  /** The page on the screen read again (its stored saves moved on). */
+  const readShownPageAgainRef = useRef<(why: string, leave?: boolean) => Promise<PageItem | null>>(async () => null);
+  /** Whether this reader holds anything the page may not have, this moment. */
+  const docsHoldsUnsavedNowRef = useRef<() => boolean>(() => false);
+  const landRereadPage = useCallback((page: PageItem, ready: () => boolean) => landRereadPageRef.current(page, ready), []);
+  // Edits the page takes no more are stored as a copy before the autosave
+  // lets any of them go (useRefusedDocumentEdits, below).
+  /** The page this reader changed in this view (set with their AutoRecover copy). */
+  const readerEditedPageRef = useRef<string | null>(null);
+  const keepRefusedDocumentEditRef = useRef<(drafted?: unknown) => Promise<boolean>>(async () => false);
+  const keepRefusedDocumentEdit = useCallback((draft: PageDocumentDraft) => keepRefusedDocumentEditRef.current(draft.content_json), []);
+  // Told when this view holds a page the autosave handed it (the hydration
+  // below): until then a whole body is sent on the version the view shows
+  
+  const viewHydrationRef = useRef<((contentVersion: number) => void) | null>(null);
+  // Whether the reader has changed nothing in this view since it last read its
+  // page (typedHereRef, while its tracker runs; set with it below): such a
+  // view's update sends no body (the editor's update, below).
+  const viewUntouchedSinceReadRef = useRef<() => boolean>(() => false);
+  const refreshShownPageRef = useRef<(minimumVersion: number) => void>(() => undefined);
+  const refreshShownPage = useCallback((minimumVersion: number) => refreshShownPageRef.current(minimumVersion), []);
   const autosave = useAutosavedPageDocument({
+    landRereadPage,
+    refreshShownPage,
+    viewHydration: viewHydrationRef,
     // Docs' save serialises the document and reads its layout: it waits for
     // a pause in the typing rather than landing between two keys.
     holdWhileTyping: true,
@@ -3363,6 +3588,8 @@ export default function NoteEditor({
     // the view is drafted again (the room holding it now, nothing of the body).
     redraftPreparedContent: () => documentPartsSaveLaterRef.current(),
     onSaveRefused: onDocumentSaveRefused,
+    pageVerdictType: DOCUMENT_VERDICT_TYPE,
+    keepRefusedEdit: keepRefusedDocumentEdit,
   });
   // (the page row the editor holds names its variant too: a meeting's page whichever way it was read)
   const heldPageVariant = autosave.page?.page_variant ?? null;
@@ -3477,7 +3704,7 @@ export default function NoteEditor({
     // Typing after that save (refused now) is kept and merged into the parts,
     // and what is typed from now on is held for the parts view.
     armDocumentHandoverRef.current();
-    keepDocumentForPartsRef.current(true);
+    if (keepDocumentForPartsRef.current(true)) discardReloadAskedRef.current = { at: Date.now(), mode: "kept" };
     rememberDocumentPartsPage(pageId, true);
     void (traceDocsHandover({ step: "discard-reload", why: "saved-as-parts" }), autosave.discardLocalAndReload());
   }, [savedAnswerParts, pageId, autosave.isDirty, autosave.saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps -- once per page
@@ -3552,6 +3779,8 @@ export default function NoteEditor({
   // A later part still being saved keeps the page "saving" (the page's own
   // save may be done): the status, and the window's close guard, say so.
   const [documentPartsSaving, setDocumentPartsSaving] = useState(false);
+  const documentPartsSavingRef = useRef(false);
+  documentPartsSavingRef.current = documentPartsSaving;
   const [hydrationCount, setHydrationCount] = useState(0);
   // Bumped as each hydration's content goes in, before the count is: what the
   // editor holds now (useDocumentPageParts hydrationToken).
@@ -3561,45 +3790,25 @@ export default function NoteEditor({
   // Shares page-writable's one cached poll with autosave; this second consumer
   // adds no request and exposes the `known` transition the socket lifecycle
   // needs without widening the autosave hook's public return contract.
-  const pageWritable = usePageWritable(pageId, !guestMode);
+  // One verdict for the window's frame, this editor, its saves and its rooms
+  // (usePageWritableThroughOutages): the last the server gave stands through a
+  // TRANSIENT refresh failure (timeout, 5xx, aborted poll). Withdrawn at each
+  // one, a slow server turned the open document read-only for seconds
+  
+  // here alone, the frame withdrew it after a minute and swallowed the keys.
+  // Word keeps typing through a lost connection; here the saves go out too,
+  // and the server answers each. Only a verdict the server actually gave
+  // (read-only tier, role, another member's checkout) makes the surface
+  // read-only, or ten minutes without one. The first verdict of an opening is
+  // still awaited.
+  const pageWritable: PageWritableVerdict = usePageWritableThroughOutages(pageId, !guestMode, undefined, undefined, DOCUMENT_VERDICT_TYPE);
   // Whether the page's write verdict is known now, for the save callbacks: a
   // save the autosave holds for an unknown verdict is a queue, not a refusal.
   const pageVerdictKnownRef = useRef(pageWritable.known);
   useLayoutEffect(() => {
     pageVerdictKnownRef.current = pageWritable.known;
   }, [pageWritable.known]);
-  // The editing surface keeps the verdict the server last gave through a
-  // TRANSIENT refresh failure (timeout, 5xx, aborted poll): page-writable then
-  // reports `known:false` with the previous verdict, and a slow server turned
-  // the open document read-only for seconds mid-sentence -- the editor lost
-  // focus and the keys typed meanwhile and afterwards went nowhere (measured:
-  
-  // through a lost connection; here input stays in the editor/Y.Doc, and
-  // autosave already holds every PATCH until a fresh verdict arrives. Only a
-  // verdict the server actually gave (read-only tier, role, another member's
-  // checkout) makes the surface read-only. The first verdict of an opening is
-  // still awaited, and saves keep reading `pageWritable` itself.
-  const [lastVerifiedPageWritable, setLastVerifiedPageWritable] = useState<{
-    pageId: string;
-    writable: PageWritableVerdict;
-  } | null>(null);
-  useEffect(() => {
-    if (!pageWritable.known) return;
-    const { writable, reason, lockedByName } = pageWritable;
-    setLastVerifiedPageWritable((current) =>
-      current?.pageId === pageId &&
-      current.writable.writable === writable &&
-      current.writable.reason === reason &&
-      current.writable.lockedByName === lockedByName
-        ? current
-        : { pageId, writable: { writable, reason, lockedByName, known: true } });
-  }, [pageId, pageWritable, pageWritable.known, pageWritable.writable,
-    pageWritable.reason, pageWritable.lockedByName]);
-  const editingPageWritable: PageWritableVerdict = pageWritable.known
-    ? pageWritable
-    : lastVerifiedPageWritable?.pageId === pageId
-      ? lastVerifiedPageWritable.writable
-      : pageWritable;
+  const editingPageWritable = pageWritable;
   const pageCollabBinding = useLastVerifiedPageCollabBinding(
     pageId,
     !guestMode,
@@ -3758,9 +3967,10 @@ export default function NoteEditor({
       // Handed over already (its refused save read the page first): one
       
       const handedOver = Boolean(setAsideDraftRef.current?.forParts);
-      keepDocumentForPartsRef.current(false);
+      const kept = keepDocumentForPartsRef.current(false);
       rememberDocumentPartsPage(pageId, true);
       if (handedOver) return;
+      if (kept) discardReloadAskedRef.current = { at: Date.now(), mode: "kept" };
       void (traceDocsHandover({ step: "discard-reload", why: "session-ended-parts" }), autosave.discardLocalAndReload());
     }).catch(() => {
       partsReadForSessionRef.current = null;
@@ -3828,8 +4038,9 @@ export default function NoteEditor({
       // Another path (the room's session ending, the page read as parts)
       // may be handing it over already: one keep, one reading.
       const handedOver = Boolean(setAsideDraftRef.current?.forParts);
-      keepDocumentForPartsRef.current(true);
+      const kept = keepDocumentForPartsRef.current(true);
       rememberDocumentPartsPage(page, true);
+      if (!handedOver && kept) discardReloadAskedRef.current = { at: Date.now(), mode: "kept" };
       if (!handedOver) void (traceDocsHandover({ step: "discard-reload", why: "save-refused-parts" }), autosave.discardLocalAndReload());
     }).catch(stillOneRoom);
     return true;
@@ -4283,7 +4494,29 @@ export default function NoteEditor({
   const [conflictCopyUnmerged, setConflictCopyUnmerged] = useState(false);
   const conflictCopyUnmergedRef = useRef(false);
   conflictCopyUnmergedRef.current = conflictCopyUnmerged;
-  const pageSaveStatus =
+  // Edits of this reader's the page takes no more: kept as a copy, offered.
+  const refusedEdits = useRefusedDocumentEdits({
+    pageId: pageId ?? "",
+    enabled: Boolean(pageId) && !previewMode && !guestMode,
+    denied: pageWritable.known && !pageWritable.writable,
+    unverified: !pageWritable.known,
+    settled: autosave.saveStatus === "saved" && !autosave.isDirty,
+    readContent: readLiveDocumentForSaveBase,
+    baseOf: () => ({ content: autosave.page?.content_json ?? null,
+      version: typeof autosave.page?.content_version === "number" ? autosave.page.content_version : 0 }),
+    edited: () => readerEditedPageRef.current === pageId,
+    holdsNothing: () => {
+      if (!editorHydratedRef.current || loadedPageIdRef.current !== pageId) return true;
+      let partsHold = false;
+      try { partsHold = docsPartsHoldsNothingRef.current ? !docsPartsHoldsNothingRef.current() : false; } catch { partsHold = true; }
+      return !autosave.isDirty && !autosave.isSaving && !partsHold &&
+        !(localSaveGenerationRef.current.pageId === pageId && localSaveGenerationRef.current.dirty);
+    },
+    offer: (copy) => setDocsOfferedCopies((list) => [...list.filter((entry) => entry.slot !== copy.slot), copy]),
+    withdraw: (slot) => setDocsOfferedCopies((list) => list.filter((entry) => entry.slot !== slot)),
+  });
+  keepRefusedDocumentEditRef.current = refusedEdits.keepRefusedEdit;
+  const pageSaveStatus = refusedEdits.unsaved ? "unsaved" :
     docsCatchingUp || docsSettling || autosave.closingEditsPending ? "saving" : !guestMode && autosave.saveStatus !== "saved"
       ? autosave.saveStatus
       : conflictCopyUnmerged ? "unsaved" : localSaveStatus;
@@ -4344,6 +4577,7 @@ export default function NoteEditor({
     intentionalEmptyOverwriteRef.current = null;
   }, [pageId]);
 
+  currentLocalGenerationRef.current = () => localSaveGenerationRef.current.generation;
   const beginLocalSaveMutation = useCallback((): LocalSaveMutationToken => {
     const ownerPageId = importPageIdRef.current;
     const currentState = localSaveGenerationRef.current;
@@ -5144,7 +5378,7 @@ export default function NoteEditor({
     if (!editorSurfaceEditable || !pageId || previewMode) return;
     if (editableNotedForRef.current === pageId) return;
     editableNotedForRef.current = pageId;
-    noteDocumentEditable();
+    noteDocumentEditable(pageId);
   }, [editorSurfaceEditable, pageId, previewMode]);
   // A whole document whose surface stops taking input on its own (its room's
   // session ended -- the page split under it is told so seconds later; its
@@ -5164,6 +5398,8 @@ export default function NoteEditor({
   // The editor had the focus when the page's own gates made it read-only for
   // a moment (see the editable toggle below).
   const viewFocusLostToReadOnlyRef = useRef(false);
+  /** The keyboard was in the surface as it last stopped taking input, whatever for. */
+  const viewFocusedAtReadOnlyRef = useRef(false);
   surfaceStoppedUnarmedRef.current = surfaceTookInputRef.current && !surfaceTookInput && !readingViewActive && !importing &&
     !documentPartsPage && editorHydrated && !previewMode && !guestMode;
   useEffect(() => {
@@ -5375,6 +5611,7 @@ export default function NoteEditor({
         const cleanAtUpdate =
           !localSaveGenerationRef.current.dirty &&
           localSaveGenerationRef.current.queuedDraft === null;
+        const storedReadingAtUpdate = storedReadingQueuesNoSaveRef.current;
         const localSaveMutationAtUpdate = beginLocalSaveMutation();
         const docAtUpdate = ed.state?.doc as ProseMirrorNode | undefined;
         const queueSaveAtUpdate = autosaveQueueSaveRef.current;
@@ -5481,14 +5718,20 @@ export default function NoteEditor({
           // circle (AI70H H18–H35 C03/C04; docs/copilot/region-bound-ask.md).
           // Pagination records ride along with the next real save.
           if (
-            cleanAtUpdate &&
-            !remoteProjection &&
-            savedBaselineAtUpdate?.pageId === importPageIdRef.current &&
-            titleAtUpdate === (savedBaselineAtUpdate.title ?? titleAtUpdate) &&
-            sameDocumentAuthorContent(
-              json as Record<string, unknown>,
-              savedBaselineAtUpdate.content,
-              documentRootDefaults(ed.schema),
+            cleanAtUpdate && (
+              // Values read from the stored page into a page with nothing
+              // unsaved (applyStoredAttrs): as the server holds it, whatever
+              // saved content there is to compare with.
+              storedReadingAtUpdate || (
+                !remoteProjection &&
+                savedBaselineAtUpdate?.pageId === importPageIdRef.current &&
+                titleAtUpdate === (savedBaselineAtUpdate.title ?? titleAtUpdate) &&
+                sameDocumentAuthorContent(
+                  json as Record<string, unknown>,
+                  savedBaselineAtUpdate.content,
+                  documentRootDefaults(ed.schema),
+                )
+              )
             )
           ) {
             const state = localSaveGenerationRef.current;
@@ -5506,6 +5749,40 @@ export default function NoteEditor({
               return;
             }
           }
+          // A view the reader has not touched since it read its page: whatever
+          // this update changed is the editor's own (a read coming in, a
+          // normalization, a filling-in), never anyone's edit, and its body is
+          
+          
+          // page read in under it, went out whole on the newer version and
+          // stored over another window's words). No body is sent for it; the
+          // change rides with the reader's next real edit, as the filled-in
+          // values above do. Only while the reader's changes are told
+          // (viewUntouchedSinceReadRef); a collaborator's change carried here
+          // is saved as before. `window.__docsCleanViewSendsBodyOff = true`: as before.
+          if (cleanAtUpdate && !remoteProjection && viewUntouchedSinceReadRef.current() && !cleanViewSendsBodyOff()) {
+            const state = localSaveGenerationRef.current;
+            traceDocsHandover({ step: "update-clean-view-no-body", baselineVersion: savedBaselineAtUpdate?.contentVersion ?? null,
+              trusted: transaction?.getMeta(READ_ONLY_TRUSTED_MUTATION_META) ?? null, metas: transactionMetaKeys(transaction, appendedTransactions),
+              queued: state.queuedDraft !== null });
+            if (
+              state.pageId === localSaveMutationAtUpdate.pageId &&
+              state.generation === localSaveMutationAtUpdate.generation &&
+              state.queuedDraft === null
+            ) {
+              localSaveGenerationRef.current = { ...state, dirty: false };
+              setTrackedLocalSaveStatus("saved");
+              autosaveNoteCausalHousekeepingRef.current?.();
+              return;
+            }
+          }
+          traceDocsHandover({
+            step: "update-queues-save", clean: cleanAtUpdate, remote: remoteProjection, storedReading: storedReadingAtUpdate,
+            metas: transactionMetaKeys(transaction, appendedTransactions),
+            baseline: !savedBaselineAtUpdate ? "none" : savedBaselineAtUpdate.pageId !== importPageIdRef.current ? "other-page" : "held",
+            baselineVersion: savedBaselineAtUpdate?.contentVersion ?? null,
+            trusted: transaction?.getMeta(READ_ONLY_TRUSTED_MUTATION_META) ?? null, live: readLiveDocument,
+          });
           // The updates this body holds: housekeeping only, or an edit.
           const saveKinds = pendingSaveKindsRef.current;
           pendingSaveKindsRef.current = NO_PENDING_SAVE_KINDS;
@@ -5695,6 +5972,8 @@ export default function NoteEditor({
     editorHydrated && (guestMode || !autosave.loading) && documentOfficeDataSettled;
   const liveEditor =
     isUsableEditor(editor) && surfaceMode === "editor" && liveEditorContentIn ? (editor as unknown as Editor) : null;
+  // documentParts.bodyRoomAccepting, for the parts room's callbacks set up before it (bodySaved).
+  const bodyRoomAcceptingRef = useRef<() => boolean>(() => true);
   useEffect(() => (liveEditor ? registerLiveEditor(pageId, { kind: "document", editor: liveEditor }) : undefined), [liveEditor, pageId]);
 
   // ---- A Word document held as parts (A2, lib/document-page-parts) --------
@@ -5844,6 +6123,7 @@ export default function NoteEditor({
   // its first piece's place (documentPartMerge mergedPartTransaction).
   const mergePartBlocksIntoView = useCallback((
     current: readonly unknown[], merged: readonly unknown[], caret?: { readonly block: string; readonly offset: number },
+    underReader = false,
   ): boolean => {
     const target = editor;
     if (!isUsableEditor(target)) return false;
@@ -5856,7 +6136,7 @@ export default function NoteEditor({
       try { return view.state.schema.nodeFromJSON(blocks[0]); } catch { return null; }
     };
     try {
-      const tr = mergedPartTransaction(view.state, current, merged, nodeOf, caret);
+      const tr = mergedPartTransaction(view.state, current, merged, nodeOf, caret, underReader);
       if (!tr) {
         console.warn("[part-room] a part's change could not be written into the view", lastMergeRefusal);
         return false;
@@ -5951,6 +6231,16 @@ export default function NoteEditor({
   // to save it, so the save's receipt that normally says "saved" never comes:
   // a page whose rooms hold everything says so here.
   const documentPartRoomsSettledRef = useRef<() => void>(() => undefined);
+  // The blocks this reader changed since the page was last read here, told by
+  // the reader's own changes of the document, never by comparing bodies: a
+  // page read again in place must hold what was typed into every one of them
+  // (document-body-reread typedNotHeld), but for those the server has answered
+  // with exactly as they stand. `unnamed`: a change no block names; then every
+  // block is asked.
+  // The body as this view last read it from the server, and its version.
+  const serverReadBodyRef = useRef<{ pageId: string; content: Record<string, unknown>; version: number } | null>(null);
+  const typedHereRef = useRef<{ pageId: string | null; blocks: Set<string>; unnamed: boolean }>(
+    { pageId: null, blocks: new Set(), unnamed: false });
   const documentPartPresenceRef = useRef<DocumentPartPresence | null>(null);
   const documentPartsSelf = useSelfCollabIdentity();
   documentPartRoomsSettledRef.current = () => {
@@ -6041,7 +6331,68 @@ export default function NoteEditor({
         // (Document attributes alone: the pages' DOM is not built again for them.)
         if (tr) dispatchDocumentAttrsKeepingView(view, tr);
       },
-      bodySaved: (contentVersion) => autosave.noteVersionSavedElsewhere(contentVersion),
+      applyStoredAttrs: (attrs) => {
+        const view = viewOf();
+        if (!view) return;
+        const tr = documentAttrsReadingTransaction(view.state, attrs, pageDocumentJsonEquals);
+        if (!tr) return;
+        // The server holds these values: the saved content this page is
+        // compared with takes them first -- these keys alone, its version as
+        // it is -- so the update below leaves a page with nothing unsaved as
+        // the server holds it (no save), and one with unsaved words dirty.
+        // (Exactly the attributes this reading writes into the view: the
+        // caller hands only those the author left alone, and of them the
+        // ones the view has and holds differently.)
+        const read = Object.fromEntries(Object.entries(attrs).filter(([key, value]) =>
+          Object.hasOwn(view.state.doc.attrs, key) && !pageDocumentJsonEquals(view.state.doc.attrs[key], value)));
+        const baseline = acknowledgedDocumentBaselineRef.current;
+        const held = baseline !== null && baseline.pageId === importPageIdRef.current && Boolean(baseline.content);
+        if (baseline && held) {
+          acknowledgedDocumentBaselineRef.current = { ...baseline, content: contentHoldingStoredAttrs(baseline.content, read) };
+        }
+        // A page with nothing unsaved is as the server holds it before this
+        // reading and after it, whatever saved content it is compared with
+        // (none yet, another page's, one that differs from the view by what
+        // opening filled in): its update queues no save -- that alone; the
+        // outline, the counts, the rooms and the rest follow the document as
+        
+        // content taking the keys the update still queued the whole page,
+        // 506 KB on base 1, 1.3 s after this reading). Anything not written
+        // yet -- unsaved or queued words, a large document's draft waiting to
+        // be serialized, words in a table of contents' entry or a header not
+        // committed -- goes the usual way and is saved with these values.
+        // Judged and dispatched in this one synchronous stretch.
+        const generation = localSaveGenerationRef.current;
+        const unwritten = {
+          dirty: generation.dirty, queued: generation.queuedDraft !== null,
+          waiting: pendingSerializeRef.current !== null, islands: islandDraftsUnwritten(islandDraftRootRef.current),
+        };
+        const noEdit = storedAttrsReadingIsNoEdit(unwritten);
+        traceDocsHandover({
+          step: "stored-attrs-read", noEdit, ...unwritten,
+          baseline: baseline === null ? "none" : baseline.pageId !== importPageIdRef.current ? "other-page" : baseline.content ? "held" : "no-content",
+          baselineVersion: baseline?.contentVersion ?? null, keys: Object.keys(read).slice(0, 20),
+        });
+        // The body as last read from the server holds them too (it is what a
+        // later reading of the page in place takes as agreed by both sides:
+        // an attribute somebody else changes after this is then theirs to
+        // bring, not a change of this reader's to keep).
+        const serverRead = serverReadBodyRef.current;
+        if (noEdit && held && serverRead && serverRead.pageId === importPageIdRef.current) {
+          serverReadBodyRef.current = { ...serverRead, content: contentHoldingStoredAttrs(serverRead.content, read) };
+        }
+        storedReadingQueuesNoSaveRef.current = noEdit;
+        try {
+          dispatchDocumentAttrsKeepingView(view, tr);
+        } finally {
+          storedReadingQueuesNoSaveRef.current = false;
+        }
+      },
+      // The body room's save: its words are this view's only while the room
+      // is read here and takes input; else only the version moves
+      // (useAutosavedPageDocument baseAheadOfReadRef).
+      bodySaved: (contentVersion) => autosave.noteVersionSavedElsewhere(contentVersion,
+        bodyRoomAcceptingRef.current() ? "content" : "version-only"),
       settled: () => documentPartRoomsSettledRef.current(),
       unsettled: () => localSaveGenerationRef.current.dirty,
       presence: (bytes) => documentPartPresenceRef.current?.receive(bytes),
@@ -6077,6 +6428,7 @@ export default function NoteEditor({
     hydration: hydrationCount,
     hydrated: editorHydrated,
     writable: editorMayEditBase,
+    mayWrite: !guestMode && !(pageWritable.known && !pageWritable.writable),
     appendBlocks: appendDocumentPartBlocks,
     keptLayoutOf: keptLayoutOfDocumentPart,
     layoutBusy: documentPartsLayoutBusy,
@@ -6091,6 +6443,7 @@ export default function NoteEditor({
     storedForm: storedFormOfPartBlocks,
     hydrationToken: readHydrationApplied,
   });
+  useLayoutEffect(() => { bodyRoomAcceptingRef.current = documentParts.bodyRoomAccepting; }, [documentParts.bodyRoomAccepting]);
   // The view as stored, part by part (a page held as parts): read by the wait
   // for a closing tab's save, which compared the whole view with the body alone.
   const docsViewHoldsStoredRef = useRef<((storedBody: unknown) => Promise<boolean | null>) | null>(null);
@@ -6139,18 +6492,34 @@ export default function NoteEditor({
   }, [autosave.saveStatus]);
   // Another member's room save moved the page's version on: a rename from here
   // is made on it (the page's save sends no body while the room holds it).
+  // Only a save made by the body's room, and only while that room is read here
+  // and takes input: its words then reach this view through the room. A save
+  // of the whole page from another window (of this account or anyone's) is no
+  // such save -- its words are not in this view, and a body sent from here on
+  
+  // save's words stored at v4, this window's base moved to v4 by the save's
+  // event, and its own whole-page save at v5 stored the page without them.
+  // The view then saves on the version whose content it holds, and the server
+  // answers a later version with a conflict this view merges.
+  // `window.__docsRemoteSaveMovesBaseAnyway = true`: as before.
   const noteVersionSavedElsewhere = autosave.noteVersionSavedElsewhere;
+  const bodyRoomAccepting = documentParts.bodyRoomAccepting;
   useEffect(() => {
     if (!documentPartsPage || !pageId) return undefined;
     const onSaved = (event: Event) => {
-      const detail = (event as CustomEvent<{ pageId?: string; contentVersion?: unknown }>).detail;
-      if (detail?.pageId === pageId && typeof detail.contentVersion === "number" && pageHeldByPartRoom(pageId)) {
-        noteVersionSavedElsewhere(detail.contentVersion);
+      const detail = (event as CustomEvent<{ pageId?: string; contentVersion?: unknown; viaRoom?: unknown }>).detail;
+      if (detail?.pageId !== pageId || typeof detail.contentVersion !== "number" || !pageHeldByPartRoom(pageId)) return;
+      const anyway = (window as Window & { __docsRemoteSaveMovesBaseAnyway?: boolean }).__docsRemoteSaveMovesBaseAnyway === true;
+      const accepting = typeof bodyRoomAccepting === "function" ? bodyRoomAccepting() : false;
+      if (!remoteSaveMovesPartsBase(detail, accepting, anyway)) {
+        traceDocsHandover({ step: "remote-save-base-kept", version: detail.contentVersion, viaRoom: detail.viaRoom === true });
+        return;
       }
+      noteVersionSavedElsewhere(detail.contentVersion);
     };
     window.addEventListener(PAGE_REMOTE_SAVED_EVENT, onSaved);
     return () => window.removeEventListener(PAGE_REMOTE_SAVED_EVENT, onSaved);
-  }, [documentPartsPage, noteVersionSavedElsewhere, pageId]);
+  }, [bodyRoomAccepting, documentPartsPage, noteVersionSavedElsewhere, pageId]);
   // Where the others are, on the page's own carets layer.
   const sendDocumentPartPresence = documentParts.sendPresence;
   useEffect(() => {
@@ -6345,6 +6714,7 @@ export default function NoteEditor({
       // states (Reading View, a protection, a page they may no longer edit).
       const view = (editor as unknown as { view?: EditorView }).view;
       if (!editorSurfaceEditable) {
+        viewFocusedAtReadOnlyRef.current = Boolean(view && !view.isDestroyed && view.hasFocus());
         viewFocusLostToReadOnlyRef.current = Boolean(view && !view.isDestroyed && view.hasFocus() &&
           underlyingShellWriteAllowed && !readingViewActive && !importing && !commentOnlyProtected);
       }
@@ -6362,6 +6732,83 @@ export default function NoteEditor({
     }
     setCommentOnlyLane(editor, commentOnlyLane && !readingViewActive);
   });
+
+  // A view that shows an older page than the one the autosave has handed it
+  // takes no input until it has taken that page in. The hook hands the editor
+  // the page it read and, in the same moment, ends the kept copy's preview and
+  // moves the save base; the editor puts the page into its view a moment later
+  // (its hydration, below). Meanwhile the view, editable again, still shows the
+  // kept copy: what was typed into it went out on the newer version as a whole
+  
+  
+  // B's words, A's held key typed into the v4 view 1.5 s before the view took
+  // v5 in, saved on base 5 -- v6 without B's words, and A's view then without
+  // its own). Keys typed in that moment are the window's (held-keys: an editor
+  // that takes no input holds them) and go in once the page is in. Only while
+  // the page handed over is newer than the one shown, never while an input
+  // method composes, and at most VIEW_BEHIND_DELIVERY_SHUT_MS.
+  // `window.__docsViewBehindDeliveryEditableOff = true`: as before.
+  const deliveredPageRef = useRef({ pageId: null as string | null, version: 0, nonce: -1 });
+  const deliveredVersion = autosave.page?.content_version;
+  deliveredPageRef.current = {
+    pageId: autosave.page?.id ?? null,
+    version: validContentVersion(deliveredVersion) ? deliveredVersion : 0,
+    nonce: autosave.reloadNonce,
+  };
+  const viewBehindDeliverySinceRef = useRef<{ nonce: number; at: number } | null>(null);
+  const viewBehindDeliveryShutRef = useRef(false);
+  const viewBehindDelivery = useCallback((view: EditorView | null): boolean => {
+    if (guestMode || viewBehindDeliveryEditableOff()) return false;
+    const delivered = deliveredPageRef.current;
+    const behind = editorHydratedRef.current && delivered.pageId !== null &&
+      loadedPageIdRef.current === delivered.pageId &&
+      delivered.nonce !== hydratedReloadNonceRef.current &&
+      hydratedContentVersionRef.current > 0 && delivered.version > hydratedContentVersionRef.current;
+    if (!behind) {
+      viewBehindDeliverySinceRef.current = null;
+      return false;
+    }
+    const since = viewBehindDeliverySinceRef.current;
+    const now = Date.now();
+    if (!since || since.nonce !== delivered.nonce) {
+      viewBehindDeliverySinceRef.current = { nonce: delivered.nonce, at: now };
+    } else if (now - since.at >= VIEW_BEHIND_DELIVERY_SHUT_MS) {
+      return false;
+    }
+    return !(view && !view.isDestroyed && view.composing);
+  }, [guestMode]);
+  // The view's own editable prop: asked by ProseMirror before the editor's own
+  // (its direct props come first), so it only ever shuts, never opens.
+  useLayoutEffect(() => {
+    if (!isUsableEditor(editor)) return undefined;
+    const view = (editor as unknown as { view?: EditorView }).view;
+    if (!view || view.isDestroyed) return undefined;
+    view.setProps({
+      editable: () => {
+        const shut = viewBehindDelivery(view);
+        if (shut !== viewBehindDeliveryShutRef.current) {
+          viewBehindDeliveryShutRef.current = shut;
+          const delivered = deliveredPageRef.current;
+          traceDocsHandover({ step: shut ? "view-behind-delivery" : "view-behind-delivery-open",
+            shown: hydratedContentVersionRef.current, delivered: delivered.version });
+        }
+        return !shut;
+      },
+    });
+    return undefined;
+  }, [editor, viewBehindDelivery]);
+  // ProseMirror asks again as its state changes; a page handed over, a
+  // hydration done and the time limit change none, so it is asked here.
+  useLayoutEffect(() => {
+    if (!isUsableEditor(editor)) return undefined;
+    const view = (editor as unknown as { view?: EditorView }).view;
+    if (!view || view.isDestroyed) return undefined;
+    const ask = () => { if (!view.isDestroyed && view.editable === viewBehindDelivery(view)) view.setProps({}); };
+    ask();
+    if (!viewBehindDeliveryShutRef.current) return undefined;
+    const timer = window.setTimeout(ask, VIEW_BEHIND_DELIVERY_SHUT_MS + 50);
+    return () => window.clearTimeout(timer);
+  }, [editor, viewBehindDelivery, autosave.reloadNonce, autosave.page?.content_version, hydrationCount, editorSurfaceEditable]);
 
   useEffect(() => {
     if (!collabSession || !isUsableEditor(editor)) {
@@ -6696,6 +7143,15 @@ export default function NoteEditor({
   }, [autoRecoverEnabled, pageId]);
   useEffect(() => {
     if (!editor || !autoRecoverEnabled || !pageId) return undefined;
+    const noteTyped = (ids: Iterable<string | null>, unnamed: boolean) => {
+      const typed = typedHereRef.current.pageId === pageId ? typedHereRef.current
+        : (typedHereRef.current = { pageId, blocks: new Set(), unnamed: false });
+      for (const id of ids) {
+        if (id) typed.blocks.add(id);
+        else unnamed = true;
+      }
+      if (unnamed) typed.unnamed = true;
+    };
     const onTransaction = ({ transaction }: { transaction: { docChanged: boolean; getMeta(key: unknown): unknown; before?: unknown } }) => {
       // An Undo is the reader's change too, whichever history carried it: a
       // copy that stopped at the edit it undid brought that edit back on reopen.
@@ -6706,6 +7162,7 @@ export default function NoteEditor({
         undoRedo: sync?.isUndoRedoOperation === true,
         canonicalHistory: () => isCanonicalDocumentHistoryTransaction(editor),
       })) return;
+      readerEditedPageRef.current = pageId;
       // The blocks this change left other than they were (and what its
       // appended maintenance made of them), each named by the id it is saved
       // as: the closing edits. Noted from the first change of the page's
@@ -6719,9 +7176,11 @@ export default function NoteEditor({
         if (before && after && typeof before.child === "function" && typeof after.child === "function") {
           const touched = changeTouches(before, after, "pageBlock");
           tracker.touch(touched.ids, touched.baseOf, touched.unsure);
-        } else tracker.touch([], () => null, "document");
+          noteTyped(touched.ids, touched.unsure !== null);
+        } else { tracker.touch([], () => null, "document"); noteTyped([], true); }
       } catch {
         tracker.touch([], () => null, "document");
+        noteTyped([], true);
       }
       const reading = autoRecoverReadRef.current;
       if (!reading) return;
@@ -6758,31 +7217,50 @@ export default function NoteEditor({
       () => !inkWritingActive()));
     };
     editor.on("transaction", onTransaction as never);
-    return () => { editor.off("transaction", onTransaction as never); };
+    // The reader's changes are told from here on: none since the page was
+    // last read in is a view this reader has not touched.
+    const untouched = () => {
+      const typed = typedHereRef.current;
+      return typed.pageId === pageId && typed.blocks.size === 0 && !typed.unnamed;
+    };
+    viewUntouchedSinceReadRef.current = untouched;
+    return () => {
+      editor.off("transaction", onTransaction as never);
+      if (viewUntouchedSinceReadRef.current === untouched) viewUntouchedSinceReadRef.current = () => false;
+    };
   }, [editor, autoRecoverEnabled, pageId, readLiveDocumentForSaveBase]);
   useEffect(() => {
     // Not while the editor holds typing its save has not queued yet (the
     // typing pause): the hook already reads saved then, and the clear
     // cancelled the copy those keystrokes were being written to.
+    // Nor once the page takes no edits: "saved" then says only that the save
+    // let them go (useRefusedDocumentEdits keeps them, and clears this copy
+    // when it has).
+    if (pageWritable.known && !pageWritable.writable) return;
     if (autoRecoverEnabled && pageId && autosave.saveStatus === "saved" && !autosave.isDirty &&
         !(localSaveGenerationRef.current.pageId === pageId && localSaveGenerationRef.current.dirty)) {
       clearCurrentAutoRecover(pageId);
     }
-  }, [autoRecoverEnabled, pageId, autosave.saveStatus, autosave.isDirty]);
+  }, [autoRecoverEnabled, pageId, autosave.saveStatus, autosave.isDirty, pageWritable.known, pageWritable.writable]);
   // The conflict notice's Reload: the document as this view holds it is set
   // aside first -- offered at the next open, never merged unasked
   // ("kept-server-version", below) -- and then the saved version replaces it.
   
   // conflict came while its member typed).
-  const keepDocumentDiscardedByReload = useCallback(async () => {
-    if (!autoRecoverEnabled || !pageId) return;
+  // Said: "kept" (a copy written), "nothing" (the view holds nothing the page
+  // has not), "failed" (no copy could be written: the reading that follows sets
+  // the view aside in memory and offers it, rehydrateCarryRef).
+  const keepDocumentDiscardedByReload = useCallback(async (): Promise<"kept" | "nothing" | "failed"> => {
+    if (!autoRecoverEnabled || !pageId) return "failed";
     const content = readLiveDocumentForSaveBase();
     const base = autosave.page?.content_json ?? null;
-    if (!content || (base && sameAuthoredBody(content, base))) return;
-    await setAsideAutoRecoverCopy(pageId, {
+    if (!content) return "failed";
+    if (base && sameAuthoredBody(content, base)) return "nothing";
+    const slot = await setAsideAutoRecoverCopy(pageId, {
       payload: { content: content as Record<string, unknown>, ...(base ? { extra: { [AUTORECOVER_BASE_KEY]: base } } : {}) },
       baseContentVersion: autoRecoverBaseRef.current, reason: "kept-server-version",
     }).catch(() => null);
+    return slot ? "kept" : "failed";
   }, [autoRecoverEnabled, autosave.page, pageId, readLiveDocumentForSaveBase]);
   useEffect(() => {
     if (!autoRecoverEnabled || !pageId || autoRecoverCheckedRef.current) return undefined;
@@ -6870,7 +7348,7 @@ export default function NoteEditor({
         
         if (copy.reason === "discarded-for-remote" && keptForPartsPageRef.current === pageId) continue;
         // Kept aside on an earlier opening: offered, never merged unasked.
-        if (copy.reason === "kept-server-version") {
+        if (copy.reason === "kept-server-version" || copy.reason === "permission-lost") {
           offered.push(copy);
           setDocsOfferedCopies([...offered]);
           continue;
@@ -6975,7 +7453,7 @@ export default function NoteEditor({
             return Boolean(view && sameAuthoredBody(view, copy.payload.content));
           };
           if (!viewHoldsCopy() && !docsHoldsUnsavedRef.current) {
-            await (traceDocsHandover({ step: "discard-reload", why: "autorecover-stored" }), autosave.discardLocalAndReload()).catch(() => null);
+            await readShownPageAgainRef.current("autorecover-stored").catch(() => null);
             for (let tries = 0; tries < 16 && !run.cancelled && !viewHoldsCopy(); tries += 1) {
               await new Promise((resolve) => window.setTimeout(resolve, 500));
             }
@@ -7165,6 +7643,11 @@ export default function NoteEditor({
         let landed = false;
         let lastVersion: number | null = null;
         let still = 0;
+        // Read again twice under the reader, who holds nothing unsaved here;
+        // a view that still shows another body then (its room behind the
+        // save) is opened once from the stored one; not more: it was read
+        // again every 1.5 s for a minute.
+        let readAgain = 0;
         for (let tries = 0; tries < 40 && !run.cancelled; tries += 1) {
           await new Promise((resolve) => window.setTimeout(resolve, 1_500));
           if (run.cancelled) return;
@@ -7190,13 +7673,17 @@ export default function NoteEditor({
           // The page this view opened on may already be the last of those
           // saves while the view still shows an earlier one (a copy or the
           // room behind it): a page that holds still is the one to show.
-          if (stored && !shows && (landed ? still >= 1 : still >= 2)) {
+          if (stored && !shows && readAgain < CLOSING_SAVE_REREADS && (landed ? still >= 1 : still >= 2)) {
             setDocsCatchingUp(true);
-            await (traceDocsHandover({ step: "discard-reload", why: "autorecover-closing-save" }), autosave.discardLocalAndReload()).catch(() => null);
+            readAgain += 1;
+            await readShownPageAgainRef.current("autorecover-closing-save", readAgain === CLOSING_SAVE_REREADS).catch(() => null);
             if (run.cancelled) return;
             continue;
           }
           if (shows && still >= 2) break;
+          // Read again as often as it may be, and still another body: what the
+          // closed tab left is offered above, and the reader is let type.
+          if (!shows && readAgain >= CLOSING_SAVE_REREADS && still >= 2) break;
           // Another member's saves keep the page from holding still: once the
           // closing tab's saves are past hearing of, a view that holds the
           // page is caught up.
@@ -7371,12 +7858,24 @@ export default function NoteEditor({
   
   const docsHoldsUnsaved = useCallback(() => docsHoldsUnsavedRef.current ||
     (localSaveGenerationRef.current.pageId === pageId && localSaveGenerationRef.current.dirty), [pageId]);
+  // (A contents entry or another island being typed in holds words no
+  // transaction has yet: unsaved as much as the typing pause is.)
+  docsHoldsUnsavedNowRef.current = () => docsHoldsUnsaved() || documentParts.state.saving ||
+    islandDraftsUnwritten(islandDraftRootRef.current);
   useEffect(() => {
     if (!pageId || guestMode || previewMode) return undefined;
     return registerUnsavedWorkHold(`document:${pageId}`, docsHoldsUnsaved);
   }, [pageId, guestMode, previewMode, docsHoldsUnsaved]);
   // An equation still open in its editor as the page goes (the window
   // closed, the app quit): written as Done writes it (lib/draft-commit-on-leave).
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    try {
+      islandDraftRootRef.current = editor.view.dom;
+    } catch {
+      // no view yet: set when the editor has one (this effect runs again)
+    }
+  }, [editor]);
   useDraftCommitOnLeave(`document-equations:${pageId}`, () => {
     if (editor && !editor.isDestroyed) commitOpenEquationDrafts(editor.view.dom);
   }, Boolean(pageId) && !previewMode);
@@ -7504,6 +8003,78 @@ export default function NoteEditor({
       window.removeEventListener(AUTH_SESSION_RESTORED_EVENT, onRestored);
     };
   }, [guestMode, previewMode, docsHoldsUnsaved]);
+  // A parts page's local edit whose page draft held nothing of the page's to
+  // send (an edit of a later part, saved by its part; a body its room holds):
+  // no page receipt will come for it, and it read "unsaved" -- the face said
+  
+  // bs63p2/bs63p3: stored 16 s after the keys, "Save" five minutes later; and
+  // the page kept as unsaved at closing, its partial copy merged at the next
+  // opening as the whole document). It reads saved once the parts hold
+  // nothing unsaved and no newer edit came. `window.__docsPartsOnlyEditSettlesOff = true`: as before.
+  useEffect(() => {
+    if (!documentPartsPage || guestMode || previewMode || localSaveStatus !== "unsaved") return undefined;
+    // (the parts' save state is read through its ref: a change of it is a look of the interval)
+    if ((window as Window & { __docsPartsOnlyEditSettlesOff?: boolean }).__docsPartsOnlyEditSettlesOff === true) return undefined;
+    // The same generation found settled at two looks in a row (a second
+    // apart) settles: a draft handed over between a look and the render that
+    // says so is never taken for done.
+    let seen = -1;
+    // Why the last look did not settle (trace parts-settle-waits, said once per change).
+    let lastWhy = "";
+    const waits = (why: string) => {
+      seen = -1;
+      if (why === lastWhy) return;
+      lastWhy = why;
+      const state = localSaveGenerationRef.current;
+      traceDocsHandover({ step: "parts-settle-waits", why, generation: state.generation, queued: state.queuedGeneration });
+    };
+    const look = () => {
+      const state = localSaveGenerationRef.current;
+      if (!state.dirty || state.pageId !== pageId) { waits("not-dirty"); return; }
+      // Its page draft held nothing to send (prepareDocumentPartsDraft), or --
+      // a part's edit whose page draft went with the body unchanged, the
+      // autosave finding nothing new in it and so answering with no receipt
+      
+      // the face "Not saved -- retrying" until the window closed; the stall
+      // report: raw saved, not dirty, no part saving, local unsaved) -- the
+      // generation's draft was handed to the autosave, which holds nothing
+      // still to send of all it was handed (readSettledSave).
+      const nothingToSend = state.generation === documentPartsNothingToSendAtRef.current;
+      const handedAndHeld = state.queuedGeneration === state.generation && state.queuedDraft !== null &&
+        !(state.queuedDraft.content_json && documentPartsNotTakenRef.current.has(state.queuedDraft.content_json as object)) &&
+        pendingSerializeRef.current === null && serializeTimerRef.current === null && draftFlushesRef.current.size === 0 &&
+        (readSettledSave ? readSettledSave() !== null : false);
+      if (!nothingToSend && !handedAndHeld) {
+        waits(state.queuedGeneration !== state.generation ? "not-handed" : state.queuedDraft === null ? "no-draft"
+          : pendingSerializeRef.current !== null || serializeTimerRef.current !== null || draftFlushesRef.current.size > 0 ? "serializing"
+            : readSettledSave && readSettledSave() === null ? "autosave-holds" : "parts-not-taken");
+        return;
+      }
+      // What says unsaved is only what the server has not confirmed: the
+      // autosave holding a draft to send or one on its way, a part's save
+      // pending or a part room's update unacknowledged (documentPartsSaving).
+      // A reading of the view against the stored page (the closing edits')
+      // is no such thing: after the page was read again, handed over or
+      // split anew by the server it compared the view with a body of before,
+      // and the face said "Not saved -- retrying" over a page stored a
+      
+      // bs65a / bs65b on the build of 8960dbe5367). Switch: window.__docsSettleReadsViewOn = true reads it again.
+      if (documentPartsSavingRef.current) { waits("part-saving"); return; }
+      if (autosave.isSaving || autosave.isDirty) { waits("autosave-busy"); return; }
+      if ((window as Window & { __docsSettleReadsViewOn?: boolean }).__docsSettleReadsViewOn === true) {
+        let holdsNothing = false;
+        try { holdsNothing = docsPartsHoldsNothingRef.current ? docsPartsHoldsNothingRef.current() : false; } catch { holdsNothing = false; }
+        if (!holdsNothing) { waits("view-differs"); return; }
+      }
+      if (!nothingToSend && seen !== state.generation) { seen = state.generation; return; }
+      localSaveGenerationRef.current = { ...state, queuedDraft: null, dirty: false, dirtyBaseContentVersion: null, dirtyBaseTitle: null };
+      traceDocsHandover({ step: "parts-only-edit-settled", generation: state.generation, how: nothingToSend ? "nothing-to-send" : "handed-and-held" });
+      setTrackedLocalSaveStatus("saved");
+    };
+    look();
+    const timer = window.setInterval(look, 1_000);
+    return () => window.clearInterval(timer);
+  }, [autosave.isDirty, autosave.isSaving, documentPartsPage, guestMode, localSaveStatus, pageId, previewMode, readSettledSave, setTrackedLocalSaveStatus]);
   useEffect(() => {
     if (!docsSessionHeld) return undefined;
     return watchSessionRestore(() => {
@@ -7547,20 +8118,339 @@ export default function NoteEditor({
   // the kept body is merged into it block by block against the body it was
   // edited from, a block both sides changed kept twice, then saved. The
   // conflict banner is only the fallback after three failed merges.
+  // ---- The page read again, the view left where it is ---------------------
+  // A page held as parts that is on the screen is read again without its
+  // editor going: the body just read goes into the view beside what was typed
+  // since, in one change that is no step of this reader's Undo, with the caret,
+  // the selection and the scroll at their words (document-page-parts
+  // landStoredBody). What used to end with the editor going -- a word half
+  // composed, a draft open in a box of its own, a save drafted from the old
+  // view -- is ended here, before the view is read.
+  // `window.__docsRereadInPlaceOff = true`: the page is left and opened again.
+  /** The body the server last answered a save of this editor's with, and its
+   * version: what came back, never what was sent. */
+  const serverAnsweredBody = (): { content: Record<string, unknown>; version: number } | null => {
+    const page = autosaveAcknowledgementRef.current?.page;
+    return page?.id === pageId && validContentVersion(page.content_version) && page.content_json && typeof page.content_json === "object"
+      ? { content: page.content_json as Record<string, unknown>, version: page.content_version } : null;
+  };
+  /** The blocks typed into here and not answered by the server as they stand
+   * (`answered`: the body of the last save it accepted, as it came back). Null
+   * where the reader's changes are not followed: every block is asked. */
+  const typedNotStoredYet = (answered: unknown): ReadonlySet<string> | null => {
+    const typed = typedHereRef.current;
+    if (!autoRecoverEnabled) return null;
+    const blocksById = (body: unknown) => {
+      const blocks = body && typeof body === "object" ? (body as { content?: unknown }).content : null;
+      return new Map((Array.isArray(blocks) ? blocks : []).flatMap((block: { attrs?: { block_id?: unknown } } | null) => {
+        const id = block?.attrs?.block_id;
+        return typeof id === "string" && id ? [[id, block] as const] : [];
+      }));
+    };
+    const shown = blocksById(readLiveDocumentForSaveBase());
+    const held = blocksById(answered);
+    const asked = typed.pageId !== pageId ? [] : typed.unnamed ? [...shown.keys()] : [...typed.blocks];
+    return new Set(asked.filter((id) => !held.has(id) || !sameAuthoredBlock(held.get(id), shown.get(id))));
+  };
+  /** The view was read against the very page just read and holds nothing more:
+   * what this editor counted as unsaved is in it. */
+  const noteRereadHoldsNothing = () => {
+    const state = localSaveGenerationRef.current;
+    if (state.pageId !== pageId || !state.dirty) return;
+    localSaveGenerationRef.current = { ...state, queuedDraft: null, dirty: false, dirtyBaseContentVersion: null, dirtyBaseTitle: null };
+    setTrackedLocalSaveStatus("saved");
+  };
+  const noteRereadBaseline = (page: PageItem, content: Record<string, unknown>) => {
+    if (!pageId || !validContentVersion(page.content_version)) return;
+    const baseline = acknowledgedDocumentBaselineRef.current;
+    acknowledgedDocumentBaselineRef.current = {
+      pageId, title: page.title, content, contentVersion: page.content_version,
+      contentSha256: validContentSha256(page.content_sha256) ? page.content_sha256 : null,
+    };
+    // Renamed elsewhere, and not here.
+    if (typeof page.title === "string" && baseline && titleRef.current === (baseline.title ?? "") && page.title !== titleRef.current) {
+      setTrackedTitle(page.title);
+      onTitleChange?.(page.title, "loaded");
+    }
+  };
+  // A second hydration of this page (its page object read again, a reload's
+  // nonce, the room's session or the editor's binding changed) used to put the
+  // page just read in the view's place, and what the author typed since the
+  
+  // letters typed the moment a reopened long page took input, gone eight
+  // seconds later at the second hydration; nothing kept, nothing said). What
+  // the view holds beyond the content it was last given is carried into the
+  // new content block by block (document-rehydrate-carry), before it goes in,
+  // in the same task: no save can be drafted in between. Where that cannot be
+  // done the view is set aside as a copy and offered, never dropped. A room's
+  // document the view adopts is the room's, as before.
+  // `window.__docsRehydrateCarriesEditsOff = true`: the view is replaced.
+  const setAsideRehydratedView = (content: Record<string, unknown>, base: Record<string, unknown>, why: string) => {
+    const page = pageId;
+    if (!page) return;
+    const payload = { content, extra: { [AUTORECOVER_BASE_KEY]: base } };
+    const version = autoRecoverBaseRef.current;
+    traceDocsHandover({ step: "rehydrate-set-aside", why });
+    void setAsideAutoRecoverCopy(page, { payload, baseContentVersion: version, reason: "kept-server-version" })
+      .catch(() => null)
+      .then((slot) => {
+        // Not kept in this browser: offered from memory all the same.
+        const copy: AutoRecoverCopy = { pageId: page, slot: slot ?? `aside:view-${Date.now().toString(36)}`, savedAt: Date.now(),
+          baseContentVersion: version, reason: "kept-server-version", payload, stale: false };
+        if (importPageIdRef.current === page) setDocsOfferedCopies((list) => [...list.filter((entry) => entry.slot !== copy.slot), copy]);
+      });
+  };
+  rehydrateCarryRef.current = {
+    plan: (why, next) => {
+      const target = editor;
+      const trace = (result: string, extra: Record<string, unknown> = {}) =>
+        traceDocsHandover({ step: "rehydrate", why, result, ...extra });
+      if (!pageId || guestMode || previewMode) return null;
+      if (rehydrateCarriesEditsOff()) { trace("off"); return null; }
+      const given = hydratedBodyRef.current;
+      if (!given || given.pageId !== pageId) { trace("no-base"); return null; }
+      if (given.editor !== target || !isUsableEditor(target)) { trace("editor-changed"); return null; }
+      const discard = why.includes("reloadNonce") && discardReloadAskedRef.current &&
+        Date.now() - discardReloadAskedRef.current.at < REHYDRATE_DISCARD_OWNS_MS ? discardReloadAskedRef.current.mode : null;
+      if (discard) discardReloadAskedRef.current = null;
+      if (discard === "kept") {
+        // The reading a discard asked for, the view's edits kept by the path that asked (a copy, the parts' handover).
+        trace("discard-owns");
+        return null;
+      }
+      const whole = readLiveDocumentForSaveBase();
+      if (!whole) { trace("no-view"); return null; }
+      if (discard === "set-aside") {
+        // Its reader chose the page over the view, and no copy could be kept: kept now, and offered.
+        const nothing = sameAuthoredBody(whole, given.content);
+        trace("discard-set-aside", { nothing });
+        if (!nothing) setAsideRehydratedView(whole, given.content, "reload-unkept");
+        return null;
+      }
+      const parts = hydratedAsPartsRef.current;
+      if (!parts && sameAuthoredBody(whole, given.content)) { trace("nothing", { blocks: 0, chars: 0 }); return null; }
+      const blocksOf = (body: Record<string, unknown>) => (Array.isArray(body.content) ? body.content as MergeBlock[] : []);
+      const view = parts ? (documentParts.bodyOfView?.(whole) ?? null) as MergeBlock[] | null : blocksOf(whole);
+      const laterUnsaved = parts && (documentParts.laterPartsUnsaved?.() ?? false);
+      const typed = typedHereRef.current.pageId !== pageId || typedHereRef.current.unnamed ? null : typedHereRef.current.blocks;
+      const base = draftBaseInEditorForm(blocksOf(given.content), editorFormOfPartBlocks) as MergeBlock[];
+      const nextBlocks = draftBaseInEditorForm(blocksOf(next), editorFormOfPartBlocks) as MergeBlock[];
+      let carry: RehydrateCarry = carryViewEditsIntoRehydration({ base, view, next: nextBlocks, typed });
+      // Its body cut elsewhere since (held as parts, or as other parts): the
+      // view's body is no longer the new content's.
+      if (carry.kind === "merged" && carry.carried.length && documentPartsCount(next) !== documentPartsCount(given.content)) {
+        carry = { kind: "set-aside", why: "parts-changed", changedBlocks: carry.changedBlocks, changedChars: carry.changedChars };
+      }
+      const said = carry.kind === "none" ? { blocks: 0, chars: 0 } : { blocks: carry.changedBlocks, chars: carry.changedChars };
+      if (laterUnsaved) {
+        // A later part's edit not stored yet goes with the parts' reset: the
+        // whole view is kept as well.
+        setAsideRehydratedView(whole, given.content, "later-parts");
+      }
+      if (carry.kind === "none") { trace("nothing", { ...said, laterUnsaved }); return null; }
+      if (carry.kind === "set-aside") {
+        trace("set-aside", { ...said, why: carry.why, laterUnsaved });
+        if (!laterUnsaved) setAsideRehydratedView(whole, given.content, carry.why);
+        return null;
+      }
+      if (!carry.carried.length) { trace("held", { ...said, laterUnsaved }); return null; }
+      const conflicts = carry.conflictPairs.filter((pair): pair is DocsRecoveryConflict =>
+        typeof pair.kept === "string" && typeof pair.copy === "string");
+      trace("carried", { ...said, carried: carry.carried.length, conflicts: conflicts.length, laterUnsaved, parts });
+      return { blocks: carry.blocks, carried: carry.carried, conflicts };
+    },
+    landed: (carried, next) => {
+      if (!pageId) return;
+      typedHereRef.current = { pageId, blocks: new Set(carried.carried.filter((id) => !id.startsWith("#"))),
+        unnamed: carried.carried.some((id) => id.startsWith("#")) };
+      if (carried.conflicts.length) {
+        const known = readDocsRecoveryConflicts(pageId);
+        const more = [...known, ...carried.conflicts.filter((pair) => !known.some((entry) => entry.copy === pair.copy))];
+        writeDocsRecoveryConflicts(pageId, more);
+        setDocsConflicts(more);
+      }
+      hydratedBodyRef.current = { pageId, editor, content: next };
+      // Unsaved until a save carries them (the hydration said Saved).
+      beginLocalSaveMutation();
+      void (saveSettledCurrentDocumentRef.current?.() ?? autosave.saveNow());
+    },
+  };
+  landRereadPageRef.current = async (page, ready) => {
+    const target = editor;
+    if (!pageId || page.id !== pageId || guestMode || previewMode || !editorHydratedRef.current || !isUsableEditor(target)) return { result: "rebind" };
+    if (!documentPartsPageRef.current || !hydratedAsPartsRef.current) {
+      // A page with one room, its model the one this view is bound to (the
+      // same epoch: rereadInPlace asked): the body is the room's, which holds
+      // this reader's edits and brings the others'. Only what the next save is
+      // made on moves; the room takes the newer checkpoint as it does after
+      // any save.
+      if (documentPartsPageRef.current !== hydratedAsPartsRef.current || documentPartsCount(page.content_json) > 1 ||
+          !canonicalReadyRef.current || hydratedBindingRef.current?.editor !== target || hydratedBindingRef.current.session !== collabSession || !page.page_causal_checkpoint) return { result: "rebind" };
+      if (documentHandoverRef.current || !ready()) return { result: "later" };
+      const normalized = normalizeDocumentForSave(page.content_json);
+      if (!normalized.ok) return { result: "rebind" };
+      const shown = readLiveDocumentForSaveBase();
+      if (!shown) return { result: "later" };
+      const stored = hydrateLegacyDocxOfficeMathStyles(normalized.document);
+      // (What was last agreed on stays: the page read may hold words the room
+      // has yet to bring into this view, and their absence is no deletion.)
+      const agreed = acknowledgedDocumentBaselineRef.current;
+      noteRereadBaseline(page, agreed?.pageId === pageId ? agreed.content : stored);
+      const changed = !sameAuthoredBody(shown, stored);
+      if (changed) beginLocalSaveMutation();
+      else noteRereadHoldsNothing();
+      traceDocsHandover({ step: "landed", by: "page-room", version: page.content_version ?? null, changed });
+      return { result: "landed", changed };
+    }
+    // Keys held for a reading still to come are typed into that one.
+    if (documentHandoverRef.current) return { result: "later" };
+    const raw = page.content_json;
+    const normalized = normalizeDocumentForSave(raw);
+    if (!normalized.ok || !savedDocumentAttrsAreRestorable(normalized.document)) return { result: "rebind" };
+    const view = (target as unknown as { view: EditorView }).view;
+    if (isImeCompositionActive(view) && !(await waitForImeBeforeSave(target, view, pageId))) return { result: "later" };
+    if (view.isDestroyed || importPageIdRef.current !== pageId || !ready()) return { result: "later" };
+    // (Drafts open in boxes of their own -- a contents entry being typed, import-speed 115toc's flushOpenDrafts --
+    // are put into the document here, first: what follows reads the document alone.)
+    flushOpenDrafts();
+    settleImeSerializeQueueFor({ pageId, editor: target, view });
+    registerDocumentPictureReferences(pageId, raw, page.notebook_id);
+    const baseline = acknowledgedDocumentBaselineRef.current;
+    const version = validContentVersion(page.content_version) ? page.content_version : null;
+    rereadKeptTwiceRef.current = 0;
+    // What both sides last agreed on is only ever what the server answered: the
+    // page of this editor's last accepted save, as it came back. Not the draft
+    // sent, nor the baseline kept here -- the rooms' "all held" moves that one
+    // to what this view shows under a version the server never had it in, and
+    
+    const agreed = serverAnsweredBody();
+    const landed = documentParts.landStoredBody({ content: raw, version }, agreed, typedNotStoredYet(agreed?.content));
+    if (landed.result !== "landed") {
+      // Not shown, and said so: what was typed is still only here.
+      setTrackedLocalSaveStatus("unsaved");
+      return { result: landed.result };
+    }
+    // In the body's room: unsaved until the rooms say they hold it all
+    // (documentPartRoomsSettledRef), as anything typed there is. A draft this
+    // editor did not make itself (one recovered as the page opened) is too.
+    if (landed.inRoom) {
+      beginLocalSaveMutation();
+      return { result: "landed", changed: false, inRoom: true };
+    }
+    const took = hydrateLegacyDocxOfficeMathStyles(normalized.document);
+    noteRereadBaseline(page, took);
+    // What the view stands on from here on (a second hydration reads its edits against it).
+    if (hydratedBodyRef.current?.pageId === pageId) hydratedBodyRef.current = { pageId, editor: target, content: took };
+    if (version !== null) serverReadBodyRef.current = { pageId, content: took, version };
+    if (!landed.changed) typedHereRef.current = { pageId, blocks: new Set(), unnamed: false };
+    if (landed.changed) beginLocalSaveMutation();
+    else noteRereadHoldsNothing();
+    rereadKeptTwiceRef.current = landed.conflicts.length;
+    const pairs = landed.conflicts.filter((pair): pair is DocsRecoveryConflict => typeof pair.kept === "string" && typeof pair.copy === "string");
+    if (pairs.length) {
+      const next = [...readDocsRecoveryConflicts(pageId), ...pairs];
+      writeDocsRecoveryConflicts(pageId, next);
+      setDocsConflicts(next);
+    }
+    return { result: "landed", changed: landed.changed };
+  };
+  readShownPageAgainRef.current = async (why, leave = false) => {
+    const again = !rereadInPlaceOff() && !leave ? autosave.rereadInPlace : undefined;
+    if (again) {
+      traceDocsHandover({ step: "reread-in-place", why });
+      const read = await again();
+      traceDocsHandover({ step: "reread-done", why, result: read.result });
+      if (read.result === "later") return null;
+      if (read.result === "landed") {
+        if (read.changed || read.inRoom) void (saveSettledCurrentDocumentRef.current?.() ?? autosave.saveNow());
+        if (documentPartsPageRef.current) await documentParts.landStoredParts();
+        return read.page;
+      }
+    }
+    // The page is left below, its draft and this tab's copy of it with it:
+    // only while this reader holds nothing the page may not have (asked now,
+    // the typing pause and the later parts included).
+    if (docsHoldsUnsavedNowRef.current()) return null;
+    traceDocsHandover({ step: "discard-reload", why });
+    return autosave.discardLocalAndReload();
+  };
+  const autosaveAcknowledgementRef = useRef(autosave.lastSaveAcknowledgement);
+  autosaveAcknowledgementRef.current = autosave.lastSaveAcknowledgement;
+  // A save made elsewhere that this view has not seen (its window's notice,
+  // the page's room not started yet): read in where the view stands. The
+  // window used to mount the whole editor anew for it, its Undo and its place
+  // gone -- in production some four to nine documents a day, each within ten
+  
+  const refreshingShownRef = useRef<{ pageId: string; wanted: number } | null>(null);
+  refreshShownPageRef.current = (minimumVersion) => {
+    if (!pageId) return;
+    const under = refreshingShownRef.current;
+    if (under?.pageId === pageId) { under.wanted = Math.max(under.wanted, minimumVersion); return; }
+    const run = { pageId, wanted: minimumVersion };
+    refreshingShownRef.current = run;
+    void (async () => {
+      try {
+        for (let tries = 0; tries < 8 && importPageIdRef.current === run.pageId; tries += 1) {
+          if (autoRecoverBaseRef.current >= run.wanted) return;
+          const read = await (autosaveRereadRef.current?.() ?? Promise.resolve({ result: "rebind" as const })).catch(() => ({ result: "later" as const }));
+          traceDocsHandover({ step: "reread-done", why: "saved-elsewhere", result: read.result });
+          if (importPageIdRef.current !== run.pageId) return;
+          if (read.result === "landed") {
+            if (read.changed || read.inRoom) void (saveSettledCurrentDocumentRef.current?.() ?? autosave.saveNow());
+            if (documentPartsPageRef.current) await documentParts.landStoredParts();
+            // (The view's version is this page's from its next render.)
+            await new Promise((resolve) => window.setTimeout(resolve, 0));
+            continue;
+          }
+          // Held another way now: opened again, while the reader holds nothing.
+          if (read.result === "rebind" && !docsHoldsUnsavedNowRef.current()) { await autosaveReloadRef.current(); return; }
+          await new Promise((resolve) => window.setTimeout(resolve, Math.min(15_000, 1_000 * 2 ** tries)));
+        }
+      } finally {
+        if (refreshingShownRef.current === run) refreshingShownRef.current = null;
+      }
+    })();
+  };
+  const autosaveRereadRef = useRef(autosave.rereadInPlace);
+  autosaveRereadRef.current = autosave.rereadInPlace;
+  const conflictRereadRef = useRef<symbol | null>(null);
+  /** How many blocks the page last read in place was merged into twice. */
+  const rereadKeptTwiceRef = useRef(0);
+  /** The page, and the reading of it, whose conflict this view cannot take in place. */
+  const conflictRebindPageRef = useRef<string | null>(null);
+  const hasConflictRef = useRef(autosave.hasConflict);
+  hasConflictRef.current = autosave.hasConflict;
   const [conflictMerging, setConflictMerging] = useState(false);
   const conflictMergingRef = useRef(false);
   conflictMergingRef.current = conflictMerging;
   // Bumped to look again at a conflict a round could not merge yet.
   const [conflictMergeTick, setConflictMergeTick] = useState(0);
   const conflictMergeFailuresRef = useRef(0);
+  // Every round a conflict's merge may take has been taken (or none is left):
+  // from then on the conflict is the reader's, its bar and "Save conflict"
+  // shown. Before, the merge is still working on it, and the reader is told
+  
+  // "Save conflict -- Reload it before saving again" stood over the in-place
+  // merge's rounds, which were still to land the words).
+  const [conflictRoundsSpent, setConflictRoundsSpent] = useState(false);
+  const countConflictMergeRound = () => {
+    conflictMergeFailuresRef.current += 1;
+    if (conflictMergeFailuresRef.current >= CONFLICT_MERGE_ROUNDS) setConflictRoundsSpent(true);
+  };
+  const forgetConflictMergeRounds = () => {
+    conflictMergeFailuresRef.current = 0;
+    setConflictRoundsSpent(false);
+  };
   // The merge outlives the conflict state it clears (the reload ends it); only
   // leaving the page stops it.
   const conflictMergePageRef = useRef<string | null>(pageId);
   useEffect(() => {
     conflictMergePageRef.current = pageId;
-    conflictMergeFailuresRef.current = 0;
+    forgetConflictMergeRounds();
     setConflictMerging(false);
     setConflictCopyUnmerged(false);
+    conflictRereadRef.current = null;
+    conflictRebindPageRef.current = null;
     return () => { conflictMergePageRef.current = null; };
   }, [pageId]);
   useEffect(() => {
@@ -7569,6 +8459,53 @@ export default function NoteEditor({
     // left for the page's next opening, and the tab said "saved").
     if ((!autosave.hasConflict && !conflictCopyUnmergedRef.current) || previewMode || guestMode || !pageId || conflictMerging ||
         conflictMergeFailuresRef.current >= CONFLICT_MERGE_ROUNDS) return;
+    // A page held as parts is read again under its reader: nothing is taken
+    // from the view, so nothing has to be held or put back, and nothing is let
+    // go before the view holds both sides' edits (landRereadPageRef). Where it
+    // cannot be said yet, the view stands as it is, unsaved, its copy on this
+    // device, and it is asked again; only a page that must be opened anew
+    // goes the way below.
+    if (!conflictCopyUnmergedRef.current && autosave.rereadInPlace &&
+        (documentPartsPageRef.current ? hydratedAsPartsRef.current : canonicalReadyRef.current) && !rereadInPlaceOff() && conflictRebindPageRef.current !== `${pageId}:${hydrationAppliedRef.current}`) {
+      const round = Symbol("conflict-reread");
+      conflictRereadRef.current = round;
+      const mergingPage = pageId;
+      setConflictMerging(true);
+      void flushAutoRecoverWrites();
+      void (async () => {
+        const over = () => conflictRereadRef.current !== round || conflictMergePageRef.current !== mergingPage;
+        while (!over()) {
+          // The page refused again after it was read (counted until a save is
+          // taken): ever later, and from the last round on with the choice put
+          // to the reader beside it.
+          const failed = conflictMergeFailuresRef.current;
+          if (failed > 0) await new Promise((resolve) => window.setTimeout(resolve, Math.min(30_000, 1_000 * 2 ** Math.min(failed, 5))));
+          if (over()) return;
+          if (!hasConflictRef.current) break;
+          countConflictMergeRound();
+          if (conflictMergeFailuresRef.current >= CONFLICT_MERGE_ROUNDS) setConflictMerging(false);
+          traceDocsHandover({ step: "reread-in-place", why: "conflict-merge", round: conflictMergeFailuresRef.current });
+          const read = await (autosaveRereadRef.current?.() ?? Promise.resolve({ result: "rebind" as const })).catch(() => ({ result: "later" as const }));
+          traceDocsHandover({ step: "reread-done", why: "conflict-merge", result: read.result });
+          if (over()) return;
+          if (read.result === "landed") {
+            const conflicts = rereadKeptTwiceRef.current;
+            reportConflictMergeOutcome({ outcome: read.changed ? "merged" : "unchanged", conflicts, grew: conflicts > 0, partialView: true });
+            void (saveSettledCurrentDocumentRef.current?.() ?? autosave.saveNow());
+            break;
+          }
+          if (read.result === "rebind") {
+            conflictRebindPageRef.current = `${mergingPage}:${hydrationAppliedRef.current}`;
+            forgetConflictMergeRounds();
+            setConflictMergeTick((tick) => tick + 1);
+            break;
+          }
+        }
+        if (conflictRereadRef.current === round) conflictRereadRef.current = null;
+        if (conflictMergePageRef.current === mergingPage) setConflictMerging(false);
+      })();
+      return;
+    }
     // A page held as parts is built again by the read below (every part
     // loaded anew, a minute on a long book): from the moment its edits are
     // taken, what is typed is held and typed at its place once the view takes
@@ -7599,15 +8536,20 @@ export default function NoteEditor({
     }
     traceDocsHandover({ step: "conflict-merge-start", reading: hydrationAppliedRef.current, parts: hydratedAsPartsRef.current,
       failures: conflictMergeFailuresRef.current });
-    const base = acknowledgedDocumentBaselineRef.current?.pageId === pageId
-      ? acknowledgedDocumentBaselineRef.current.content : null;
+    // (A page held as parts: the server's own body, as landRereadPageRef
+    // takes it; the baseline kept here can be ahead of every version it had.)
+    const read = serverReadBodyRef.current?.pageId === pageId ? serverReadBodyRef.current : null, answered = serverAnsweredBody();
+    const base = documentPartsPageRef.current && read
+      ? (answered && answered.version > read.version ? answered.content : read.content)
+      : acknowledgedDocumentBaselineRef.current?.pageId === pageId
+        ? acknowledgedDocumentBaselineRef.current.content : null;
     const baseVersion = autoRecoverBaseRef.current;
     const mergingPage = pageId;
     const isCancelled = () => conflictMergePageRef.current !== mergingPage;
     // Counted until a save lands: a conflict merges do not resolve goes to
     // the reader after CONFLICT_MERGE_ROUNDS rounds instead of reloading in
     // a loop.
-    conflictMergeFailuresRef.current += 1;
+    countConflictMergeRound();
     setConflictMerging(true);
     setConflictCopyUnmerged(true);
     void (async () => {
@@ -7642,7 +8584,7 @@ export default function NoteEditor({
       // h5a1-1's last 8 keys the same way). Merged once the view holds a
       // reading made after this one began (or, past its time, as it is).
       const readingBefore = hydrationAppliedRef.current;
-      const page = await (traceDocsHandover({ step: "discard-reload", why: "conflict-merge" }), autosave.discardLocalAndReload()).catch(() => null);
+      const page = await (traceDocsHandover({ step: "discard-reload", why: "conflict-merge" }), (discardReloadAskedRef.current = { at: Date.now(), mode: "kept" }, autosave.discardLocalAndReload())).catch(() => null);
       if (isCancelled()) return;
       if (!page) { fail(); return; }
       const readAt = Date.now();
@@ -7674,7 +8616,7 @@ export default function NoteEditor({
     })();
   }, [autosave.hasConflict, pageId, conflictMergeTick]); // eslint-disable-line react-hooks/exhaustive-deps -- one merge per conflict
   useEffect(() => {
-    if (autosave.saveStatus === "saved" && !autosave.isDirty) conflictMergeFailuresRef.current = 0;
+    if (autosave.saveStatus === "saved" && !autosave.isDirty) forgetConflictMergeRounds();
   }, [autosave.saveStatus, autosave.isDirty]);
   // How full the page is, measured on each save: past 80% of what one page
   // holds (the server's MAX_DOCUMENT_JSON_BYTES), the reader is asked to go
@@ -7751,6 +8693,28 @@ export default function NoteEditor({
   // mid-sentence on page 148), so the parts up to that place load and the
   // caret goes back to it; what was typed meanwhile is typed there.
   const documentHandoverRef = useRef<DocumentHandover | null>(null);
+  // Keys held while the document takes none, said once that has lasted two
+  // seconds (a shorter wait is over before it could be read), and gone as they
+  // are typed: without it a reader typing under the shield saw nothing come,
+  // and nothing said that it was kept.
+  const [heldTypingCount, setHeldTypingCount] = useState(0);
+  const heldTypingWatchRef = useRef<number | null>(null);
+  useEffect(() => { setHeldTypingCount(0); }, [pageId]);
+  const watchHeldTyping = (handover: DocumentHandover) => {
+    if (heldTypingWatchRef.current !== null) return;
+    const look = () => {
+      heldTypingWatchRef.current = null;
+      if (documentHandoverRef.current !== handover) { setHeldTypingCount(0); return; }
+      const count = handover.keys.keys().reduce((sum, key) => sum + (key.kind === "text" ? Array.from(key.text).length : 0), 0);
+      if (Date.now() - handover.armedAt >= 2_000) setHeldTypingCount(count);
+      heldTypingWatchRef.current = window.setTimeout(look, 250);
+    };
+    heldTypingWatchRef.current = window.setTimeout(look, 250);
+  };
+  useEffect(() => () => {
+    if (heldTypingWatchRef.current !== null) window.clearTimeout(heldTypingWatchRef.current);
+    heldTypingWatchRef.current = null;
+  }, []);
   const [handoverTick, setHandoverTick] = useState(0);
   useEffect(() => () => {
     // What it held stays in AutoRecover (noteAutoRecoverHandoverKeys): the
@@ -7759,8 +8723,12 @@ export default function NoteEditor({
     if (handover) traceDocsHandover({ step: "handover-unmounted", keys: handover.keys.keys().length });
     // Left as a closed tab's are (this tab's next view of the page would
     // otherwise read them as its own, still held, and write them over).
-    if (handover && !handover.recovered && (handover.keys.keys().length || handover.edits)) leaveAutoRecoverHandoverKeys(handover.pageId);
+    const leaveRecord = Boolean(handover && !handover.recovered && (handover.keys.keys().length || handover.edits));
+    // Stopped first: the keys it held and never typed go into the notice now,
+    
+    // is left for the page's next view is the edits alone -- not typed twice.
     handover?.keys.stop();
+    if (handover && leaveRecord) leaveAutoRecoverHandoverKeys(handover.pageId);
     handover?.releaseHeld();
     documentHandoverRef.current = null;
   }, [pageId]);
@@ -7782,7 +8750,7 @@ export default function NoteEditor({
         // dropped by the read.
         setPageSplitting(true);
         armDocumentHandoverRef.current();
-        keepDocumentForPartsRef.current(true);
+        if (keepDocumentForPartsRef.current(true)) discardReloadAskedRef.current = { at: Date.now(), mode: "kept" };
         rememberDocumentPartsPage(pageId, true);
         await (traceDocsHandover({ step: "discard-reload", why: "split-done" }), autosave.discardLocalAndReload());
       })
@@ -7821,6 +8789,8 @@ export default function NoteEditor({
   documentPartsPageRef.current = documentPartsPage;
   const documentPartsRefuseBlocksTwiceRef = useRef(documentParts.refuseBlocksTwice);
   documentPartsRefuseBlocksTwiceRef.current = documentParts.refuseBlocksTwice;
+  const documentPartsPartOfBlockRef = useRef(documentParts.partOfBlock);
+  documentPartsPartOfBlockRef.current = documentParts.partOfBlock;
   const loadAllDocumentParts = useCallback(async (): Promise<boolean> => {
     // No part holds this id: the walk loads every part, then says false.
     await loadThroughPartBlock("\u0000every-part").catch(() => false);
@@ -7836,6 +8806,35 @@ export default function NoteEditor({
     };
     const draft = blocksOf(content);
     if (!draft) return false;
+    // The draft's document attributes too (a comment's thread, a note, Track
+    // Changes, the page setup): merged into the parts view against the body
+    // the draft was edited from, as its blocks are (draftAttrsForPartsView).
+    // Before, its blocks alone came over: a comment made a moment before a
+    
+    // rr115/d40live4: commentThreads [] stored beside the mark).
+    const attrsOf = (body: unknown): Record<string, unknown> | null => {
+      const attrs = body && typeof body === "object" ? (body as { attrs?: unknown }).attrs : null;
+      return attrs && typeof attrs === "object" && !Array.isArray(attrs) ? attrs as Record<string, unknown> : null;
+    };
+    const draftAttrsToSet = (): { view: EditorView; set: Record<string, unknown> } | null => {
+      const target = editor;
+      if (!isUsableEditor(target)) return null;
+      const view = (target as unknown as { view: EditorView }).view;
+      const set = draftAttrsForPartsView(view.state.doc.attrs, attrsOf(content), base === "view" ? null : attrsOf(base),
+        documentAttrDefaults(view.state.schema));
+      return Object.keys(set).length > 0 ? { view, set } : null;
+    };
+    const adoptDraftAttrs = (): boolean => {
+      const pending = draftAttrsToSet();
+      if (!pending) return false;
+      const { view, set } = pending;
+      const keys = Object.keys(set);
+      const tr = documentAttrsReadingTransaction(view.state, set, pageDocumentJsonEquals);
+      traceDocsHandover({ step: "adopt-attrs", keys: keys.slice(0, 12), set: tr !== null });
+      if (!tr) return false;
+      dispatchDocumentAttrsKeepingView(view, tr);
+      return true;
+    };
     let baseBlocks: unknown[];
     // A parts view's own draft holds only the parts it had loaded: merged
     // against a whole body, every block of a part not loaded read as deleted
@@ -7847,12 +8846,29 @@ export default function NoteEditor({
     // (another tab's parts view's AutoRecover copy, merged against the page
     
     const blockIdOf = (block: unknown) => (block as { attrs?: { block_id?: unknown } })?.attrs?.block_id;
+    // A copy holds the blocks of the parts its view had read in, and nothing
+    // of the others: a part none of whose blocks it holds was not in that view
+    
+    
+    // of four parts -- merged against the whole reopened view of 1,308 took
+    // the last two parts out, and the view stopped). Within a part it held,
+    // a block it lacks is the reader's deletion, as before.
+    // `window.__docsCopyCoversItsPartsOff = true`: the whole view, as before.
+    const copyCoversItsParts = !(typeof window !== "undefined" &&
+      (window as Window & { __docsCopyCoversItsPartsOff?: boolean }).__docsCopyCoversItsPartsOff === true);
     const onlyHeld = (blocks: unknown[]) => {
-      if (!partialView && draft.length >= blocks.length / 2) return blocks;
       const held = new Set(draft.map(blockIdOf).filter((id): id is string => typeof id === "string"));
       // ...and the blocks the draft says it took out (a closed tab's closing
       // edits name them): each goes where the view holds it as the base does.
       for (const id of removes) held.add(id);
+      if (!partialView && draft.length >= blocks.length / 2) {
+        if (!copyCoversItsParts) return blocks;
+        const covered = copyBaseOfItsParts(blocks, draft, removes, blockIdOf, documentPartsPartOfBlockRef.current);
+        if (covered.length < blocks.length) {
+          traceDocsHandover({ step: "adopt-base-its-parts", base: blocks.length, covered: covered.length });
+        }
+        return covered;
+      }
       return blocks.filter((block) => {
         const id = blockIdOf(block);
         return typeof id === "string" && held.has(id);
@@ -7883,6 +8899,13 @@ export default function NoteEditor({
       const reach = documentDraftReach(baseBlocks, draft);
       traceDocsHandover({ step: "reach", ...reach });
       if (!reach.changed) {
+        // Its document attributes alone changed (a comment's thread whose
+        // mark was saved already, Track Changes turned on): those, once the
+        // view takes them.
+        if (draftAttrsToSet()) {
+          if (!documentPartsPageRef.current || !editorHydratedRef.current || !shellWriteAllowedRef.current) return false;
+          adoptDraftAttrs();
+        }
         reportConflictMergeOutcome({ outcome: "unchanged", conflicts: 0, grew: false, partialView });
         return true;
       }
@@ -7936,6 +8959,7 @@ export default function NoteEditor({
       differ: merged.blocks.reduce<number>((count, item, index) => count + (JSON.stringify(item) === JSON.stringify(view[index]) ? 0 : 1), 0) });
     const grew = merged.blocks.length > view.length;
     if (!merged.changedRemote) {
+      adoptDraftAttrs();
       reportConflictMergeOutcome({ outcome: "unchanged", conflicts: merged.conflicts, grew, partialView });
       return true;
     }
@@ -7961,6 +8985,7 @@ export default function NoteEditor({
       reportConflictMergeOutcome({ outcome: "refused", conflicts: merged.conflicts, grew, partialView });
       return false;
     }
+    adoptDraftAttrs();
     reportConflictMergeOutcome({ outcome: "merged", conflicts: merged.conflicts, grew, partialView });
     const conflicts = merged.conflictPairs.filter((pair): pair is DocsRecoveryConflict =>
       typeof pair.kept === "string" && typeof pair.copy === "string");
@@ -7971,7 +8996,7 @@ export default function NoteEditor({
       setDocsConflicts(next);
     }
     return true;
-  }, [editorFormOfPartBlocks, loadAllDocumentParts, loadThroughPartBlock, mergePartBlocksIntoView, pageId, serializeDocumentForParts]);
+  }, [editor, editorFormOfPartBlocks, loadAllDocumentParts, loadThroughPartBlock, mergePartBlocksIntoView, pageId, serializeDocumentForParts]);
   // One merge at a time per kept body; the callers ask again on their timers.
   // A body merged once is merged for good: every caller asking again (the
   // set-aside retry, a second effect run, a refused draft of the same edits)
@@ -8165,6 +9190,8 @@ export default function NoteEditor({
     const handover: DocumentHandover = {
       pageId,
       place: documentHandoverPlace(armedView?.state ?? null, viewHoldsPage),
+      hadKeyboard: Boolean(armedView && !armedView.isDestroyed && armedView.hasFocus()) ||
+        (viewFocusedAtReadOnlyRef.current && !editor?.isEditable),
       view: armedView,
       hydration: hydrationCount,
       armedAt: Date.now(),
@@ -8173,7 +9200,10 @@ export default function NoteEditor({
       // copy: a tab closed before the parts view types them leaves them to
       // the page's next opening (persistDocumentHandoverKeys).
       keys: holdKeysThroughHandover(() => wrapperRef.current ?? frame, DOCUMENT_HANDOVER_MERGE_WAIT_MS,
-        () => persistDocumentHandoverKeysRef.current()),
+        () => {
+          persistDocumentHandoverKeysRef.current();
+          watchHeldTyping(handover);
+        }),
       persistTab: autoRecoverTabId(),
       releaseHeld: holdAutoRecoverHandoverKeys(pageId),
     };
@@ -8306,11 +9336,11 @@ export default function NoteEditor({
     documentHandoverRef.current = null;
     const keys = handover.keys.take();
     documentParts.noteHand();
-    traceDocsHandover({ step: "release", keys: keys.length });
+    traceDocsHandover({ step: "release", keys: keys.length, hadKeyboard: handover.hadKeyboard === true });
     handover.releaseHeld();
     if (!keys.length) {
       forgetAutoRecoverHandoverKeys(handover.pageId, handover.persistTab);
-      return;
+      if (!handover.hadKeyboard) return;
     }
     // The surface is given its input back in the same commit, by the editor's
     // own effect: typed once it has it (a moment, at most two seconds).
@@ -8325,6 +9355,11 @@ export default function NoteEditor({
         if (Date.now() - started < 2000) window.setTimeout(type, 50);
         return;
       }
+      // The surface lost the keyboard as it stopped taking input; typed into
+      // without it, the held keys came back and the next nine reached nothing
+      
+      if (!view.hasFocus() && documentTakesKeyboardAfterHold(view.dom, { wasTyping: handover.hadKeyboard === true })) view.focus();
+      if (!keys.length) return;
       typeHeldKeys(target as unknown as HeldKeysTarget, keys);
       forgetAutoRecoverHandoverKeys(handover.pageId, handover.persistTab);
     };
@@ -8367,9 +9402,38 @@ export default function NoteEditor({
       if (!expired) { again(); return; }
       // Kept in AutoRecover (noteAutoRecoverHandoverKeys): the next opening types them.
       traceDocsHandover({ step: "whole-keys-left", keys: handover.keys.keys().length });
-      handover.keys.take();
+      const left = handover.keys.take();
       handover.releaseHeld();
       documentHandoverRef.current = null;
+      
+      const keepHere = wrapperRef.current?.isConnected ? wrapperRef.current : null;
+      if (left.length && keepHere && !handoverKeysKeptAtLimitOff()) {
+        keepKeysWithoutPlace(keepHere, left);
+        sayHandoverKeysKept(keepHere, "left", left.length);
+        forgetAutoRecoverHandoverKeys(handover.pageId, handover.persistTab);
+      }
+      return;
+    }
+    let keepUnplaced = false;
+    if (!handover.place && previewCaretUnplaced(handover.pageId)) {
+      // A first-pages hand-over found no place for the author's caret: the
+      // keys wait for their own press in the page, then are kept to insert
+      // or copy, never typed at the page's own caret (see the parts' follow()).
+      handover.unplacedSince ??= Date.now();
+      if (handover.keys.holding() && Date.now() - handover.unplacedSince < DOCUMENT_HANDOVER_UNPLACED_WAIT_MS) { again(); return; }
+      notePreviewCaretUnplaced(handover.pageId, null);
+      // (Nothing held by then: the author was not typing on; the page opens as any does.)
+      keepUnplaced = handover.keys.keys().length > 0;
+    }
+    // (The author's own press in the page meanwhile: typed there, below.)
+    if (keepUnplaced) {
+      documentHandoverRef.current = null;
+      const kept = handover.keys.take();
+      handover.releaseHeld();
+      traceDocsHandover({ step: "whole-keys-kept-unplaced", keys: kept.length });
+      if (view.hasFocus()) (view.dom as HTMLElement).blur();
+      keepKeysWithoutPlace(view.dom, kept);
+      forgetAutoRecoverHandoverKeys(handover.pageId, handover.persistTab);
       return;
     }
     documentHandoverRef.current = null;
@@ -8401,6 +9465,8 @@ export default function NoteEditor({
     if (!pageId || previewMode || guestMode || typeof document === "undefined") return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (documentHandoverRef.current || documentPartsPageRef.current || hydratedAsPartsRef.current) return;
+      // A first-pages hand-over's one queue holds this window's keys: no second hold (held-keys handOverQueueHolds).
+      if (handOverQueueHolds(wrapperRef.current)) return;
       if (!editorHydratedRef.current || (!editorSurfaceEditableRef.current && !surfaceStoppedUnarmedRef.current &&
           !viewFocusLostToReadOnlyRef.current)) return;
       const target = paginationEditorRef.current;
@@ -8493,6 +9559,7 @@ export default function NoteEditor({
       // moving blocks before it shifts its position, not its place.
       const caretInPlace = () => !place || documentCaretTopBlock(view.state) === place.topBlockId;
       let typed = false;
+      let unplacedSince: number | null = null;
       const follow = () => {
         const expired = Date.now() - started > 180_000;
         if (!typed && documentHandoverRef.current !== handover) {
@@ -8518,6 +9585,37 @@ export default function NoteEditor({
           // half a minute at most.
           if (previewHandOverPending(handover.pageId) && Date.now() - started < 30_000) {
             window.setTimeout(follow, 100);
+            return;
+          }
+          // The first pages' author was typing and their caret found no
+          // place in this page: the page's own caret is nobody's choice (the
+          // document's start). The keys stay held until the author presses
+          // in the page (typed there then), and are otherwise kept to insert
+          // or copy -- never typed where nobody put a caret (import-speed
+          // 144, R548-D43: 62 keys stood before the title, stored).
+          let keepUnplaced = false;
+          if (!place && !handover.recovered && previewCaretUnplaced(handover.pageId)) {
+            unplacedSince ??= Date.now();
+            if (handover.keys.holding() && Date.now() - unplacedSince < DOCUMENT_HANDOVER_UNPLACED_WAIT_MS) {
+              window.setTimeout(follow, 100);
+              return;
+            }
+            notePreviewCaretUnplaced(handover.pageId, null);
+            // (Nothing held by then: the author was not typing on; the page opens as any does.)
+            keepUnplaced = handover.keys.keys().length > 0;
+          }
+          // (The author's own press in the page meanwhile: typed there, below.)
+          if (keepUnplaced) {
+            typed = true;
+            const keys = handover.keys.take();
+            end();
+            traceDocsHandover({ step: "keys-kept-unplaced", keys: keys.length });
+            // What is typed on joins what is kept (nothing has the focus), not the page's start.
+            if (view.hasFocus()) (view.dom as HTMLElement).blur();
+            keepKeysWithoutPlace(view.dom, keys);
+            // Kept under the page now (AutoRecoverKeptTyping), not to be typed at its next opening too.
+            forgetAutoRecoverHandoverKeys(handover.pageId, handover.persistTab);
+            listen(false);
             return;
           }
           if (viewTakesInputNow(view) && shellWriteAllowedRef.current && editorHydratedRef.current) {
@@ -8927,10 +10025,10 @@ export default function NoteEditor({
   const toggleReadingView = useCallback(() => {
     // An open header or footer is written before Reading View takes the
     // islands' editing away (the pane closes without writing then).
-    bandDraftFlushRef.current?.();
+    flushOpenDrafts();
     setReadingViewActive((active) => !active);
     return true;
-  }, []);
+  }, [flushOpenDrafts]);
   const exitReadingView = useCallback(() => setReadingViewActive(false), []);
   // Esc leaves Read Mode, as in Word.
   useCloseOnEscape(exitReadingView, readingViewActive);
@@ -9108,17 +10206,24 @@ export default function NoteEditor({
   // which then find the draft.
   useEffect(() => {
     if (guestMode) return;
+    // An open draft (a header's, an island's) is written first: its own
+    // listeners run after these, and the copy was read without its words.
     const takePendingSerialize = () => {
-      if (document.visibilityState === "hidden") flushPendingContentSerialize();
+      if (document.visibilityState !== "hidden") return;
+      flushOpenDrafts();
+      flushPendingContentSerialize();
     };
-    const onPageHide = () => flushPendingContentSerialize();
+    const onPageHide = () => {
+      flushOpenDrafts();
+      flushPendingContentSerialize();
+    };
     window.addEventListener("visibilitychange", takePendingSerialize, true);
     window.addEventListener("pagehide", onPageHide, true);
     return () => {
       window.removeEventListener("visibilitychange", takePendingSerialize, true);
       window.removeEventListener("pagehide", onPageHide, true);
     };
-  }, [flushPendingContentSerialize, guestMode]);
+  }, [flushOpenDrafts, flushPendingContentSerialize, guestMode]);
 
   useEffect(() => {
     if (guestMode) return;
@@ -9329,19 +10434,57 @@ export default function NoteEditor({
 
   useDocumentSurfaceAttrSync(editor, surfaceAttrs);
 
+  // The document surface window-wide commands are judged against
+  // (lib/editor/window-command-target): this editor's, while it is mounted.
+  const commandSurfaceRef = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!isUsableEditor(editor)) return undefined;
+    const dom = editor.view.dom;
+    commandSurfaceRef.current = dom;
+    const unregister = registerCommandSurface(dom);
+    return () => {
+      unregister();
+      if (commandSurfaceRef.current === dom) commandSurfaceRef.current = null;
+    };
+  }, [editor]);
+
   // The toolbar's Add-comment button opens the comments sidebar (the panel then
   // focuses its composer for the current selection). Listening here keeps the
   // toolbar a thin trigger while NoteEditor owns the panel's open/close state.
+  // Opened from the body's keyboard (⌘⌥A, Ctrl+Alt+M), the new comment's box
+  // takes what is typed next, as Word's does: the keys pressed before it is
+  // drawn and focused are held for it instead of replacing the selected word
+  
+  const commentBoxKeysRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handler = () => {
+    const handler = (event: Event) => {
+      sayCommandRan(event, true);
       commentsReturnFocusRef.current ??= stablePanelReturnFocusTarget();
+      const view = isUsableEditor(editor) ? editor.view : null;
+      if (view && !view.isDestroyed && view.hasFocus()) {
+        const windowOf = (element: Element) => element.closest(".wm-window") ?? element.ownerDocument;
+        commentBoxKeysRef.current?.();
+        commentBoxKeysRef.current = holdKeysForOpeningField({
+          dom: view.dom,
+          isField: (element) =>
+            element instanceof HTMLTextAreaElement &&
+            element.closest(".comments-panel-composer") !== null &&
+            windowOf(element) === windowOf(view.dom),
+        });
+      }
       setNewCommentRequestId((current) => current + 1);
       setCommentsOpen(true);
     };
-    window.addEventListener(ADD_COMMENT_EVENT, handler);
-    return () => window.removeEventListener(ADD_COMMENT_EVENT, handler);
-  }, []);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(ADD_COMMENT_EVENT, ownHandler);
+    return () => {
+      window.removeEventListener(ADD_COMMENT_EVENT, ownHandler);
+      commentBoxKeysRef.current?.();
+      commentBoxKeysRef.current = null;
+    };
+  }, [editor]);
 
   // Alt/Option+F12 from a live document anchor opens the existing pane and
   // hands it an exact, sanitized thread identity. The pane performs the focus
@@ -9360,8 +10503,10 @@ export default function NoteEditor({
       }));
       setCommentsOpen(true);
     };
-    window.addEventListener(FOCUS_COMMENT_EVENT, handler);
-    return () => window.removeEventListener(FOCUS_COMMENT_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(FOCUS_COMMENT_EVENT, ownHandler);
+    return () => window.removeEventListener(FOCUS_COMMENT_EVENT, ownHandler);
   }, []);
 
   // A copied "Link to comment" must be sufficient to open the target on a
@@ -9385,19 +10530,23 @@ export default function NoteEditor({
   useEffect(() => {
     if (typeof window === "undefined") return;
     let cancelFocus: (() => void) | null = null;
-    const handler = () => {
+    const handler = (event: Event) => {
       const commands = getEditorCommands<{
         addFootnote?: (body?: string) => boolean;
       }>(editor);
       cancelFocus?.();
-      cancelFocus = insertNoteAndFocusIt(editor, () =>
+      const made = insertNoteAndFocusIt(editor, () =>
         executeEditorCommand(commands?.addFootnote, ""),
       );
+      cancelFocus = made.cancel;
+      sayCommandRan(event, made.inserted);
     };
-    window.addEventListener(INSERT_FOOTNOTE_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(INSERT_FOOTNOTE_EVENT, ownHandler);
     return () => {
       cancelFocus?.();
-      window.removeEventListener(INSERT_FOOTNOTE_EVENT, handler);
+      window.removeEventListener(INSERT_FOOTNOTE_EVENT, ownHandler);
     };
   }, [editor]);
 
@@ -9407,9 +10556,9 @@ export default function NoteEditor({
   useEffect(() => {
     if (typeof window === "undefined") return;
     let cancelFocus: (() => void) | null = null;
-    const handler = () => {
+    const handler = (event: Event) => {
       cancelFocus?.();
-      cancelFocus = insertNoteAndFocusIt(editor, () =>
+      const made = insertNoteAndFocusIt(editor, () =>
         executeEditorCommand(
           getEditorCommands<{
             addEndnote?: (body?: string) => boolean;
@@ -9417,11 +10566,15 @@ export default function NoteEditor({
           "",
         ),
       );
+      cancelFocus = made.cancel;
+      sayCommandRan(event, made.inserted);
     };
-    window.addEventListener(INSERT_ENDNOTE_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(INSERT_ENDNOTE_EVENT, ownHandler);
     return () => {
       cancelFocus?.();
-      window.removeEventListener(INSERT_ENDNOTE_EVENT, handler);
+      window.removeEventListener(INSERT_ENDNOTE_EVENT, ownHandler);
     };
   }, [editor]);
 
@@ -9472,8 +10625,10 @@ export default function NoteEditor({
       setCitationPickerMode("insert");
       setCitationPickerOpen(true);
     };
-    window.addEventListener(INSERT_CITATION_EVENT, handler);
-    return () => window.removeEventListener(INSERT_CITATION_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(INSERT_CITATION_EVENT, ownHandler);
+    return () => window.removeEventListener(INSERT_CITATION_EVENT, ownHandler);
   }, [editor]);
 
   useEffect(() => {
@@ -9500,9 +10655,11 @@ export default function NoteEditor({
       setCitationPickerMode("manage");
       setCitationPickerOpen(true);
     };
-    window.addEventListener(OPEN_CITATION_SOURCE_MANAGER_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(OPEN_CITATION_SOURCE_MANAGER_EVENT, ownHandler);
     return () =>
-      window.removeEventListener(OPEN_CITATION_SOURCE_MANAGER_EVENT, handler);
+      window.removeEventListener(OPEN_CITATION_SOURCE_MANAGER_EVENT, ownHandler);
   }, [editor]);
 
   // The toolbar's Insert-cross-reference button opens the heading picker. We
@@ -9579,9 +10736,11 @@ export default function NoteEditor({
         : editor.view.dom;
       setCrossRefPickerOpen(true);
     };
-    window.addEventListener(INSERT_CROSS_REFERENCE_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(INSERT_CROSS_REFERENCE_EVENT, ownHandler);
     return () =>
-      window.removeEventListener(INSERT_CROSS_REFERENCE_EVENT, handler);
+      window.removeEventListener(INSERT_CROSS_REFERENCE_EVENT, ownHandler);
   }, [editor]);
 
   useEffect(() => {
@@ -9605,8 +10764,10 @@ export default function NoteEditor({
         : editor.view.dom;
       setMergeFieldPickerOpen(true);
     };
-    window.addEventListener(INSERT_MERGE_FIELD_EVENT, handler);
-    return () => window.removeEventListener(INSERT_MERGE_FIELD_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(INSERT_MERGE_FIELD_EVENT, ownHandler);
+    return () => window.removeEventListener(INSERT_MERGE_FIELD_EVENT, ownHandler);
   }, [editor]);
 
   // The toolbar's "Recipients" button opens the mail-merge dialog (paste data /
@@ -9645,9 +10806,11 @@ export default function NoteEditor({
       }
       setMergeRecipientsOpen(true);
     };
-    window.addEventListener(OPEN_MAIL_MERGE_RECIPIENTS_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(OPEN_MAIL_MERGE_RECIPIENTS_EVENT, ownHandler);
     return () =>
-      window.removeEventListener(OPEN_MAIL_MERGE_RECIPIENTS_EVENT, handler);
+      window.removeEventListener(OPEN_MAIL_MERGE_RECIPIENTS_EVENT, ownHandler);
   }, [editor]);
 
   // Word's Bookmark dialog (Insert > Bookmark) is ONE dialog for naming,
@@ -9691,11 +10854,13 @@ export default function NoteEditor({
       }
       setBookmarkPanelOpen(true);
     };
-    window.addEventListener(INSERT_BOOKMARK_EVENT, handler);
-    window.addEventListener(GO_TO_BOOKMARK_EVENT, handler);
+    // For this document alone (lib/editor/window-command-target): every open one hears it.
+    const ownHandler = forOwnWindow(() => commandSurfaceRef.current, handler);
+    window.addEventListener(INSERT_BOOKMARK_EVENT, ownHandler);
+    window.addEventListener(GO_TO_BOOKMARK_EVENT, ownHandler);
     return () => {
-      window.removeEventListener(INSERT_BOOKMARK_EVENT, handler);
-      window.removeEventListener(GO_TO_BOOKMARK_EVENT, handler);
+      window.removeEventListener(INSERT_BOOKMARK_EVENT, ownHandler);
+      window.removeEventListener(GO_TO_BOOKMARK_EVENT, ownHandler);
     };
   }, [editor, readBookmarkDialogEntries]);
 
@@ -9926,6 +11091,7 @@ export default function NoteEditor({
     hydratedBindingRef.current = null;
     hydratedObserverProjectionRef.current = null;
     latestContentRef.current = null;
+    hydratedBodyRef.current = null;
     acknowledgedDocumentBaselineRef.current = null;
     intentionalEmptyOverwriteRef.current = null;
     collabHydrationWaitRef.current = null;
@@ -10219,6 +11385,22 @@ export default function NoteEditor({
                   : null,
             }
           : null;
+      // The page on the screen put into its view again: what the author typed
+      // since the content it was last given goes in with it (rehydrateCarryRef).
+      const rehydrateWhy = loadedPageIdRef.current === expectedOwner.pageId && editorHydratedRef.current &&
+        !adoptCrdtState && !observerProjection
+        ? [
+            hydratedReloadNonceRef.current !== expectedOwner.reloadNonce ? "reloadNonce" : null,
+            hydratedBindingRef.current?.editor !== expectedOwner.editor ? "editor" : null,
+            hydratedBindingRef.current?.session !== collabSession ? "collabSession" : null,
+            hydratedObserverProjectionRef.current !== observerProjection ? "observerProjection" : null,
+          ].filter((item): item is string => item !== null)
+        : null;
+      const carried = rehydrateWhy ? rehydrateCarryRef.current.plan(rehydrateWhy.length ? rehydrateWhy : ["retry"], flatContent) : null;
+      const givenContent = carried
+        ? hydrateStoredPageBlocks({ ...displayedContent, content: carried.blocks }, keptLayout.receipt,
+          expectedOwner.pageId ? cachedDocsLayoutSizes(expectedOwner.pageId) : null)
+        : content;
       suppressEditorUpdateRef.current = true;
       let contentApplied = false;
       try {
@@ -10231,7 +11413,7 @@ export default function NoteEditor({
           ? true
           : executeAuthorizedContentReplacement(
               editor,
-              content,
+              givenContent,
               "hydration-content",
               // Its doc-attr stores go in with it: the document is drawn
               // once, with its own attributes (a doc-attribute change after
@@ -10267,7 +11449,7 @@ export default function NoteEditor({
             // The room's document failed its schema before this load cleared
             // the page's content issue (the bridge reported it then).
             pagedBridgeIssueRef.current === "unreadable-document"
-          : hydrationLostContent(editor, content)
+          : hydrationLostContent(editor, givenContent)
       ) {
         reportUnreadableDocument(editor, displayedContent);
         rejectInvalidDocumentContent("invalid_content");
@@ -10280,6 +11462,7 @@ export default function NoteEditor({
       if (!collabSession) clearHydrationUndoHistory(editor);
       if (!stillOwnsHydration()) return;
       latestContentRef.current = flatContent;
+      hydratedBodyRef.current = adoptCrdtState ? null : { pageId: expectedOwner.pageId, editor: expectedOwner.editor, content: flatContent };
       acknowledgedDocumentBaselineRef.current = validContentVersion(
         page.content_version,
       )
@@ -10293,9 +11476,15 @@ export default function NoteEditor({
               : null,
           }
         : null;
+      serverReadBodyRef.current = validContentVersion(page.content_version)
+        ? { pageId: expectedOwner.pageId, content: (bodyUnderDraft(rawContent) ?? flatContent) as Record<string, unknown>,
+          version: page.content_version } : null;
+      typedHereRef.current = { pageId: expectedOwner.pageId, blocks: new Set(), unnamed: false };
       intentionalEmptyOverwriteRef.current = null;
       loadedPageIdRef.current = expectedOwner.pageId;
+      if (validContentVersion(page.content_version)) viewHydrationRef.current?.(page.content_version);
       hydratedReloadNonceRef.current = expectedOwner.reloadNonce;
+      hydratedContentVersionRef.current = validContentVersion(page.content_version) ? page.content_version : 0;
       hydratedAsPartsRef.current = documentPartsCount(page.content_json) > 1;
       hydratedBindingRef.current = { editor, session: collabSession };
       hydratedObserverProjectionRef.current = observerProjection;
@@ -10322,6 +11511,7 @@ export default function NoteEditor({
       if (observerProjection) onPlainTextChange?.(editor.getText());
       if (!canonicalReady) publishCollaborativeDocumentAttrsRef.current?.();
       setTrackedLocalSaveStatus("saved");
+      if (carried) rehydrateCarryRef.current.landed(carried, flatContent);
       lifecycleSourceScopeRef.current = observationScope;
       emitDocumentLifecycleFact("hydrated", page);
       // The page's content is in this editor, bound to its room: what a Word
@@ -11630,6 +12820,12 @@ export default function NoteEditor({
     if (importPageIdRef.current !== ownerPageId) return false;
     if (canonicalReady && !prepareCanonicalDocumentExplicitSave(activeEditor)) {
       const prepareRefusal = canonicalDocumentExplicitSaveRefusal(activeEditor);
+      // A document nothing was written in has an empty room, never read into
+      // the view: there is nothing to save, and the server holds all there is.
+      if (prepareRefusal === "not_established") {
+        const held = readSettledDocumentContentVersionRef.current?.("blocks") ?? null;
+        if (held !== null) return { contentVersion: held };
+      }
       // Withheld only because the page's write verdict is being read: tried
       // again below, and by the autosave once the verdict is known.
       reportEditorSaveRefusal("editor.canonical_prepare", "editor_canonical_prepare_refused",
@@ -11827,7 +13023,8 @@ export default function NoteEditor({
       localWorkPending: !view || isImeCompositionActive(view) ||
         imeSerializeOwnerRef.current !== null || pendingImeSaveWaitRef.current !== null ||
         pendingSerializeRef.current !== null || serializeTimerRef.current !== null ||
-        bandDraftFlushRef.current !== null || activeImportRef.current !== null,
+        draftFlushesRef.current.size > 0 || islandDraftsUnwritten(islandDraftRootRef.current) ||
+        activeImportRef.current !== null,
       generation: localSaveGenerationRef.current,
       baseline: acknowledgedDocumentBaselineRef.current,
       title: titleRef.current,
@@ -11843,6 +13040,10 @@ export default function NoteEditor({
       boundBlockIds,
     });
   }, [canonicalReady, editor, guestMode, normalizeDocumentForSave, pageId, readSettledSave]);
+
+  useLayoutEffect(() => {
+    readSettledDocumentContentVersionRef.current = readSettledDocumentContentVersion;
+  }, [readSettledDocumentContentVersion]);
 
   // The settled version for `compare` (see settledDocumentContentVersion), or
   // the version of an explicit save. An already-saved page needs no second
@@ -13454,6 +14655,55 @@ export default function NoteEditor({
 
   // A save on the wire for a while says it is still working, and how long.
   const longSaveElapsed = useSaveElapsed(saveStatus === "saving" ? autosave.saveSentAt : null);
+  // How long this view has held an edit not stored (the page's save or a
+  // part's not acknowledged): with AutoSave on the face never says "Save" --
+  // the action's word, read as a status -- for it; past 10 s it says it is
+  // not saved and being retried, past 60 s it also says why, with a retry
+  
+  // Counted afresh at each save acknowledged. `window.__docsUnstoredFaceOff = true`: as before.
+  // And at each edit a part's room took (it holds it durably from then on):
+  // a page held as parts saves through its rooms, whose own save into the part
+  // waits for a pause in the typing, so the parts stayed "saving" and the clock
+  // ran for as long as the author typed without one -- "Not saved -- retrying"
+  
+  
+  // `window.__docsUnstoredFaceRoomsHeldOff = true`: the rooms not counted, as before.
+  const unstoredPending = saveStatus === "unsaved" || saveStatus === "saving";
+  const documentPartsRoomsHeldAtRef = useRef<(() => number) | null>(null);
+  documentPartsRoomsHeldAtRef.current = documentPartsPage ? documentParts.roomsHeldAt : null;
+  // (a mark that changes with each save acknowledged, read by the clock below)
+  const unstoredMarkRef = useRef<object>({});
+  useEffect(() => {
+    unstoredMarkRef.current = {};
+  }, [autosave.lastSaveAcknowledgement, documentPartsSaving]);
+  const [unstoredClock, setUnstoredClock] = useState(0);
+  useEffect(() => {
+    if (!unstoredPending) return undefined;
+    let mark = unstoredMarkRef.current;
+    let since = Date.now();
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (unstoredMarkRef.current !== mark) {
+        mark = unstoredMarkRef.current;
+        since = now;
+      }
+      const roomsHeldAt = (window as Window & { __docsUnstoredFaceRoomsHeldOff?: boolean }).__docsUnstoredFaceRoomsHeldOff === true
+        ? 0 : documentPartsRoomsHeldAtRef.current?.() ?? 0;
+      if (roomsHeldAt > since) since = Math.min(roomsHeldAt, now);
+      setUnstoredClock(now - since);
+    }, 1_000);
+    return () => {
+      window.clearInterval(timer);
+      setUnstoredClock(0);
+    };
+  }, [unstoredPending]);
+  const unstoredMs = unstoredPending ? unstoredClock : 0;
+  const honestUnstoredFace = !guestMode && !autosave.readOnly && officeAutosaveEnabled(DOCS_AUTOSAVE_SCOPE) &&
+    !(typeof window !== "undefined" && (window as Window & { __docsUnstoredFaceOff?: boolean }).__docsUnstoredFaceOff === true);
+  const unstoredRetrying = honestUnstoredFace && unstoredPending && unstoredMs >= 10_000 &&
+    !(autosave.isSaving && longSaveElapsed !== null);
+  const unstoredSaying = honestUnstoredFace && saveStatus === "unsaved" && !unstoredRetrying;
+  const unstoredExplained = unstoredRetrying && unstoredMs >= 60_000 ? formatSaveElapsed(unstoredMs) : null;
   const documentPartsViewStopped = documentPartsViewStoppedFor(documentPartsPage, documentParts.state);
   // A face saying "Saving..." or "Save" for 90 s with nothing on its way:
   // said to the server once, by its inputs (SaveSurfaceStalled).
@@ -13468,14 +14718,35 @@ export default function NoteEditor({
     pageId, pageType: "document", enabled: !guestMode && !autosave.readOnly, face: docsStall.face,
     busy: Boolean(autosave.isSaving) || documentPartsSaving, inputs: () => docsStall.inputs,
   });
-  const toolbarQuickSave = useMemo<OfficeRailSave>(
-    () => ({
-      // A view stopped by the parts' save gate saves nothing, whatever the
-      // page's own save last said: it never reads as saved.
-      status: documentPartsViewStopped
+  // A conflict a merge is still working on (running, or a round still to
+  // come: the merge effect above takes every conflict of an editable view)
+  // says "Saving…", with no failure and no bar; once its rounds are spent,
+  // or the merge cannot run here, it is the reader's: "Save conflict" and
+  // the bar. The window's close guard still knows it as a conflict.
+  const conflictMergeAhead = Boolean(autosave.hasConflict) && (conflictMerging ||
+    (!conflictRoundsSpent && !previewMode && !guestMode && Boolean(pageId))) && !conflictMergeSaysSavingOff();
+  const conflictForReader = Boolean(autosave.hasConflict) && !conflictMerging && !conflictMergeAhead;
+  const toolbarSaveStatus: PageSaveStatus = conflictMergeAhead && saveStatus === "conflict" ? "saving" : saveStatus;
+  // Typing this window holds outside the document (a kept-typing notice:
+  // lib/input-outside-document): the page is not "Saved" as its author means
+  // it while there is any. A status that would read plainly Saved says that
+  // instead; any other keeps its words with this beside them (one rule with
+  
+  // `window.__docsInputOutsideStatusOff = true`: as before.
+  const inputOutsideCount = useInputOutsideDocument(windowId ?? null);
+  const inputOutsideSaid = inputOutsideCount > 0 && !guestMode &&
+    !(typeof window !== "undefined" && (window as Window & { __docsInputOutsideStatusOff?: boolean }).__docsInputOutsideStatusOff === true)
+    ? t("pages.inputOutsideDocument", { count: inputOutsideCount })
+    : null;
+  const toolbarQuickSave = useMemo<OfficeRailSave>(() => {
+    // A view stopped by the parts' save gate saves nothing, whatever the
+    // page's own save last said: it never reads as saved.
+    const status: OfficeRailSave["status"] = documentPartsViewStopped
         ? "error"
-        : autosave.hasConflict
+        : conflictForReader
         ? "conflict"
+        : conflictMergeAhead
+        ? "saving"
         : autosave.syncedToServer && saveStatus === "unsaved"
           ? "synced"
           // Edits held on this device because the page's room cannot take
@@ -13484,16 +14755,32 @@ export default function NoteEditor({
             ? "offline"
           : autosave.error && saveStatus === "unsaved"
             ? "error"
-            : saveStatus,
-      statusLabel: documentPartsViewStopped
+          : unstoredRetrying
+            ? "offline"
+            : saveStatus;
+    const statusLabel = documentPartsViewStopped
         ? t("pages.unsaved")
+        : conflictMergeAhead
+        ? t("pages.saving")
         : autosave.syncedToServer && saveStatus === "unsaved"
         ? t("pages.synced")
         : autosave.notConnected
         ? t("pages.notConnectedKeptOnDevice")
-        : saveStatus === "saving" && longSaveElapsed !== null
+        : unstoredRetrying && !(autosave.error && saveStatus === "unsaved")
+          ? t("pages.notSavedRetrying")
+        : toolbarSaveStatus === "saving" && longSaveElapsed !== null
           ? t("pages.savingLong", { elapsed: longSaveElapsed })
-          : t(`pages.${saveStatus}` as "pages.saving"),
+        : unstoredSaying && !(autosave.error && saveStatus === "unsaved")
+          ? t("pages.saving")
+          : t(`pages.${toolbarSaveStatus}` as "pages.saving");
+    // Plainly "Saved" with input held outside the document: not saved, and the face says what is held.
+    const savedOverInputOutside = inputOutsideSaid !== null && status === "saved";
+    return {
+      status: savedOverInputOutside ? "unsaved" : status,
+      // Unsaved with AutoSave on: the face says it is saving, never the
+      // action's "Save" (its status stays "unsaved"; a click still saves).
+      faceSaysStatus: unstoredSaying || savedOverInputOutside,
+      statusLabel: statusLabelWithInputOutside(statusLabel, savedOverInputOutside, inputOutsideSaid),
       actionLabel: t("pages.save"),
       autosave: officeAutosaveLabels(t),
       autosaveScope: DOCS_AUTOSAVE_SCOPE,
@@ -13505,7 +14792,8 @@ export default function NoteEditor({
         : undefined,
       actionTestId: "note-editor-save",
       statusTestId: "note-editor-save-status",
-      failureReason: autosave.error ?? undefined,
+      // The refusal a merge is still working on is no failure of the reader's yet.
+      failureReason: conflictMergeAhead ? undefined : autosave.error ?? undefined,
       failureTestId: "note-editor-save-failure-reason",
       verification: docsVerification ?? (publishedReadback
         ? {
@@ -13532,10 +14820,18 @@ export default function NoteEditor({
             detail: t("pages.agentDraftKeptDetail", { count: stoppedAfterSection }),
             testId: "note-editor-agent-draft-kept",
           }
-        : undefined,
-    }),
-    [autosave.error, autosave.hasConflict, autosave.notConnected, docsVerification, exportFidelityUnverified, longSaveElapsed,
-      publishedReadback, saveNow, saveStatus, shellControlWriteAllowed, stoppedAfterSection, t],
+        : unstoredExplained !== null
+          ? {
+              label: t("pages.notSavedRetrying"),
+              detail: t("pages.notSavedDetail", { elapsed: unstoredExplained }),
+              testId: "note-editor-not-saved-detail",
+              action: { label: t("pages.retryNow"), onClick: saveNow, testId: "note-editor-not-saved-retry" },
+            }
+          : undefined,
+    };
+  },
+    [unstoredExplained, unstoredRetrying, unstoredSaying, autosave.error, autosave.notConnected, conflictForReader, conflictMergeAhead, docsVerification, exportFidelityUnverified, inputOutsideSaid,
+      longSaveElapsed, publishedReadback, saveNow, saveStatus, shellControlWriteAllowed, stoppedAfterSection, t, toolbarSaveStatus],
   );
 
   // With nothing focused the key lands on the page's body, outside every
@@ -13653,8 +14949,9 @@ export default function NoteEditor({
     commentsReturnFocusRef.current = null;
     setCommentsOpen(false);
     setNewCommentRequestId(0);
+    newCommentLayer?.hide();
     restorePanelFocus(editor, returnFocus);
-  }, [editor]);
+  }, [editor, newCommentLayer]);
   const toggleCommentsPanel = useCallback(() => {
     if (commentsOpen) {
       closeCommentsPanel();
@@ -14231,6 +15528,8 @@ export default function NoteEditor({
       !documentOfficeDataSettled ? "office-data" : "",
     ].filter(Boolean).join(" ");
     const card = <DocumentLoadingCard pagePending={pagePending} waitingOn={waitingOn} pageId={pageId ?? null} />;
+    // The new-comment box stays over the card (third in both shapes, so it is
+    // the same box): no editor to post into until the page is back.
     // The import's preview stays (above), first in this shape and the ready
     // one below so it is not mounted again; the card does not show a second
     // copy. Both shapes are always [stay or nothing, body], so the body is not
@@ -14239,9 +15538,52 @@ export default function NoteEditor({
       <>
         {importPreviewStay}
         {importPreviewStay ? <LocalFilePreviewContext.Provider value={null}>{card}</LocalFilePreviewContext.Provider> : card}
+        {newCommentLayer && !previewMode ? (
+          <DocumentNewCommentLayer key="new-comment-layer" store={newCommentLayer} editor={null} pageId={pageId ?? null}
+            author={guestMode ? null : revisionIdentity.name || collabUserName} />
+        ) : null}
       </>
     );
   }
+
+  // The offered copies: an earlier opening's, and the edits the page took no more.
+  const refusedCopies = docsOfferedCopies.filter((copy) => copy.reason === "permission-lost");
+  const earlierCopies = docsOfferedCopies.filter((copy) => copy.reason !== "permission-lost");
+  const restoreCopyAction: RecoveredCopyAction = { id: "restore", label: t("pages.recoveredCopy.restore"), disabled: autosave.readOnly, run: (copy) => {
+    // The copy goes once the server has stored what was restored
+    // (the page saved and nothing left unsaved), not as it is
+    // merged in: a save that then failed, or the server gone,
+    
+    const restored = () => {
+      restoredCopiesAwaitingSaveRef.current.add(copy.slot);
+      setDocsOfferedCopies((list) => list.filter((entry) => entry.slot !== copy.slot));
+      void (saveSettledCurrentDocumentRef.current?.() ?? autosave.saveNow());
+      watchRestoredCopyStored(copy.slot);
+    };
+    const failed = () => toast({ title: t("pages.recoveredCopy.restoreFailed"), variant: "destructive" });
+    // A page held as parts: into its parts (restoreCopyIntoParts).
+    // `window.__docsPartsCopyByBlockOff = true`: as before.
+    if (documentPartsPageRef.current && !partsCopyByBlockOff()) {
+      void restoreCopyIntoPartsRef.current(copy).then((done) => (done ? restored() : failed()), failed);
+      return;
+    }
+    const target = paginationEditorRef.current;
+    const base = copy.payload.extra?.[AUTORECOVER_BASE_KEY];
+    // Merged against the page it was kept from: only what it
+    // held beyond that page comes in, a block both changed kept twice.
+    if (!target || !adoptRecoveredDocumentContent(target, copy.payload.content, false,
+      base && typeof base === "object" ? base : undefined)) {
+      failed();
+      return;
+    }
+    restored();
+  } };
+  // "Delete" said nothing of what goes: the words typed. Discarded undoably
+  // (RecoveredCopiesNotice undoableDiscard), deleted once the undo is over.
+  const discardCopyAction: RecoveredCopyAction = { id: "delete", label: t("pages.recoveredCopy.discard"), run: (copy) => {
+    void finishAutoRecoverDiscard(pageId ?? "", copy.slot);
+    setDocsOfferedCopies((list) => list.filter((entry) => entry.slot !== copy.slot));
+  } };
 
   const readyEditor = (
     <PageIdProvider pageId={pageId}>
@@ -14334,6 +15676,12 @@ export default function NoteEditor({
             the right. The old standalone export bar lives here as one 导出 ▾
             menu so the chrome stays a single slim line. */}
 
+        {!previewMode && heldTypingCount > 0 ? (
+          <div className="note-editor-parts-notice" data-testid="note-editor-held-typing-waiting" role="status">
+            {t("pages.heldTypingKept", { count: heldTypingCount })}
+          </div>
+        ) : null}
+
         {/* A document too large to edit here opens as a read-only preview of
             its leading blocks (services/resources/oversized_import). The
             server already refuses every write; this says why, and offers the
@@ -14397,6 +15745,11 @@ export default function NoteEditor({
           </WindowNotice>
         ) : null}
 
+        {/* The font plan still unavailable after its own retries, and the
+            title bar's retry control out of reach at this width. */}
+        {!previewMode && !guestMode && pageId ? (
+          <DocumentDisplayFontRetryNotice pageId={pageId} anchor={wrapperRef} onRetry={displayFonts.retry} />
+        ) : null}
         {!previewMode && workspaceOverQuota ? (
           <WindowNotice
             passive
@@ -14423,52 +15776,56 @@ export default function NoteEditor({
             <span />
           </WindowNotice>
         ) : null}
-        {!previewMode && docsOfferedCopies.length > 0 ? (
+        {!previewMode && earlierCopies.length > 0 ? (
           <RecoveredCopiesNotice
             pageId={pageId ?? ""}
-            copies={docsOfferedCopies}
+            copies={earlierCopies}
             testIdPrefix="document"
             listTestId="document-recovered-copies"
             undoableDiscard={{ actionId: "delete", seconds: 10 }}
+            actions={[restoreCopyAction, discardCopyAction]}
+          />
+        ) : null}
+        {/* Edits the page took no more (useRefusedDocumentEdits). */}
+        {!previewMode && refusedCopies.length > 0 ? (
+          <RecoveredCopiesNotice
+            pageId={pageId ?? ""}
+            copies={refusedCopies}
+            testIdPrefix="document-refused"
+            listTestId="document-refused-copies"
+            // Another member has the page: that, not a right taken away.
+            title={pageWritable.known && !pageWritable.writable && pageWritable.lockedByName
+              ? t("window.readOnlyLocked", { name: pageWritable.lockedByName }) : t("pages.cannotSaveNote")}
+            description={t("pages.recoveredCopy.refusedBody")}
+            undoableDiscard={{ actionId: "delete", seconds: 10 }}
             actions={[
-              { id: "restore", label: t("pages.recoveredCopy.restore"), disabled: autosave.readOnly, run: (copy) => {
-                // The copy goes once the server has stored what was restored
-                // (the page saved and nothing left unsaved), not as it is
-                // merged in: a save that then failed, or the server gone,
-                
-                const restored = () => {
-                  restoredCopiesAwaitingSaveRef.current.add(copy.slot);
-                  setDocsOfferedCopies((list) => list.filter((entry) => entry.slot !== copy.slot));
-                  void (saveSettledCurrentDocumentRef.current?.() ?? autosave.saveNow());
-                  watchRestoredCopyStored(copy.slot);
-                };
-                const failed = () => toast({ title: t("pages.recoveredCopy.restoreFailed"), variant: "destructive" });
-                // A page held as parts: into its parts (restoreCopyIntoParts).
-                // `window.__docsPartsCopyByBlockOff = true`: as before.
-                if (documentPartsPageRef.current && !partsCopyByBlockOff()) {
-                  void restoreCopyIntoPartsRef.current(copy).then((done) => (done ? restored() : failed()), failed);
-                  return;
-                }
-                const target = paginationEditorRef.current;
-                const base = copy.payload.extra?.[AUTORECOVER_BASE_KEY];
-                // Merged against the page it was kept from: only what it
-                // held beyond that page comes in, a block both changed kept twice.
-                if (!target || !adoptRecoveredDocumentContent(target, copy.payload.content, false,
-                  base && typeof base === "object" ? base : undefined)) {
-                  failed();
-                  return;
-                }
-                restored();
+              { id: "copy", label: t("oversizedImport.partsRefusedCopy"), run: (copy) => {
+                void navigator.clipboard?.writeText(
+                  refusedEditsText(copy.payload.content, copy.payload.extra?.[AUTORECOVER_BASE_KEY])).catch(() => undefined);
               } },
-              // "Delete" said nothing of what goes: the words typed. Discarded
-              // undoably (RecoveredCopiesNotice undoableDiscard), deleted once
-              // the undo is over.
-              { id: "delete", label: t("pages.recoveredCopy.discard"), run: (copy) => {
-                void finishAutoRecoverDiscard(pageId ?? "", copy.slot);
-                setDocsOfferedCopies((list) => list.filter((entry) => entry.slot !== copy.slot));
-              } },
+              restoreCopyAction,
+              discardCopyAction,
             ]}
           />
+        ) : null}
+        {!previewMode && refusedEdits.notKept ? (
+          <WindowNotice
+            passive
+            title={t("pages.cannotSaveNote")}
+            label={t("pages.cannotSaveNote")}
+            description={t("pages.recoveredCopy.refusedNotKept")}
+            scopeKey={`${pageId}:refused-not-kept`}
+            autoOpen
+            testId="document-refused-not-kept-notice"
+          >
+            <button type="button" className={windowNoticeStyles.action} data-testid="document-refused-not-kept-copy"
+              onClick={() => {
+                const content = readLiveDocumentForSaveBase();
+                if (content) void navigator.clipboard?.writeText(refusedEditsText(content, autosave.page?.content_json)).catch(() => undefined);
+              }}>
+              {t("oversizedImport.partsRefusedCopy")}
+            </button>
+          </WindowNotice>
         ) : null}
         {!previewMode && docsConflicts.length > 0 ? (
           <WindowNotice
@@ -14631,13 +15988,16 @@ export default function NoteEditor({
 
         {!previewMode && <PageSaveConflictBanner
           pageId={pageId}
-          visible={autosave.hasConflict && !conflictMerging}
+          visible={conflictForReader}
           error={autosave.error}
           details={autosave.conflictDetails}
           disabled={autosave.isSaving}
           onRetry={() => void autosave.retrySave()}
           onReload={() => void (traceDocsHandover({ step: "discard-reload", why: "conflict-notice" }),
-            keepDocumentDiscardedByReload().then(() => autosave.discardLocalAndReload()))}
+            keepDocumentDiscardedByReload().then((kept) => {
+              discardReloadAskedRef.current = { at: Date.now(), mode: kept === "failed" ? "set-aside" : "kept" };
+              return autosave.discardLocalAndReload();
+            }))}
           onOverwrite={() => void autosave.overwriteRemote()}
           onSaveCopy={() => void autosave.saveConflictAsCopy()}
           // Docs keeps its own conflict choices as they were: no confirmation.
@@ -14777,6 +16137,14 @@ export default function NoteEditor({
           }`}
           data-document-split={documentSplitViewActive || undefined}
           data-styles-panel={stylesOpen ? "open" : undefined}
+          // The grey around the pages pressed: the caret at the nearest place
+          // of the text, as Word puts it (the pages' own margins already do,
+          // handlePageSurfaceMouseDown). Only the bare background: a panel
+          // beside the pages keeps its presses. `window.__docsClickPlacesCaretOff = true`: as before.
+          onMouseDown={(event) => {
+            if (event.target !== event.currentTarget || event.button !== 0 || clickPlacesCaretOff()) return;
+            handlePageSurfaceMouseDown?.(event);
+          }}
         >
           {/* Features that need a repeated per-page overlay (headers, footers,
               watermarks, different-first-page bands) retain the established
@@ -15235,6 +16603,7 @@ export default function NoteEditor({
               author={guestMode ? null : revisionIdentity.name || collabUserName}
               focusCommentRequest={commentFocusRequest}
               newCommentRequestId={newCommentRequestId}
+              newCommentLayer={newCommentLayer}
               onClose={closeCommentsPanel}
             />
           ) : null}
@@ -15257,6 +16626,10 @@ export default function NoteEditor({
     <>
       {importPreviewStay}
       {readyEditor}
+      {newCommentLayer && !previewMode ? (
+        <DocumentNewCommentLayer key="new-comment-layer" store={newCommentLayer} editor={usableEditor}
+          pageId={pageId ?? null} author={guestMode ? null : revisionIdentity.name || collabUserName} />
+      ) : null}
     </>
   );
 }

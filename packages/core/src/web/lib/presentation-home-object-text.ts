@@ -3,6 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { withCommandStatedKeys } from "./presentation-command-stated-keys";
 import { presentationTextUsesPoints } from "./presentation/text-units-block";
 import { CSS_PX_PER_POINT } from "./presentation/text-units";
 import {
@@ -44,6 +45,7 @@ import {
 import { normalizeRuns, runsFromText, withChangedLevelKeysOwn, type RunStyle, type TextRun } from "./presentation-runs";
 import { isPresentationConnectorShapeKind, normalizeShapeKind } from "./presentation-shapes";
 import { presentationTextRunsInRange } from "./presentation-text-clipboard";
+import { blockVerticalAnchor } from "./presentation-vertical-anchor";
 import {
   officeChartElementText,
   officeChartTitleRangeText,
@@ -408,7 +410,15 @@ function applyPresentationHomeObjectTextOfRuns<T extends PresentationLabelledBlo
             })();
         if (nextPx === undefined || nextPx === style.fontSize) return block;
         changed = true;
-        return { ...block, style: { ...style, fontSize: nextPx } } as T;
+        const sized = { ...style, fontSize: nextPx };
+        // An empty placeholder's box format is its layout's until a person gives it one: the size is named as theirs, or the
+        
+        // (`formatTextBlockRunSelection`).
+        const frame = block as { placeholder?: unknown; placeholderType?: unknown };
+        return {
+          ...block,
+          style: frame.placeholder || frame.placeholderType ? withCommandStatedKeys(sized, { add: ["fontSize"] }) : sized,
+        } as T;
       });
       return changed ? next : null;
     }
@@ -590,7 +600,7 @@ export function applyPresentationHomeObjectAnchor<T extends PresentationLabelled
   let changed = false;
   const next = blocks.map((block) => {
     const style = { ...styleOf(block) };
-    const value = block.type === "shape" ? anchor : anchor === "top" ? undefined : anchor;
+    const value = blockVerticalAnchor(anchor, block);
     if (style.verticalAlign === value || (value === undefined && style.verticalAlign === undefined)) return block;
     if (value === undefined) delete style.verticalAlign;
     else style.verticalAlign = value;

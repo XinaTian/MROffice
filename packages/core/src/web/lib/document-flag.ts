@@ -12,9 +12,15 @@ export const DOCUMENT_FLAGS = {
   /** The notebook shelf is showing: what covers it answers for it while a
    * modal is open (globals.css). */
   notebookShelf: "data-notebook-shelf",
+  /** MR Note's tab bar is on the page (MobileTabBar): on a phone the cookie notice, outside the shell, sits
+   * above it (globals.css). */
+  mobileTabBar: "data-mobile-tab-bar",
   /** An ink tool is picked (lib/ink-touch-shield): the page's text cannot be
    * selected or called out by a pen or hand (globals.css). */
   inkArmed: "data-ink-armed",
+  /** The workspace timeline is looking back (WorkspaceTimeline): the live pointers drawn on <html> are not part
+   * of what is looked at (workspace-replay/timeline.module.css). */
+  workspaceTimeWatching: "data-workspace-time-watching",
 } as const;
 
 type DocumentFlag = (typeof DOCUMENT_FLAGS)[keyof typeof DOCUMENT_FLAGS];

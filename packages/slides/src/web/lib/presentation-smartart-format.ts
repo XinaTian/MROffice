@@ -171,7 +171,13 @@ export function presentationSmartArtBlocksWithSlotPicture(
   if (!slot || !canManipulate(slot)) return null;
   let next: PresentationImageBlock = slot;
   if (command.kind === "reset") {
-    next = resetImagePicture(slot);
+    // The shape a slot crops its picture to is the layout's, not a format.
+    const { clipShape, clipShapeAdjustments } = slot as { clipShape?: unknown; clipShapeAdjustments?: unknown };
+    next = {
+      ...resetImagePicture(slot),
+      ...(clipShape === undefined ? {} : { clipShape }),
+      ...(clipShapeAdjustments === undefined ? {} : { clipShapeAdjustments }),
+    } as PresentationImageBlock;
   } else if (command.kind === "style") {
     if (!canApplyNativePictureStyle(slot)) return null;
     next = applyNativePictureStyle(slot, command.style);

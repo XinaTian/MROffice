@@ -35,9 +35,11 @@ export function chartAutomaticTitleText(
   // series alone, whatever else the part keeps: Excel titles it with that
   // series' name (C17_strict_chart: two series, titled "col1").
   const plotsFirstOnly = attrs.chartType === "pie" && attrs.chartSubtype !== "doughnut";
-  if (Array.isArray(series) && (series.length === 1 || (plotsFirstOnly && series.length > 1))) {
-    const name = series[0]?.name;
-    if (typeof name === "string" && name.trim() && seriesNamed?.(0) !== false) return name;
+  
+  const shown = Array.isArray(series) ? series.map((_, index) => index).filter((index) => !attrs.format?.hiddenSeries?.includes(index)) : [];
+  if (series && (shown.length === 1 || (plotsFirstOnly && shown.length > 1))) {
+    const name = series[shown[0]!]?.name;
+    if (typeof name === "string" && name.trim() && seriesNamed?.(shown[0]!) !== false) return name;
   }
   return chartTitleWord;
 }

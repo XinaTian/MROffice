@@ -5,6 +5,9 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { answerHeldKeysForIslands, typeHeldKeysIntoIsland } from "@mrnote/core/web/lib/editor/held-island-typing.ts";
+import { holdKeysThroughHandover } from "@mrnote/core/web/lib/editor/held-keys.ts";
+import { watchIslandDraft, type IslandDraft } from "@mrnote/core/web/lib/editor/island-draft.ts";
 import { EMU_PER_PX } from "@mrnote/core/web/lib/office-units.ts";
 import { Node, mergeAttributes, type Editor } from "@tiptap/core";
 import type { NodeViewProps } from "@tiptap/react";
@@ -115,17 +118,69 @@ function DocumentCoverPageView({ editor, node, selected }: NodeViewProps) {
     );
   });
 
+  // Keys the window held for a field pressed in an import's first pages are
+  // typed into the same field of this page (lib/editor/held-island-typing).
+  useEffect(() => {
+    if (editor.isDestroyed) return undefined;
+    return answerHeldKeysForIslands(editor.view.dom as HTMLElement, "cover", () => !editor.isDestroyed && editor.isEditable);
+  }, [editor]);
+
   // Typing stays in the field until it is left (blur / Enter). Writing the
   // document property on every keystroke changed the document's own attrs,
   // and ProseMirror redraws the whole document for that: the field being
   // typed in was replaced, the focus fell to the page and the view jumped to
   // the document's selection at the bottom, so every later key was lost.
   // Other copies of the same property on this cover follow the typing here.
+  // What is typed is written when the typing rests, and after five seconds
+  // of typing that never rests, as an entry of a table of contents is
+  // (lib/editor/island-draft): until the field was left its words were in the
+  // field alone, and a browser that died with the caret in the title took the
+  
+  // field not left, nothing stored a minute later). The write draws the cover
+  // again and the new field takes the words, the caret and the keys pressed
+  // meanwhile (writeCoverFieldBeingTyped). A save, the page hidden or closing,
+  // or the view going writes the field being typed in first, too.
+  const draft = useRef<{ element: Element; watch: IslandDraft } | null>(null);
+  const composing = useRef(false);
+  const stopDraft = useCallback(() => {
+    draft.current?.watch.stop();
+    draft.current = null;
+  }, []);
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    const on = () => { composing.current = true; };
+    const off = () => { composing.current = false; };
+    wrapper?.addEventListener("compositionstart", on);
+    wrapper?.addEventListener("compositionend", off);
+    return () => {
+      wrapper?.removeEventListener("compositionstart", on);
+      wrapper?.removeEventListener("compositionend", off);
+      stopDraft();
+    };
+  }, [stopDraft]);
+  const coverId = typeof node.attrs.coverId === "string" ? node.attrs.coverId : null;
+  const watchField = useCallback(
+    (element: HTMLElement, field: Parameters<typeof setDocumentCoverField>[1]) => {
+      if (draft.current?.element !== element) {
+        stopDraft();
+        draft.current = {
+          element,
+          watch: watchIslandDraft(element, () => {
+            if (!element.isConnected || (composing.current && element.ownerDocument.visibilityState !== "hidden")) return false;
+            return writeCoverFieldBeingTyped(editor, element, field);
+          }),
+        };
+      }
+      draft.current.watch.typed();
+    },
+    [editor, stopDraft],
+  );
   const onInput = useCallback(
     (field: Parameters<typeof setDocumentCoverField>[1], text: string) => {
       const wrapper = wrapperRef.current;
       if (!wrapper) return;
       const active = wrapper.ownerDocument.activeElement;
+      if (active instanceof HTMLElement && active.getAttribute("data-cover-field") === field) watchField(active, field);
       for (const copy of wrapper.querySelectorAll<HTMLElement>(
         `[data-cover-field="${field}"]`,
       )) {
@@ -134,15 +189,15 @@ function DocumentCoverPageView({ editor, node, selected }: NodeViewProps) {
         copy.dataset.empty = text ? "" : "true";
       }
     },
-    [],
+    [watchField],
   );
-  const coverId = typeof node.attrs.coverId === "string" ? node.attrs.coverId : null;
   const onCommit = useCallback(
     (
       field: Parameters<typeof setDocumentCoverField>[1],
       text: string,
       next?: { field: string; index: number } | null,
     ) => {
+      stopDraft();
       setDocumentCoverField(editor, field, text, { commit: true });
       // Writing the property redraws the cover, and the field Tab had just
       // focused was replaced: the focus fell to the page and the next keys
@@ -177,7 +232,7 @@ function DocumentCoverPageView({ editor, node, selected }: NodeViewProps) {
       };
       view.requestAnimationFrame(() => refocus(0));
     },
-    [coverId, editor],
+    [coverId, editor, stopDraft],
   );
 
   const contentHeight = Math.max(
@@ -214,6 +269,60 @@ function DocumentCoverPageView({ editor, node, selected }: NodeViewProps) {
       ) : null}
     </NodeViewWrapper>
   );
+}
+
+/** Characters of `element`'s text before the caret, its end when there is none in it. */
+function caretIn(element: HTMLElement): number {
+  const selection = element.ownerDocument.getSelection();
+  if (!selection || selection.rangeCount === 0 || !element.contains(selection.focusNode)) return (element.textContent ?? "").length;
+  const before = element.ownerDocument.createRange();
+  before.selectNodeContents(element);
+  before.setEnd(selection.focusNode as globalThis.Node, selection.focusOffset);
+  return before.toString().length;
+}
+
+/**
+ * Writes the field being typed in without its being left. The write draws the
+ * cover again (the property is the document's own attr), the field with it:
+ * the new one takes the words as typed (a space at their end too), the caret
+ * and any key pressed until it stood there.
+ */
+function writeCoverFieldBeingTyped(editor: Editor, element: HTMLElement, field: Parameters<typeof setDocumentCoverField>[1]): boolean {
+  const doc = element.ownerDocument;
+  const root = editor.view.dom as HTMLElement;
+  const copies = () => Array.from(root.querySelectorAll<HTMLElement>(`[data-cover-field="${CSS.escape(field)}"]`));
+  const index = copies().indexOf(element);
+  const typed = (element.textContent ?? "").replace(/\s+/g, " ");
+  const caret = doc.activeElement === element ? caretIn(element) : null;
+  if (!setDocumentCoverField(editor, field, typed.trim(), { commit: true })) return false;
+  const view = doc.defaultView;
+  if (caret === null || index < 0 || !view) return true;
+  const held = holdKeysThroughHandover(() => (editor.isDestroyed ? null : root), 5_000);
+  const takeUp = (attempt: number) => {
+    const active = doc.activeElement;
+    // The author went elsewhere, or the view is gone: nothing to take up.
+    if (editor.isDestroyed || (active && active !== doc.body && active !== root && !copies().includes(active as HTMLElement))) {
+      held.stop();
+      return;
+    }
+    const target = copies()[index];
+    const keys = held.keys().slice();
+    if (target?.isConnected && target.getAttribute("contenteditable") === "true") {
+      target.focus({ preventScroll: true });
+      if (target.textContent !== typed) target.textContent = typed;
+      const done = typeHeldKeysIntoIsland(target, caret, keys);
+      if (done >= 0) {
+        held.stop();
+        // An Enter leaves the field, as it does typed there.
+        if (keys[done]?.kind === "enter") target.blur();
+        return;
+      }
+    }
+    if (attempt < 10) view.requestAnimationFrame(() => takeUp(attempt + 1));
+    else held.stop();
+  };
+  takeUp(0);
+  return true;
 }
 
 function isInsideCoverField(target: EventTarget | null): boolean {

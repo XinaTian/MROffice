@@ -1645,12 +1645,12 @@ export interface VerifyPresentationFeatureCapabilityCatalogOptions {
   readonly expectedBindingContract: FeatureCommandBindingContract;
 }
 
-/**
- * Canonical command semantics consumed by the shared v4 binding authority.
- * The normalized v2 row is fully data-only and frozen, so its JSON encoding
- * fingerprints every command/evidence/domain/native boundary without trusting
- * a caller-supplied list of feature IDs.
- */
+
+
+
+
+
+
 export function presentationFeatureCommandSemanticContract(
   capability: PresentationFeatureCapabilityContract,
 ): string {

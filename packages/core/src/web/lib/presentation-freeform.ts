@@ -33,11 +33,11 @@ export const PRESENTATION_CUSTOM_PATH_CONTROL_LIMIT =
 // 4096: a slide's lettering converted to one outline (a white panel with the
 
 
-export const PRESENTATION_CUSTOM_PATH_MAX_COMMANDS = 4096;
-// What a Word document's stored outline may hold: twice a slide's (a Word
-// crest or map converted to one outline, corpus R156-D28: 4,492 commands).
-// The server's twin is `DOCUMENT_CUSTOM_PATH_STORED_MAX_COMMANDS`; slides
-// and sheets keep theirs.
+
+export const PRESENTATION_CUSTOM_PATH_MAX_COMMANDS = 8192;
+// What a Word document's stored outline may hold (a Word crest or map
+// converted to one outline, corpus R156-D28: 4,492 commands). The server's
+// twin is `DOCUMENT_CUSTOM_PATH_STORED_MAX_COMMANDS`.
 export const DOCUMENT_CUSTOM_PATH_MAX_COMMANDS = 8192;
 // What a path DRAWN here may hold (Freeform, Scribble), and the reading bound
 // the server's `CUSTOM_PATH_MAX_COMMANDS` keeps: raising what an imported
@@ -428,11 +428,14 @@ export function presentationCustomPathLiftsThePen(
 
 export function presentationCustomGeometryPathAdmitted(
   path: PresentationCustomPath,
+  /** The block says `openPathFilled`: one open run of straight lines painted inside, which ink, a line, cannot say. */
+  openFilled = false,
 ): boolean {
   return (
     path.closed ||
     presentationCustomPathHasBezier(path) ||
-    presentationCustomPathLiftsThePen(path)
+    presentationCustomPathLiftsThePen(path) ||
+    openFilled
   );
 }
 

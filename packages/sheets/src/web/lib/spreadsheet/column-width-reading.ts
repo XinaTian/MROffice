@@ -4,6 +4,8 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import { nearestKnownCellMap } from "@mrnote/core/web/lib/spreadsheet/cell-map-lineage.ts";
+import { cellMapFacts } from "@mrnote/core/web/lib/spreadsheet/cell-map-facts.ts";
+import type { CellMap } from "@mrnote/core/web/lib/spreadsheet/cell-buttons.ts";
 import type { ColumnWidthReading } from "@mrnote/core/web/lib/spreadsheet/formula-engine.ts";
 import {
   columnPixelsToCharacters,
@@ -33,14 +35,17 @@ export interface ColumnWidthSheet {
  * digit for a sheet made here; a hidden column is 0. CELL("width") rounds
  * them (X-207). The workbook theme's replacement of the grid font is not
  * applied: a sheet re-measured for a new theme font reads its file widths.
+ * `gdiDigits`: the page holds reading row 1430 (`pageCountsGdiDigits`), so
+ * the digit is the one Windows GDI measured, as its grid is drawn.
  */
-export function sheetColumnWidthReading(sheet: ColumnWidthSheet): ColumnWidthReading {
+export function sheetColumnWidthReading(sheet: ColumnWidthSheet, gdiDigits = false): ColumnWidthReading {
   const widths =
     sheet.columnWidths && typeof sheet.columnWidths === "object"
       ? (sheet.columnWidths as Record<string, number>)
       : undefined;
   const defaultWidth = typeof sheet.defaultColumnWidth === "number" ? sheet.defaultColumnWidth : undefined;
-  const grid = resolveSpreadsheetNativeGrid(normalizeNativeGrid(sheet.nativeGrid), widths, defaultWidth);
+  const grid = resolveSpreadsheetNativeGrid(normalizeNativeGrid(sheet.nativeGrid), widths, defaultWidth,
+    undefined, undefined, undefined, undefined, false, gdiDigits);
   const characters = (pixels: number) =>
     roundSizeReading(grid ? columnPixelsToCharacters(pixels, grid.digitWidth, grid.dpi) : columnPixelsToCharacters(pixels));
   const columns = new Map<number, number>();
@@ -72,7 +77,13 @@ const callsCell = new WeakMap<object, boolean>();
  * otherwise changes nothing a formula reads, and carried along, every
  * column drag would recalculate the workbook. Remembered per cell map.
  */
-export function workbookCallsCell(sheets: ReadonlyArray<{ cells: Readonly<Record<string, { value?: unknown } | undefined>> }>): boolean {
+export function workbookCallsCell(
+  sheets: ReadonlyArray<{ cells: Readonly<Record<string, { value?: unknown } | undefined>> }>,
+  /** The cell map whose text cells and engine facts the caller reads next
+   *  (the sheet on screen): its one walk answers this too. Every other map
+   *  is only searched, and that stops at the first CELL( found. */
+  walkedWhole?: object,
+): boolean {
   return sheets.some((sheet) => {
     const cached = callsCell.get(sheet.cells);
     if (cached !== undefined) return cached;
@@ -84,6 +95,10 @@ export function workbookCallsCell(sheets: ReadonlyArray<{ cells: Readonly<Record
     const prior = nearestKnownCellMap(sheet.cells, (before) => callsCell.get(before));
     let found = false;
     if (prior?.value === false) found = prior.keys.some(calls);
+    // The map the caller reads whole next, with nothing known behind it: the
+    // walk that finds its text cells and the cells carrying engine facts
+    // answers this too (cell-map-facts).
+    else if (!prior && sheet.cells === walkedWhole) found = cellMapFacts(sheet.cells as CellMap).callsCell;
     else for (const key in sheet.cells) if (calls(key)) { found = true; break; }
     callsCell.set(sheet.cells, found);
     return found;

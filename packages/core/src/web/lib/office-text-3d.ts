@@ -41,6 +41,7 @@ import {
   officeTextPaintDisplayFromStated,
   type OfficeStatedDisplay,
   type OfficeTextPaintStated,
+  OFFICE_TEXT_3D_MAX_PX,
 } from "./office-text-paint-stated";
 
 /** The 3-D kinds of the shared effects model a statement holds. */
@@ -59,7 +60,9 @@ type Shape = NonNullable<OfficeTextPaintStated["shape3d"]>;
 /** CT_Bevel's defaults: 6 pt by 6 pt, a circle. */
 const BEVEL_DEFAULT_EMU = 76_200;
 /** The display paint's bevel bound (px), as `text_paint` holds it. */
-const DISPLAY_BEVEL_MAX_PX = 16;
+const DISPLAY_BEVEL_MAX_PX = OFFICE_TEXT_3D_MAX_PX;
+/** The bound a display kept before: what was past it was drawn, and stored, at 16. */
+const EARLIER_DISPLAY_BEVEL_MAX_PX = 16;
 const FRONT = "orthographicFront";
 /**
  * The light stated with 3-D the words had none of: Three Point, from the top
@@ -441,6 +444,17 @@ export function officeTextPaintStatedIsAuthentic(paint: OfficeTextPaint): boolea
       delete rest[detail];
       shown[key] = rest;
     }
+  }
+  if (paint.bevel && display.bevel) {
+    const own = paint.bevel;
+    const drawn = { ...display.bevel };
+    for (const key of ["width", "height", "depth"] as const) {
+      if (own[key] === EARLIER_DISPLAY_BEVEL_MAX_PX && drawn[key] > EARLIER_DISPLAY_BEVEL_MAX_PX) {
+        drawn[key] = EARLIER_DISPLAY_BEVEL_MAX_PX;
+      }
+    }
+    if (shown.bevel === display.bevel) shown.bevel = drawn;
+    else shown.bevel = { ...(shown.bevel as object), width: drawn.width, height: drawn.height, depth: drawn.depth };
   }
   for (const key of DISPLAY_KEYS) {
     if (key === "fill" && !stated.fill && stated.inheritedFill === undefined) continue;

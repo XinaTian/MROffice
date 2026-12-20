@@ -18,6 +18,8 @@ export interface PresentationEquation {
   readonly latex: string;
   /** Stands as its own line (`m:oMathPara`). */
   readonly display?: boolean;
+  /** The face of its ordinary words (`RunMath.wordsFont`), kept from the equation it replaces. */
+  readonly wordsFont?: string;
 }
 
 /** The drawn characters an equation run can hold (an `a14:m` has no line break). */

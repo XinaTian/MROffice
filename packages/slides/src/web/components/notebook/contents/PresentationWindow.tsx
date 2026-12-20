@@ -563,7 +563,7 @@ import "@mrnote/core/web/components/console/editor/DocumentHomeRibbonIcons.tsx";
 // Kept for stylesheet order only (its named imports moved out of this file).
 import "@mrnote/core/web/components/notebook/contents/PresentationCellRichTextEditor.tsx";
 import { type PresentationCellTextEdit, type PresentationCellTextElement } from "@mrnote/core/web/components/notebook/contents/PresentationCellRichTextEditor.tsx";
-import { CELL_CHARACTER_FIELDS, cellCharacterRuns, type CellTextRange } from "@mrnote/core/web/lib/presentation-cell-rich-text.ts";
+import { CELL_CHARACTER_FIELDS, cellCharacterRuns, cellRunsLinkedOverRange, linkCellTextRange, replaceCellTextRangeWithRuns, tableCellLinksWritable, type CellTextRange } from "@mrnote/core/web/lib/presentation-cell-rich-text.ts";
 import { withBrowserSpacesRestored } from "../../../lib/presentation-browser-spaces";
 import {
   presentationPastedRunFormats,
@@ -629,7 +629,7 @@ import {
 
 import { NativeWindowModalDimmer } from "@mrnote/core/web/components/office-ribbon/NativeWindowModalDimmer.tsx";
 import { OfficeColorNamesProvider, OfficeColorPaletteThemeProvider, type OfficeColorNames, type OfficeColorPaletteTheme } from "@mrnote/core/web/components/office-ribbon/OfficeColorPalettePanel.tsx";
-import { OFFICE_STANDARD_COLOR_NAME_KEYS } from "@mrnote/core/web/components/office-ribbon/officeColorCatalog.ts";
+import { officeThemeColorNames } from "@mrnote/core/web/components/office-ribbon/officeColorNames.ts";
 // Kept for stylesheet order only (its named imports moved out of this file).
 import "@mrnote/core/web/components/office-ribbon/OfficeShapeStyleGallery.tsx";
 import {
@@ -637,12 +637,10 @@ import {
   type SmartArtColorTheme,
 } from "@mrnote/core/web/lib/office-smartart/colors.ts";
 import {
-  OFFICE_HIGHLIGHT_COLORS,
   OFFICE_THEME_GRID_SLOTS,
-  officeNamedThemeColor,
   officeThemeColorGrid,
 } from "@mrnote/core/web/lib/office-theme-color-grid.ts";
-import { presentationThemeGridColors, reconcilePresentationBlocksThemeColors, presentationBlocksWithPickedThemeColors, type PresentationThemeColorPick } from "@mrnote/core/web/lib/presentation-theme-color-binding.ts";
+import { presentationThemeGridColors, presentationThemeUnderSlideMaster, reconcilePresentationBlocksThemeColors, presentationBlocksWithPickedThemeColors, type PresentationThemeColorPick } from "@mrnote/core/web/lib/presentation-theme-color-binding.ts";
 const PresentationLinkDialog = lazyNamed(() => import("./presentation/PresentationLinkDialog"), "PresentationLinkDialog");
 import { PresentationHeaderFooterDialog } from "./presentation/PresentationHeaderFooterDialog";
 const PresentationColumnsDialog = lazyNamed(() => import("./presentation/PresentationColumnsDialog"), "PresentationColumnsDialog");
@@ -661,6 +659,7 @@ import {
 import {
   dateTimeInsertion,
   slideNumberField,
+  presentationBlockTakesTextField,
   textBlockWithInsertedField,
 } from "../../../lib/presentation-text-fields";
 import { normalizeLinkTooltip } from "@mrnote/core/web/lib/presentation-link-settings.ts";
@@ -901,6 +900,8 @@ import {
   formatPaintRunStylePatch,
   paintPresentationBlockFormat,
   blockWordsUnderMaster,
+  selectedWordsTextEffects,
+  withSelectedWordsTextEffects,
 } from "../../../lib/presentation-format-painter-apply";
 import { toPngFilename } from "@mrnote/core/web/lib/export/svg-to-png.ts";
 import { pictureWithDpi } from "@mrnote/core/web/lib/export/picture-dpi.ts";
@@ -1545,7 +1546,7 @@ import {
   presentationChartBlockForInsert,
   presentationFindChartTitleWritable,
 } from "../../../lib/presentation-chart-buttons";
-import { slideBackgroundKind, slidesRestyledForTheme, slidesWithServedTableStyleLooks, slideWithBackgroundKind, slideWithOwnBackgroundPicked, slideWithHiddenBackgroundGraphics, slideWithResetBackground, themeAfterPreset } from "../../../lib/presentation-design-buttons";
+import { slideBackgroundKind, slidesRestyledForTheme, slidesWithServedTableStyleLooks, slideWithBackgroundKind, slideWithOwnBackgroundPicked, slideWithHiddenBackgroundGraphics, slideWithResetBackground, slidesFollowingTheMasterBackground, themeAfterPreset } from "../../../lib/presentation-design-buttons";
 import {
   presentationCommentAuthoringBlock,
   PRESENTATION_COMMENT_AUTHORING_BLOCK_MESSAGE,
@@ -2230,6 +2231,7 @@ import {
   presentationSlideHeaderFooter,
 } from "./presentation/PresentationHeaderFooterOverlay";
 import { PresentationBlockView } from "./presentation/PresentationBlockView";
+import { drawnWithGroupCasts, type PresentationMemberPlace } from "./presentation/PresentationGroupCast";
 import { PresentationSlideView } from "./presentation/PresentationSlideView";
 import {
   PresentationMorphLayer,
@@ -3875,6 +3877,8 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     pageId: string; slideId: string; generation: number; blockId: string;
     start: number; end: number; text: string; href?: string; tooltip?: string;
     signature: string; canRename: boolean;
+    /** Words of one table cell (0-based in the stored rows), not of a text box. */
+    cell?: { row: number; col: number };
   } | null>(null);
   // Hyperlink… / Action Settings… on a whole object (PPT-C003 C004 C008):
   // the object's click link (`a:hlinkClick`), the one the Format pane's Link
@@ -8042,41 +8046,10 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     }),
     [deckThemeGrid],
   );
-  const deckColorNames = useMemo<OfficeColorNames>(() => {
-    const slot = (column: number) =>
-      column < 4
-        ? t(column % 2 ? "spreadsheet.colorName.text" : "spreadsheet.colorName.background", {
-            n: column < 2 ? 1 : 2,
-          })
-        : t("spreadsheet.colorName.accent", { n: column - 3 });
-    const named = (column: number) => {
-      const id = officeNamedThemeColor(deckThemeGrid.columns[column]?.[0]);
-      return id
-        ? t("office.colorName.named", {
-            color: t(`office.colorName.${id}` as "office.colorName.white"),
-            slot: slot(column),
-          })
-        : slot(column);
-    };
-    return {
-      standard: OFFICE_STANDARD_COLOR_NAME_KEYS.map((key) =>
-        t(`spreadsheet.colorName.${key}` as "spreadsheet.colorName.red"),
-      ),
-      theme: (column, row) => {
-        if (column > 9) return undefined;
-        if (row === 0) return named(column);
-        const step = deckThemeGrid.steps[column]?.[row];
-        if (step === undefined || step === 0) return undefined;
-        return t(step > 0 ? "spreadsheet.colorName.lighter" : "spreadsheet.colorName.darker", {
-          slot: named(column),
-          percent: Math.round(Math.abs(step) * 100),
-        });
-      },
-      highlight: OFFICE_HIGHLIGHT_COLORS.map(({ id }) =>
-        t(`office.highlightColor.${id}` as "office.highlightColor.yellow"),
-      ),
-    };
-  }, [deckThemeGrid, t]);
+  const deckColorNames = useMemo<OfficeColorNames>(
+    () => officeThemeColorNames(deckThemeGrid, (key, values) => t(key as never, values as never)),
+    [deckThemeGrid, t],
+  );
   // A blank slide read back from a PPTX (its size stated, one empty unplaced
   // block) is a slide, as the show and the PDF draw it -- not the old
   // titled outline with "Slide 52" and a body prompt PowerPoint never shows.
@@ -25330,8 +25303,9 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     [restoreImportedPreviewSelectionAfterCommit],
   );
 
-  // Insert > Slide Number / Date & Time with the cursor in a text box: the
-  // field goes in at the cursor (PPT-A052).
+  // Insert > Slide Number / Date & Time with the cursor in a text box or in a
+  // shape's words (a title read from a file among them): the field goes in at
+  // the cursor (PPT-A052). Selected without its words open, the dialog.
   const [dateTimeDialogTarget, setDateTimeDialogTarget] = useState<{
     blockId: string;
     start: number;
@@ -25346,9 +25320,8 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     const selection = textSelectionRef.current;
     if (
       autosave.readOnly ||
-      !block ||
-      block.type !== "text" ||
-      isTextEditLocked(block) ||
+      !presentationBlockTakesTextField(block) ||
+      (block.type === "shape" && editingShapeTextIdRef.current !== block.id) ||
       !selection ||
       selection.blockId !== block.id
     ) {
@@ -25368,7 +25341,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
         ? dateTimeInsertion(dateTime.format, dateTime.locale, dateTime.updateAutomatically, new Date())
         : { text: slideNumberText, field: slideNumberField() };
       const committed = commitLiveTextBlockChange(caret.blockId, (block) =>
-        !isTextEditLocked(block)
+        presentationBlockTakesTextField(block)
           ? textBlockWithInsertedField(block, caret.start, caret.end, insertion.text, insertion.field)
           : null,
       );
@@ -27490,10 +27463,13 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
           ((block.type === "shape" && shapeFrameAspectLocked) ||
             // A picture that locks its ratio (`a:picLocks@noChangeAspect`)
             // keeps it from a corner grip, as PowerPoint sizes it.
+            // So does a video, whose ratio PowerPoint locks (its Size boxes
+            // keep it here too); a side grip stretches it, as there.
             (memberAlone &&
-              block.type === "image" &&
               ["nw", "ne", "sw", "se"].includes(handle) &&
-              (block as { source?: { pictureSizeAspectLocked?: unknown } }).source?.pictureSizeAspectLocked === true)),
+              ((block.type === "image" &&
+                (block as { source?: { pictureSizeAspectLocked?: unknown } }).source?.pictureSizeAspectLocked === true) ||
+                (block.type === "embed" && (block as { kind?: unknown }).kind === "video")))),
         startFlip: {
           flipH: blockFlag(block, "flipH"),
           flipV: blockFlag(block, "flipV"),
@@ -35562,8 +35538,11 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       const blockId = crypto.randomUUID();
       const storedDefaultShape = readOfficeDefaultShapeStyle("presentation");
       const storedDefaultLine = readOfficeDefaultShapeStyle("presentation-line");
-      const themeObjectStyles = presentationThemeDefaultShapeStyle(themeRef.current);
       const committed = commitLiveActiveBlocks((blocks, slide) => {
+        
+        const themeObjectStyles = presentationThemeDefaultShapeStyle(
+          presentationThemeUnderSlideMaster(themeRef.current, resolveSlideMaster(slide, mastersRef.current)),
+        );
         const inserted = blocksWithInsertedShape(blocks, slide, shape, blockId, {
           href: configuredHref,
           clickAction: configuredClickAction,
@@ -35725,11 +35704,14 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       const blockId = crypto.randomUUID();
       // A closed freeform is a shape and an open one a line: each wears the
       // deck theme's style for it, as in PowerPoint (PPT-H010).
-      const themeObjectStyles = presentationThemeDefaultShapeStyle(themeRef.current);
-      const themeStyle = result.customPath.closed
-        ? themeObjectStyles?.shape
-        : themeObjectStyles?.line;
-      const committed = commitLiveActiveBlocks((blocks) => {
+      const committed = commitLiveActiveBlocks((blocks, slide) => {
+        
+        const themeObjectStyles = presentationThemeDefaultShapeStyle(
+          presentationThemeUnderSlideMaster(themeRef.current, resolveSlideMaster(slide, mastersRef.current)),
+        );
+        const themeStyle = result.customPath.closed
+          ? themeObjectStyles?.shape
+          : themeObjectStyles?.line;
         if (blocks.length >= MAX_PRESENTATION_BLOCKS_PER_SLIDE) return null;
         const block: PresentationShapeBlock = {
           id: blockId,
@@ -36705,10 +36687,11 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
             textFromParagraphs(paragraphs),
             selection,
           );
-          const snapshot = captureTextSelectionFormatSnapshot(
-            formatPainterSelectionRanges(paragraphs, from, to, textBlock.style),
-          );
-          return snapshot ? { snapshot, sourceId: selected.id } : null;
+          const ranges = formatPainterSelectionRanges(paragraphs, from, to, textBlock.style);
+          const snapshot = captureTextSelectionFormatSnapshot(ranges);
+          return snapshot
+            ? { snapshot: { ...snapshot, textEffects: selectedWordsTextEffects(textBlock, selection, ranges) }, sourceId: selected.id }
+            : null;
         }
         return null;
       }
@@ -36874,15 +36857,23 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                 (key) => runStylePatch[key as keyof typeof runStylePatch] === undefined,
               ),
             );
-            // A painted colour reaches the paint WordArt words wear.
-            painted =
-              formatPresentationTextRuns(
-                materializedTarget,
-                block.id,
-                targetSelection,
-                runStylePatch,
-                { automaticFill: presentationSlideInk(themeRef.current, activeMasterRef.current) },
-              ) ?? painted;
+            // A painted colour reaches the paint WordArt words wear; the
+            // source words' own WordArt and shadow take its place.
+            const before = painted;
+            painted = withSelectedWordsTextEffects(
+              materializedTarget,
+              targetSelection,
+              plan.textEffects,
+              (words) =>
+                formatPresentationTextRuns(
+                  words,
+                  block.id,
+                  targetSelection,
+                  runStylePatch,
+                  { automaticFill: presentationSlideInk(themeRef.current, activeMasterRef.current) },
+                ) ?? words,
+            );
+            if (painted === materializedTarget) painted = before;
           }
           if (plan.paragraphPatch) {
             painted =
@@ -37144,6 +37135,8 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       slideColorTheme?: SmartArtColorTheme | null,
       /** Ids the blocks take instead of fresh ones: this and a count (`withRealIds`). */
       idPrefix?: string,
+      /** Drawn, never kept (`ConvertNativeSmartArtInput.displayOnly`): a diagram without its stored drawing. */
+      displayOnly?: boolean,
     ): Promise<PresentationBlock[] | null> => {
       // A pick of the layout an aligned alias stands for converts it as
       // ITSELF (hProcess9 stays a Continuous Arrow Process).
@@ -37166,6 +37159,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
               "presentation.convert",
               {
                 layoutIdentity,
+                ...(displayOnly ? { displayOnly: true } : {}),
                 // A layout MRAI does not stock is laid out from the part its
                 // own file carries (SMARTART-GAP.md §8.6); the engine client
                 // lends it from the page's package.
@@ -37470,7 +37464,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
             // without, a picture layout refused the outline and the frame of
             // a cache-less Vertical Picture List or Picture Strips drew
             
-            // Pictures that cannot be brought whole leave it as before.
+            // Pictures that cannot be brought leave the rest to be drawn.
             const media = await smartArtSceneMedia({
               pageId,
               view: view.slotMediaView,
@@ -37482,19 +37476,19 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
               // The diagram's own pictures too (Radial List's centre, row 1005).
               docPictures: view.docPictures ?? null,
             });
-            laid = media
-              ? await convertedNativeSmartArtBlocks(
-                  view,
-                  null,
-                  [],
-                  media.images,
-                  undefined,
-                  // The file's theme lists the view read (TRIAGE S2b): its
-                  // quick style's ramp is the deck theme's own fill style,
-                  // as every other conversion of it draws.
-                  smartArtColorThemeForSlideRef.current(item.slide, view.hostTheme),
-                )
-              : null;
+            laid = await convertedNativeSmartArtBlocks(
+              view,
+              null,
+              [],
+              media.images,
+              undefined,
+              // The file's theme lists the view read (TRIAGE S2b): its
+              // quick style's ramp is the deck theme's own fill style,
+              // as every other conversion of it draws.
+              smartArtColorThemeForSlideRef.current(item.slide, view.hostTheme),
+              undefined,
+              true,
+            );
           } catch (error) {
             if (!(error instanceof EngineRefusedError)) {
               // Not answered yet (busy, no connection): it waits its turn again.
@@ -39291,8 +39285,6 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       if (
         !block ||
         !canEditBlockContent(block) ||
-        // Reset takes the crop off too: a locked picture keeps its frame.
-        (block.cropRect && isLockedFor(block, "crop")) ||
         (block.pictureStylePreset && !canApplyNativePictureStyle(block))
       ) return;
       setCropEditingId((current) => (current === blockId ? null : current));
@@ -39846,7 +39838,11 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       anchors?.start ?? "center",
       anchors?.end ?? "center",
     );
-    const themeLine = presentationThemeDefaultShapeStyle(themeRef.current)?.line;
+    // The connector goes on the active slide: its line in that slide's own
+    
+    const themeLine = presentationThemeDefaultShapeStyle(
+      presentationThemeUnderSlideMaster(themeRef.current, resolveSlideMaster({ masterId: activeSlide.masterId }, mastersRef.current)),
+    )?.line;
     const newBlock: PresentationShapeBlock = {
       id: crypto.randomUUID(),
       type: "shape",
@@ -39886,6 +39882,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     setSelectedBlockId(newBlock.id);
   }, [
     activeSlide.blocks,
+    activeSlide.masterId,
     activeSlideBounds,
     connectableShapePair,
     updateActiveSlide,
@@ -41056,10 +41053,10 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     [commitSlides],
   );
 
-  const openSelectedTextLink = useCallback(() => {
+  const selectedTextLinkSession = useCallback((): NonNullable<typeof linkSession> | null => {
     const selection = textSelectionRef.current;
     const target = selection ? resolveLiveTextBlock(selection.blockId) : null;
-    if (!selection || !target || isTextEditLocked(target.block) || target.block.source?.nativeRunLinkPreserveOnly === true) return;
+    if (!selection || !target || isTextEditLocked(target.block) || target.block.source?.nativeRunLinkPreserveOnly === true) return null;
     const paragraphs = normalizeParagraphsWithRuns(target.block.paragraphs);
     let { start, end } = selection;
     // A collapsed cursor opens the dialog with no Text to Display: the link
@@ -41075,7 +41072,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       if (span) ({ start, end } = span);
     }
     const text = target.block.text.slice(start, end);
-    if (start < 0 || end > target.block.text.length || start > end || /[\r\n\u0000-\u001f]/.test(text)) return;
+    if (start < 0 || end > target.block.text.length || start > end || /[\r\n\u0000-\u001f]/.test(text)) return null;
     const linkRange = { blockId: selection.blockId, start, end };
     const pieces = paragraphs && ownsParagraphRichLayout(paragraphs)
       ? paragraphRunSelectionRanges(paragraphs, start, end).flatMap((range) => textRunSlice(range.runs, range.from, range.to))
@@ -41083,17 +41080,175 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     const signatures = new Set(pieces.map((run) => JSON.stringify(
       Object.fromEntries(Object.entries(run.style ?? {}).filter(([key]) => key !== "href" && key !== "linkTooltip").sort(([a], [b]) => a.localeCompare(b))),
     )));
-    setLinkSession({
+    return {
       pageId, slideId: target.liveSlide.id, generation: deckContentGenerationRef.current,
       blockId: target.block.id, start, end, text,
       href: runStyleAtBodySelection(target.block, linkRange)?.href,
       tooltip: runStyleAtBodySelection(target.block, linkRange)?.linkTooltip,
       signature: JSON.stringify(target.block), canRename: signatures.size <= 1,
+    };
+  }, [pageId, resolveLiveTextBlock, runStyleAtBodySelection]);
+
+  const openSelectedTextLink = useCallback(() => {
+    const session = selectedTextLinkSession();
+    if (session) setLinkSession(session);
+  }, [selectedTextLinkSession]);
+
+  // Insert > Link on a table cell's words (PowerPoint's Insert Hyperlink in a
+  // cell; readings row 1349 reads such links and the save writes them as a
+  // text box's run links): the focused cell's selection, when one cell's
+  // characters are in edit. Several cells selected, the table selected by its
+  // border, a table the import keeps whole, or a locked table take none.
+  const cellLinkTarget = useCallback(() => {
+    const block = contextualTableBlock;
+    const focus = contextualTableFocus;
+    if (!block || !focus || autosave.readOnly || !contextualTableSelectionIsWritable) return null;
+    if (!guestMode && autosave.page?.id !== pageId) return null;
+    if (tableSelectionScope !== "cells" || tableSelectionAnchor) return null;
+    if (isTextEditLocked(block) || !tableCellLinksWritable(block)) return null;
+    const cell = block.rows[focus.row]?.[focus.col];
+    const element = tableCellInputRefs.current.get(`${block.id}:${focus.row}:${focus.col}`);
+    if (!cell || !element || element.value !== cell.text) return null;
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    if (!(start >= 0 && start <= end && end <= cell.text.length)) return null;
+    // As in a text box: the words of one line (PPT-B419).
+    if (/[\r\n\u0000-\u001f]/.test(cell.text.slice(start, end))) return null;
+    return { block, row: focus.row, col: focus.col, cell, element, start, end };
+  }, [autosave.page?.id, autosave.readOnly, contextualTableBlock, contextualTableFocus, contextualTableSelectionIsWritable, guestMode, pageId, tableSelectionAnchor, tableSelectionScope]);
+
+  const selectedCellLinkSession = useCallback((): NonNullable<typeof linkSession> | null => {
+    const target = cellLinkTarget();
+    if (!target) return null;
+    const runs = cellCharacterRuns(target.cell.text, target.cell.runs);
+    let { start, end } = target;
+    // A caret inside a link edits that link, its whole text in Text to
+    // Display, as a text box's Ctrl+K does.
+    const caretHref = start === end ? runs.find((_, index) => {
+      const before = runs.slice(0, index).reduce((sum, run) => sum + run.text.length, 0);
+      return before <= start && start <= before + runs[index]!.text.length && typeof runs[index]!.style?.href === "string";
+    })?.style?.href : undefined;
+    if (caretHref) {
+      const span = hyperlinkSpanAtCaret([{ text: target.cell.text, runs }], start, caretHref);
+      if (span) ({ start, end } = span);
+    }
+    const text = target.cell.text.slice(start, end);
+    if (/[\r\n\u0000-\u001f]/.test(text)) return null;
+    let offset = 0;
+    const covered = runs.filter((run) => {
+      const from = offset;
+      offset += run.text.length;
+      return start < end ? from < end && offset > start : from <= start && start <= offset;
     });
-  }, [canManipulateBlock, pageId, resolveLiveTextBlock, runStyleAtBodySelection]);
+    const linked = covered.find((run) => typeof run.style?.href === "string")?.style;
+    const signatures = new Set(covered.map((run) => JSON.stringify(
+      Object.fromEntries(Object.entries(run.style ?? {}).filter(([key]) => key !== "href" && key !== "linkTooltip").sort(([a], [b]) => a.localeCompare(b))),
+    )));
+    return {
+      pageId, slideId: activeSlide.id, generation: deckContentGenerationRef.current,
+      blockId: target.block.id, start, end, text,
+      href: start < end ? linked?.href : undefined,
+      tooltip: start < end ? linked?.linkTooltip : undefined,
+      signature: JSON.stringify(target.cell), canRename: signatures.size <= 1,
+      cell: { row: target.row, col: target.col },
+    };
+  }, [activeSlide.id, cellLinkTarget, pageId]);
+
+  const openSelectedCellLink = useCallback((): boolean => {
+    const session = selectedCellLinkSession();
+    if (session) setLinkSession(session);
+    return session !== null;
+  }, [selectedCellLinkSession]);
+
+  // Every Link entry point (Insert > Link, the mini toolbar, the context
+  // menu, Ctrl/Cmd+K) opens the dialog over a cell's words or a text box's.
+  const openSelectedLink = useCallback(() => {
+    if (openSelectedCellLink()) return;
+    openSelectedTextLink();
+  }, [openSelectedCellLink, openSelectedTextLink]);
+
+  const insertSelectedCellLink = (session: NonNullable<typeof linkSession>, displayText: string, href: string, tooltip?: string) => {
+    const cellAt = session.cell;
+    const liveSlides = slidesRef.current;
+    const liveIndex = activeIndexRef.current;
+    const liveSlide = liveSlides[liveIndex];
+    const block = liveSlide?.blocks.find((item): item is PresentationTableBlock => item.id === session.blockId && item.type === "table");
+    const cell = cellAt ? block?.rows[cellAt.row]?.[cellAt.col] : undefined;
+    if (!cellAt || !liveSlide || liveSlide.id !== session.slideId || !block || !cell || JSON.stringify(cell) !== session.signature ||
+        isTextEditLocked(block) || !canEditBlockContent(block) || !tableCellLinksWritable(block)) return;
+    const runs = cellCharacterRuns(cell.text, cell.runs);
+    const range = { start: session.start, end: session.end };
+    const linkedRuns = cellRunsLinkedOverRange(runs, range, displayText, { href, linkTooltip: normalizeLinkTooltip(tooltip) });
+    const nextRuns = linkedRuns ? replaceCellTextRangeWithRuns(runs, range, linkedRuns) : null;
+    if (!nextRuns) return;
+    const nextText = nextRuns.map((run) => run.text).join("");
+    // One write, one Undo: the cell's words and their link together.
+    const next = tableWithCellText(block, cellAt.row, cellAt.col, nextText, nextRuns);
+    if (JSON.stringify(next) !== JSON.stringify(block)) {
+      commitSlides(liveSlides.map((slide, index) =>
+        index === liveIndex ? { ...liveSlide, blocks: liveSlide.blocks.map((item) => (item === block ? next : item)) } : slide,
+      ));
+    }
+    const selected = { start: session.start, end: session.start + displayText.length };
+    requestAnimationFrame(() => {
+      const element = tableCellInputRefs.current.get(`${block.id}:${cellAt.row}:${cellAt.col}`);
+      if (!element?.isConnected) return;
+      element.focus({ preventScroll: true });
+      element.setSelectionRange(selected.start, selected.end);
+    });
+  };
+
+  // Remove Link (the dialog's, the context menu's): the link and its ScreenTip
+  // off the words of the session -- the whole link where a caret stood in it
+  // -- their text and format kept, one write, one Undo.
+  const removeSessionLink = (session: NonNullable<typeof linkSession>) => {
+    if (session.pageId !== pageId || session.generation !== deckContentGenerationRef.current || autosave.readOnly || session.start >= session.end) return;
+    if (session.cell) {
+      const cellAt = session.cell;
+      const liveSlides = slidesRef.current;
+      const liveIndex = activeIndexRef.current;
+      const liveSlide = liveSlides[liveIndex];
+      const block = liveSlide?.blocks.find((item): item is PresentationTableBlock => item.id === session.blockId && item.type === "table");
+      const cell = block?.rows[cellAt.row]?.[cellAt.col];
+      if (!liveSlide || liveSlide.id !== session.slideId || !block || !cell || JSON.stringify(cell) !== session.signature ||
+          isTextEditLocked(block) || !canEditBlockContent(block) || !tableCellLinksWritable(block)) return;
+      const runs = cellCharacterRuns(cell.text, cell.runs);
+      const next = linkCellTextRange(runs, { start: session.start, end: session.end }, null);
+      if (JSON.stringify(next) === JSON.stringify(runs)) return;
+      const table = tableWithCellText(block, cellAt.row, cellAt.col, cell.text, next);
+      commitSlides(liveSlides.map((slide, index) =>
+        index === liveIndex ? { ...liveSlide, blocks: liveSlide.blocks.map((item) => (item === block ? table : item)) } : slide,
+      ));
+      return;
+    }
+    const selection = { blockId: session.blockId, start: session.start, end: session.end };
+    const committed = commitLiveTextBlockChange(session.blockId, (block, slide) => {
+      if (slide.id !== session.slideId || isTextEditLocked(block) || block.source?.nativeRunLinkPreserveOnly === true ||
+          JSON.stringify(block) !== session.signature) return null;
+      return formatTextBlockRunSelection(block, block.id, selection, { href: undefined, linkTooltip: undefined });
+    });
+    if (committed) {
+      textSelectionRef.current = selection;
+      setTextSelectionSnapshot(selection);
+      restoreTextSelectionAfterFormatCommit(session.blockId, selection, true);
+    }
+  };
+  const removeSelectedLink = () => {
+    const session = selectedCellLinkSession() ?? selectedTextLinkSession();
+    if (session?.href) removeSessionLink(session);
+  };
 
   const insertSelectedTextLink = (displayText: string, rawHref: string, tooltip?: string) => {
     const session = linkSession;
+    if (session?.cell) {
+      const cellHref = normalizeRunHyperlink(rawHref, new Set(slidesRef.current.map((slide) => slide.id)));
+      if (session.pageId === pageId && session.generation === deckContentGenerationRef.current && !autosave.readOnly && cellHref &&
+          displayText.trim() && !/[\r\n\u0000-\u001f]/.test(displayText) && (session.canRename || displayText === session.text)) {
+        insertSelectedCellLink(session, displayText, cellHref, tooltip);
+      }
+      setLinkSession(null);
+      return;
+    }
     const href = normalizeRunHyperlink(rawHref, new Set(slidesRef.current.map((slide) => slide.id)));
     if (!session || session.pageId !== pageId || session.generation !== deckContentGenerationRef.current ||
         autosave.readOnly || !href || !displayText.trim() || /[\r\n\u0000-\u001f]/.test(displayText) ||
@@ -41153,11 +41308,12 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
       ).enabled
     )
       return;
+    const applied = applySlideBackgroundToAll(
+      liveSlides as unknown as Array<Record<string, unknown>>,
+      liveIndex,
+    ) as unknown as SlideModel[];
     commitSlides(
-      applySlideBackgroundToAll(
-        liveSlides as unknown as Array<Record<string, unknown>>,
-        liveIndex,
-      ) as unknown as SlideModel[],
+      liveKind === "none" ? slidesFollowingTheMasterBackground(applied, mastersRef.current) : applied,
     );
   }, [commitSlides]);
 
@@ -46073,6 +46229,14 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
         const next = { ...block, style } as PresentationTextBlock;
         // the importer's reading at the top level gives way to the edit
         if ("tabStops" in (next as Record<string, unknown>)) delete (next as Record<string, unknown>).tabStops;
+        // and so do the rows' own (readings row 1260): the stops set are every row's
+        if (next.paragraphs?.some((row) => "tabStops" in row)) {
+          next.paragraphs = next.paragraphs.map((row) => {
+            const own: typeof row & { tabStops?: unknown } = { ...row };
+            delete own.tabStops;
+            return own;
+          });
+        }
         return next;
       });
       restoreTextSelectionAfterFormatCommit(blockId, selection, committed);
@@ -47041,14 +47205,22 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
         // Ctrl/Cmd+K: Insert Hyperlink on the selected words, or on the
         // selected object as a whole (PowerPoint's Hyperlink... on both).
         if (active?.closest('[role="dialog"][aria-modal="true"]')) return;
+        // A table cell's words in edit (its field is the focus).
+        if (active && cellLinkTarget()?.element.contains(active)) {
+          event.preventDefault();
+          openSelectedCellLink();
+          return;
+        }
         if (isTextEditTarget(active)) {
           event.preventDefault();
-          openSelectedTextLink();
+          openSelectedLink();
           return;
         }
         const selected = selectedBlockIdsRef.current;
         const only = selected.size === 1 ? [...selected][0] : null;
-        if (only && viewModeRef.current === "rail") {
+        
+        const onlyBlock = only ? slidesRef.current[activeIndexRef.current]?.blocks.find((block) => block.id === only) : undefined;
+        if (only && onlyBlock?.type !== "table" && viewModeRef.current === "rail") {
           event.preventDefault();
           openObjectLinkDialog(only, "link");
         }
@@ -47122,8 +47294,10 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     duplicateSlideCommand.featureId,
     executePresentationFeature,
     groupSelectedBlocks,
+    cellLinkTarget,
     openObjectLinkDialog,
-    openSelectedTextLink,
+    openSelectedCellLink,
+    openSelectedLink,
     ungroupSelectedBlocks,
   ]);
   const executeHomeLayout = useCallback(
@@ -47410,7 +47584,18 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     const state = contextualTableCellFormatState[key as "bold"];
     return state?.mixed ? "mixed" : state?.value === true;
   };
-  const ribbonRunLinkSelection =
+  // A cell's words in edit (cellLinkTarget): read again as its selection
+  // moves (`tableCharacterSelectionVersion` re-renders the window).
+  const ribbonCellLinkTarget = tableCharacterSelectionVersion >= 0 ? cellLinkTarget() : null;
+  const ribbonCellLinkSelection = ribbonCellLinkTarget !== null;
+  const ribbonLinkNativeUnavailable =
+    ribbonTextBlock?.source?.nativeRunLinkPreserveOnly === true ||
+    (contextualTableBlock !== null && contextualTableFocus !== null && !tableCellLinksWritable(contextualTableBlock));
+  const ribbonCellLinkActive = (() => {
+    const linked = ribbonCellLinkTarget?.element.characterState("href");
+    return typeof linked?.value === "string" && linked.value.length > 0;
+  })();
+  const ribbonRunLinkSelection = ribbonCellLinkSelection || (
     !!ribbonTextBlock &&
     !isTextEditLocked(ribbonTextBlock) &&
     ribbonTextBlock.source?.nativeRunLinkPreserveOnly !== true &&
@@ -47420,7 +47605,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     // A cursor with nothing selected inserts new linked text there, as
     // PowerPoint's Insert Hyperlink does (PPT-A064).
     textSelectionSnapshot.end >= textSelectionSnapshot.start &&
-    !/[\r\n\u0000-\u001f]/.test(ribbonTextBlock.text.slice(textSelectionSnapshot.start, textSelectionSnapshot.end));
+    !/[\r\n\u0000-\u001f]/.test(ribbonTextBlock.text.slice(textSelectionSnapshot.start, textSelectionSnapshot.end)));
   // Insert > Link with one object selected and no words in edit links the
   // object as a whole, as PowerPoint's Link does (PPT-A064); Ctrl/Cmd+K
   // already did.
@@ -47432,7 +47617,8 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     if (selectedBlockIds.size !== 1) return null;
     const [only] = selectedBlockIds;
     const block = activeSlide.blocks.find((candidate) => candidate.id === only);
-    return block && canEditBlockContent(block) ? block.id : null;
+    
+    return block && block.type !== "table" && canEditBlockContent(block) ? block.id : null;
   })();
   // THE MINI TOOLBAR (the Docs glass toolbar over a selection): PowerPoint
   // shows it "when you select text with the mouse" (Microsoft Support, Use
@@ -47553,16 +47739,18 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
               refreshPresentationMiniToolbar();
             },
           },
-          // Insert > Link's own dialog over the selected words; a table
-          // cell's words take no hyperlink here, as the ribbon's Link says.
+          // Insert > Link's own dialog over the selected words, a text
+          // box's or a table cell's, as the ribbon's Link and Ctrl+K.
           link:
-            miniToolbarTarget === "text"
+            miniToolbarTarget === "text" || miniToolbarTarget === "cell"
               ? {
-                  active: typeof ribbonTextRunStyle?.href === "string" && ribbonTextRunStyle.href.length > 0,
+                  active: miniToolbarTarget === "cell"
+                    ? ribbonCellLinkActive
+                    : typeof ribbonTextRunStyle?.href === "string" && ribbonTextRunStyle.href.length > 0,
                   disabled: !ribbonRunLinkSelection,
                   onClick: () => {
                     presentationMiniToolbar.dismiss();
-                    openSelectedTextLink();
+                    openSelectedLink();
                   },
                 }
               : undefined,
@@ -51196,14 +51384,25 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
         disabled: !ribbonRunLinkSelection,
         disabledReason: !ribbonRunLinkSelection
           ? t(
-              ribbonTextBlock?.source?.nativeRunLinkPreserveOnly === true
+              ribbonLinkNativeUnavailable
                 ? "presentation.linkDialog.nativeUnavailable"
                 : "presentation.linkDialog.selectText",
             )
           : undefined,
         testId: "presentation-context-insert-link",
-        onSelect: openSelectedTextLink,
+        onSelect: openSelectedLink,
       },
+      // Remove Link where the words in edit carry one (a caret in a link: the whole link).
+      ...(ribbonRunLinkSelection && (ribbonCellLinkSelection
+        ? ribbonCellLinkActive
+        : typeof ribbonTextRunStyle?.href === "string" && ribbonTextRunStyle.href.length > 0)
+        ? [{
+            id: "remove-link",
+            label: t("toolbar.linkDialogRemove"),
+            testId: "presentation-context-remove-link",
+            onSelect: removeSelectedLink,
+          }]
+        : []),
       contextMenuSeparator("format"),
       {
         id: "format-text-effects",
@@ -51287,11 +51486,16 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
     const lists = textEntries.filter(
       (entry) => entry.id === "bullets-menu" || entry.id === "numbering-menu",
     );
+    // Hyperlink... and, over a link, Remove Link: the text menu's own rows,
+    // the same availability as Insert > Link and Ctrl+K on a cell's words.
+    const links = textEntries.filter((entry) => entry.id === "insert-link" || entry.id === "remove-link");
     return [
       ...contextMenuTextClipboardEntries(hasSelection),
       contextMenuSeparator("lists"),
       ...textDialogContextMenuEntries(),
       ...lists,
+      contextMenuSeparator("link"),
+      ...links,
       contextMenuSeparator("structure"),
       {
         id: "table-insert-menu",
@@ -52644,7 +52848,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                       chartThemeAccents,
                       insertNativeTable,
                       openOnlineVideoDialog,
-                      openSelectedTextLink,
+                      openSelectedTextLink: openSelectedLink,
                       toggleTableBorderPen,
                       deckLayoutGroups,
                       layoutGalleryGroupHeading,
@@ -52655,6 +52859,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                       executeVideoFileFromTrigger,
                       ribbonRunLinkSelection,
                       ribbonObjectLinkBlockId,
+                      ribbonLinkNativeUnavailable,
                       insertCapacityReached,
                       narrationRecorderSupported,
                       narrationRecorderBusy,
@@ -54793,6 +54998,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                       deleteBlock,
                       beginBlockGesture,
                       updateTableCell,
+                      openContextLink,
                       copyTableSelectionToClipboard,
                       cutTableSelectionToClipboard,
                       clearSelectedTableContents,
@@ -54836,7 +55042,18 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                 }
                 return null;
               };
-              return (drawingReleased ? [] : paintedCanvasBlocks).map(({ block, index: blockIndex }) => {
+              // A group's own shadow follows its members through a move, a resize and a turn.
+              const gesture = dragPreview || rotatePreview;
+              const memberPlaceOf = gesture
+                ? (block: PresentationBlock): PresentationMemberPlace | undefined => {
+                    const moved = dragPreview?.blockId === block.id ? dragPreview.geom : dragPreview?.members?.get(block.id);
+                    const turned = rotatePreview?.members?.get(block.id);
+                    if (moved) return { geometry: moved, ...(dragPreview?.blockId === block.id && dragPreview.flip ? { flip: dragPreview.flip } : {}) };
+                    if (turned) return { geometry: turned, rotation: turned.rotation };
+                    return rotatePreview?.blockId === block.id ? { rotation: rotatePreview.rotation } : undefined;
+                  }
+                : undefined;
+              return drawnWithGroupCasts(drawingReleased ? [] : paintedCanvasBlocks, activeSlideBounds, null, ({ block, index: blockIndex }) => {
                 // Selection Pane hide: a hidden block is not painted on the edit
                 // canvas (still in the deck + listed in the pane). Mirrors the
                 // present-mode + marquee gating so a hidden object disappears
@@ -54889,7 +55106,7 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                     kindCtl={kindCtlOf(block)}
                   />
                 );
-              });
+              }, { drawn: (block) => !isBlockNotDrawn(block), placeOf: memberPlaceOf });
             })()}
             {/* SmartArt diagram frame: drawn around every member while one of
                 them is selected (PowerPoint's SmartArt border). Its edges drag
@@ -55358,6 +55575,15 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
                       label: desktopMenuLabel("hyperlink"),
                       testId: "presentation-context-link",
                     },
+                    ...(typeof target?.href === "string" && target.href && target.type !== "table"
+                      ? {
+                          removeLink: {
+                            onSelect: run(() => updateBlockHref(blockId, "", null)),
+                            label: t("toolbar.linkDialogRemove"),
+                            testId: "presentation-context-remove-link",
+                          },
+                        }
+                      : {}),
                     actionSettings: {
                       onSelect: run(() => openObjectLinkDialog(blockId, "action")),
                       testId: "presentation-context-action-settings",
@@ -57226,6 +57452,10 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
             updateBlockHref(objectLinkSession.blockId, href, tooltip ?? null);
             setObjectLinkSession(null);
           }}
+          onRemove={() => {
+            updateBlockHref(objectLinkSession.blockId, "", null);
+            setObjectLinkSession(null);
+          }}
           onCancel={() => setObjectLinkSession(null)}
         /></Suspense>
       ) : null}
@@ -57258,8 +57488,15 @@ export default function PresentationWindow({ pageId, windowId, guestMode: guestM
         writable={!autosave.readOnly && linkSession.pageId === pageId &&
           linkSession.generation === deckContentGenerationRef.current &&
           activeSlide.id === linkSession.slideId && activeSlide.blocks.some((block) =>
-            block.id === linkSession.blockId && canEditBlockContent(block) && JSON.stringify(block) === linkSession.signature)}
+            block.id === linkSession.blockId && canEditBlockContent(block) && (linkSession.cell
+              ? block.type === "table" && tableCellLinksWritable(block) &&
+                JSON.stringify(block.rows[linkSession.cell.row]?.[linkSession.cell.col]) === linkSession.signature
+              : JSON.stringify(block) === linkSession.signature))}
         onInsert={insertSelectedTextLink} onCancel={() => setLinkSession(null)}
+        onRemove={() => {
+          removeSessionLink(linkSession);
+          setLinkSession(null);
+        }}
       /></Suspense> : null}
       {slidePictures.stage}
       </div>

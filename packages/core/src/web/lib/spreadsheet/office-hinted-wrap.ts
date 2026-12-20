@@ -3,31 +3,6 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/**
- * Windows Excel's screen wrap of a cell's text: the lines GDI breaks it
- * into, from its whole-pixel hinted advance widths at the cell's pixel em
- * (office-wrap-advances.json, built by xlsx-rounds/lookwin/tools/
- * build_wrap_advances.py: FreeType's v35 TrueType interpreter reproduces
- * GDI's advances; numbers only, no font data). The room is
- * officeHintedWrapRoom of the column's pixels; a line breaks after a space or a hyphen, and a word wider
- * than the room breaks between its letters. Measured against Windows Excel's
- * own rows (lookwin probes p20/p20b): 96.5-99% of rows' line counts across
- * Calibri, Arial, Aptos Narrow, Times New Roman, Verdana and Tahoma, where
- * the browser's widths reached about 89%.
- *
- * East Asian text wraps by the same rule (lookwin probes p35/p36: 98.4-100%
- * of rows across MS Gothic, MS PGothic, Yu Gothic, DengXian, SimSun,
- * Microsoft YaHei and Calibri cells): a run of ideographs and kana is one
- * "word" that breaks between any two characters when it does not fit, and
- * Excel keeps no line-start or line-end rule (kinsoku). A Western face takes
- * the characters it lacks from Yu Gothic, as Windows Excel draws them in a
- * Calibri cell; every ideograph of a face is one advance.
- *
- * Undefined for a face, style, size or character the table does not hold:
- * the caller keeps its own measure. The API's
- * office_hinted_wrap.py is the same rule on an identical table, and
- * office-hinted-wrap.cases.json holds the answers both sides must give.
- */
 import TABLE from "./office-wrap-advances.json";
 import { excelWindowsFaceKey, type ExcelFontRecordClass } from "../office-fonts/excel-windows-faces";
 import { officeArabicWrapAdvances } from "./office-arabic";

@@ -33,7 +33,7 @@ const KEY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1_000;
 const PRINCIPAL = /^[0-9a-f]{64}$/u;
 
-export type PrincipalCacheKeyPurpose = "saved-page" | "pdf-source";
+export type PrincipalCacheKeyPurpose = "saved-page" | "pdf-source" | "page-thumbnail";
 
 interface StoredKeyRecord {
   id: string;

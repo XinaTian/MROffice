@@ -19,7 +19,7 @@ import { cssFontFamilyOrUndefined } from "@mrnote/core/web/lib/css-font-family.t
 import { spreadsheetFileFaceName } from "@mrnote/core/web/lib/spreadsheet/file-face-name.ts";
 import { excelCutFamilyEmboldens } from "@mrnote/core/web/lib/office-fonts/excel-cut-families.ts";
 import { ensureOfficeFauxBoldProbe, officeFamilyHasNoBold } from "@mrnote/core/web/lib/office-fonts/faux-bold.ts";
-import { officeDigitWidth } from "@mrnote/core/web/lib/spreadsheet/grid-sizing.ts";
+import { officeDigitWidth, officeGdiDigitAdvances, officeGdiDigitWidth, officeGdiItalicAscent } from "@mrnote/core/web/lib/spreadsheet/grid-sizing.ts";
 import { officePrimaryFontFamily } from "@mrnote/core/web/components/office-ribbon/officeTypographyCatalog.ts";
 import { fontMeasureStamp, spreadsheetEngineTextWidth, spreadsheetExcelAutoFitTextWidth, spreadsheetFauxBoldCss, spreadsheetTextEngineEpoch, spreadsheetTextEngineOn } from "@mrnote/core/web/lib/spreadsheet/spreadsheet-text-engine.ts";
 import { fontLoadReach } from "@mrnote/core/web/lib/spreadsheet/font-load-reach.ts";
@@ -680,22 +680,39 @@ export function excelAutoFitTextWidthPx(
   return spreadsheetExcelAutoFitTextWidth(text, font, grid);
 }
 
-/**
- * Excel's digit width over the browser's, in the cell's look
- * (general-number-fit): a number that fits in Excel fits here. Excel's
- * digit is the workbook grid's maximum digit width for a cell in the Normal
- * font (the Latin face its digits are drawn in, whatever East Asian face a
- * theme adds -- P22_DataTableCities' Calibri digits under a 宋体 Hans theme),
- * else its own face's; the browser's is measured in the face it draws with,
- * a substitute included (Noto Serif SC is wider than 宋体's half-em digits,
- * so the face's nominal advance inflated every fit, X-101).
- */
-function numberFitDigitPx(
+export { excelWindowsDigitAutoFitTextWidthPx } from "@mrnote/core/web/lib/spreadsheet/grid-sizing.ts";
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function numberFitDigits(
   style: SpreadsheetCell["style"] | undefined,
   effectiveFontStyle?: CSSProperties,
   fontAliases?: Readonly<Record<string,string>>,
   gridDigitPx?: number,
-): number {
+  gdiDigits = false,
+  normalFont?: { readonly family: string; readonly sizePt: number },
+): { readonly digitPx: number; readonly advances?: readonly number[]; readonly italicAscentPx?: number } {
   const fontSize = typeof effectiveFontStyle?.fontSize === "number" && Number.isFinite(effectiveFontStyle.fontSize) && effectiveFontStyle.fontSize > 0
     ? effectiveFontStyle.fontSize
     : typeof style?.fontSize === "number" && Number.isFinite(style.fontSize) && style.fontSize > 0
@@ -706,11 +723,50 @@ function numberFitDigitPx(
   const ownFont =
     (typeof style?.fontFamily === "string" && style.fontFamily.trim() !== "") ||
     (typeof style?.fontSize === "number" && Number.isFinite(style.fontSize));
-  const excelDigit =
-    !ownFont && typeof gridDigitPx === "number" && Number.isFinite(gridDigitPx) && gridDigitPx > 0
-      ? gridDigitPx
-      : officeDigitWidth({ family: family || "Calibri", sizePt: pxToPt(fontSize) });
-  return excelDigit;
+  // The measured digit is the cell's style's: bold and italic are faces of
+  
+  const weight = effectiveFontStyle?.fontWeight;
+  const bold = weight !== undefined ? weight === "bold" || weight === "bolder" || Number(weight) >= 600 : style?.bold === true;
+  const italic = effectiveFontStyle?.fontStyle !== undefined ? effectiveFontStyle.fontStyle === "italic" || effectiveFontStyle.fontStyle === "oblique" : style?.italic === true;
+  if (!ownFont && typeof gridDigitPx === "number" && Number.isFinite(gridDigitPx) && gridDigitPx > 0) {
+    // A bold or italic cell in the Normal font counts that style's digit on a
+    // page that holds reading row 1430, where Windows measured it and its
+    // regular digit is the grid's own (Verdana 10: 9 px bold for 8 regular,
+    // the digit Excel's AutoFit of a bold number steps by, night/n336/p15/bold;
+    
+    if (gdiDigits && (bold || italic) && normalFont !== undefined && officeGdiDigitWidth(normalFont) === gridDigitPx) {
+      const styled = officeGdiDigitWidth({ family: normalFont.family, sizePt: normalFont.sizePt, bold, italic });
+      // An italic number's room over an upright one's is read off the same
+      // face's ascent (fittedCellNumberText); not measured: none.
+      const italicAscentPx = italic ? officeGdiItalicAscent({ family: normalFont.family, sizePt: normalFont.sizePt, bold }) : undefined;
+      if (styled !== undefined && styled > 0) return italicAscentPx !== undefined ? { digitPx: styled, italicAscentPx } : { digitPx: styled };
+    }
+    return { digitPx: gridDigitPx };
+  }
+  const font = { family: family || "Calibri", sizePt: pxToPt(fontSize), bold, italic };
+  const measured = ownFontCountsMeasuredDigit(gdiDigits);
+  const advances = measured ? officeGdiDigitAdvances(font) : undefined;
+  const digitPx = officeDigitWidth(font, { gdi: measured });
+  if (advances !== undefined) return { digitPx, advances };
+  const italicAscentPx = gdiDigits && italic ? officeGdiItalicAscent(font) : undefined;
+  return italicAscentPx !== undefined ? { digitPx, italicAscentPx } : { digitPx };
+}
+
+/** Whether a cell's own font counts Windows' measured digits (numberFitDigits):
+ * always, but for the switch back on a page without reading row 1430. */
+function ownFontCountsMeasuredDigit(gdiDigits: boolean): boolean {
+  return gdiDigits || (globalThis as { __sheetOwnFontMeasuredDigitOff?: boolean }).__sheetOwnFontMeasuredDigitOff !== true;
+}
+
+/** The digits a number's fit counts by ({@link fittedCellNumberText}). */
+export interface NumberFitGrid {
+  /** The workbook grid's maximum digit width (its Normal font's), px. */
+  readonly digitPx?: number;
+  /** The page holds reading row 1430: a cell's own font counts Windows' measured digit. */
+  readonly gdiDigits?: boolean;
+  /** The workbook's Normal font: with `gdiDigits`, its bold and italic cells
+   * count the digit Windows measured for that style. */
+  readonly normalFont?: { readonly family: string; readonly sizePt: number };
 }
 
 // The drawn text of a number, per value, format kind, width and font: the
@@ -730,8 +786,9 @@ export function fittedCellNumberText(
   style: SpreadsheetCell["style"] | undefined,
   fontAliases?: Readonly<Record<string,string>>,
   effectiveFontStyle?: CSSProperties,
-  /** The workbook grid's maximum digit width (its Normal font's), px. */
-  gridDigitPx?: number,
+  /** The workbook grid's maximum digit width (its Normal font's), px; or
+   * that with whether the page holds reading row 1430 ({@link NumberFitGrid}). */
+  grid?: number | NumberFitGrid,
   /** How wide a candidate is drawn, px, where the caller knows (the print
    * page: at the printer's advances); else Excel's digits and the browser's
    * reading of the rest. */
@@ -743,8 +800,14 @@ export function fittedCellNumberText(
    * fit counts every character a digit wide). */
   drawnKey = "",
 ): string {
+  const gridDigitPx = typeof grid === "number" ? grid : grid?.digitPx;
+  const gdiDigits = typeof grid === "object" && grid.gdiDigits === true;
+  const normalFont = typeof grid === "object" && gdiDigits ? grid.normalFont : undefined;
+  const roomByDigit = gdiDigits && (globalThis as { __sheetNumberFitRoomByDigitOff?: boolean }).__sheetNumberFitRoomByDigitOff !== true;
   const key = [
-    Math.floor(availablePx), general ? "g" : "f", value, display, gridDigitPx ?? "", drawnWidthPx ? `drawn${drawnKey}` : "",
+    roomByDigit ? "room" : "",
+    Math.floor(availablePx), general ? "g" : "f", value, display, gridDigitPx ?? "", ownFontCountsMeasuredDigit(gdiDigits) ? "gdi" : "", drawnWidthPx ? `drawn${drawnKey}` : "",
+    normalFont ? `${normalFont.family}/${normalFont.sizePt}` : "",
     hashAvailablePx === undefined ? "" : Math.floor(hashAvailablePx),
     effectiveFontStyle?.fontFamily ?? style?.fontFamily ?? "", effectiveFontStyle?.fontSize ?? style?.fontSize ?? "",
     effectiveFontStyle?.fontWeight ?? (style?.bold ? 700 : 400), effectiveFontStyle?.fontStyle ?? (style?.italic ? "i" : ""),
@@ -756,24 +819,57 @@ export function fittedCellNumberText(
   // Excel's, the rest (point, separators, signs) as drawn -- scaling them by
   // the digits' ratio made "." narrower than Excel's, so General kept one
   // digit too many ("0.6666667" where Excel shows "0.666667", X-143).
-  const digitPx = numberFitDigitPx(style, effectiveFontStyle, fontAliases, gridDigitPx);
+  const { digitPx, advances, italicAscentPx } = numberFitDigits(style, effectiveFontStyle, fontAliases, gridDigitPx, gdiDigits, normalFont);
+  const italic = effectiveFontStyle?.fontStyle !== undefined ? effectiveFontStyle.fontStyle === "italic" || effectiveFontStyle.fontStyle === "oblique" : style?.italic === true;
   const text = fitNumberText({
     value,
     display,
     general,
-    availablePx,
+    availablePx: availablePx - (roomByDigit && !general && (!italic || italicAscentPx !== undefined) && advances === undefined && drawnWidthPx === undefined
+      ? numberFitRoomOverMarginsPx(digitPx) + (italic && italicAscentPx !== undefined ? Math.floor(italicAscentPx / 5) : 0)
+      : 0),
     measure: (candidate) => {
       const drawn = drawnWidthPx?.(candidate);
       if (drawn !== undefined && Number.isFinite(drawn)) return drawn;
-      const digits = (candidate.match(/[0-9]/g) ?? []).length;
+      const digits = candidate.match(/[0-9]/g) ?? [];
       const rest = candidate.replace(/[0-9]/g, "");
-      return digits * digitPx + (rest ? spillTextWidthPx(rest, style, fontAliases, effectiveFontStyle) : 0);
+      const digitsPx = advances !== undefined
+        ? digits.reduce((sum, digit) => sum + (advances[digit.charCodeAt(0) - 48] ?? digitPx), 0)
+        : digits.length * digitPx;
+      return digitsPx + (rest ? spillTextWidthPx(rest, style, fontAliases, effectiveFontStyle) : 0);
     },
     ...(hashAvailablePx !== undefined ? { hashAvailablePx } : {}),
   });
   if (numberFitCache.size >= 20_000) numberFitCache.clear();
   numberFitCache.set(key, text);
   return text;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function numberFitRoomOverMarginsPx(digitPx: number): number {
+  if (!Number.isFinite(digitPx) || digitPx <= 0) return 0;
+  return Math.max(0, 2 * Math.ceil(digitPx / 4) + 1 - EXCEL_CELL_TEXT_MARGINS_PX);
 }
 
 /**

@@ -597,7 +597,7 @@ function parseCategoryTable(
   // Excel's Insert Chart reads a selection whose top-left cell is blank as
   // labelled on both lines whatever they hold (`excelChartRangeLabelLines`'s
   // corner): a row of numbers over a blank corner names the series too
-  // (xlsx-rounds R470-X19: A1 blank, A2 0 over B1:D1 file names plotted A2
+  
   // as a point and the part's references ran one column past the range).
   const blankCorner =
     maxColumns > 1 && String(boundedRows[0]?.[0] ?? "").trim() === "";
@@ -1029,6 +1029,7 @@ export function spreadsheetChartModelOverData(attrs: ChartBlockAttrsV2, data: Ch
   within("sliceStyles", "pointIndex", categories);
   within("seriesTrendlines", "seriesIndex", series);
   within("seriesErrorBars", "seriesIndex", series);
+  within("seriesErrorBarsX", "seriesIndex", series);
   for (const [key, bound] of [["hiddenSeries", series], ["hiddenCategories", categories]] as const) {
     if (!Array.isArray(format[key])) continue;
     const kept = (format[key] as number[]).filter((index) => index < bound);

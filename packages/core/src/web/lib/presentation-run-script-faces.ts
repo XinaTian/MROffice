@@ -24,6 +24,7 @@
  */
 
 import { resolveFontScriptSlices } from "../components/office-ribbon/officeFontScriptSlots";
+import { officeEastAsianSymbols } from "./office-fonts/office-east-asian-faces";
 
 export interface RunScriptFaces {
   /** The face the run's East Asian words draw from (`a:ea`). */
@@ -52,6 +53,80 @@ export function runScriptFacesEqual(a: RunScriptFaces | undefined, b: RunScriptF
   return (a?.ea ?? undefined) === (b?.ea ?? undefined) && (a?.cs ?? undefined) === (b?.cs ?? undefined);
 }
 
+/**
+ * Which of a run's script faces the theme gives it (PPTX reading row 1346, `scriptFaceRoles`): the slot's heading or
+ * body face, or the face the theme lists for the run's language -- neither the run nor a level it inherits names one,
+ * and the file states none. A new theme gives the run its own, as `themeFontRole` does the Latin face; a face set by
+ * name takes the slot's role away.
+ */
+export interface RunScriptFaceRoles {
+  ea?: "heading" | "body";
+  cs?: "heading" | "body";
+}
+
+const ROLE = (value: unknown): value is "heading" | "body" => value === "heading" || value === "body";
+
+/** `value` as a run's `scriptFaceRoles`, kept for the slots `faces` states; undefined when none is left. */
+export function normalizeRunScriptFaceRoles(value: unknown, faces: RunScriptFaces | undefined): RunScriptFaceRoles | undefined {
+  if (!faces || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: RunScriptFaceRoles = {};
+  for (const slot of SLOTS) {
+    const role = (value as Record<string, unknown>)[slot];
+    if (faces[slot] && ROLE(role)) out[slot] = role;
+  }
+  return out.ea || out.cs ? out : undefined;
+}
+
+export function runScriptFaceRolesEqual(a: RunScriptFaceRoles | undefined, b: RunScriptFaceRoles | undefined): boolean {
+  return (a?.ea ?? undefined) === (b?.ea ?? undefined) && (a?.cs ?? undefined) === (b?.cs ?? undefined);
+}
+
+/**
+ * `roles` without the slots whose face `next` changed from `before`: a face set there is the person's own (the font
+ * dialog's Asian text font, Replace Fonts), so it stops following the theme. Undefined when no role is left.
+ */
+export function scriptFaceRolesKept(
+  roles: RunScriptFaceRoles | undefined,
+  before: RunScriptFaces | undefined,
+  next: RunScriptFaces | undefined,
+): RunScriptFaceRoles | undefined {
+  if (!roles) return undefined;
+  const out: RunScriptFaceRoles = {};
+  for (const slot of SLOTS) {
+    const role = roles[slot];
+    if (role && next?.[slot] && next[slot] === before?.[slot]) out[slot] = role;
+  }
+  return out.ea || out.cs ? out : undefined;
+}
+
+/**
+ * The marks PowerPoint draws from a run's East Asian slot whatever its
+ * language, beside the East Asian scripts' own characters, and the curly
+ * quotation marks, drawn from it in a run of Chinese, Japanese or Korean
+ * (Windows' PDFs of rounds 400 to 693; the counts stand at the server's
+ * `POWERPOINT_EAST_ASIAN_MARKS`, run_script_faces.py). Any other mark is the
+ * Latin slot's.
+ */
+const EAST_ASIAN_MARK = /[\u00a7\u00a8\u00b0\u00b1\u00b4\u00d7\u00f7]/;
+const EAST_ASIAN_QUOTE = /[\u2018\u2019\u201c\u201d]/;
+const EAST_ASIAN_LANGUAGE = /^(?:zh|ja|ko)/i;
+
+/** Whether PowerPoint draws a mark of `text`, a run of `language`, from its East Asian slot. */
+export function drawsEastAsianMarks(text: string, language?: unknown): boolean {
+  return EAST_ASIAN_MARK.test(text) || (typeof language === "string" && EAST_ASIAN_LANGUAGE.test(language.trim()) && EAST_ASIAN_QUOTE.test(text));
+}
+
+/**
+ * Whether PowerPoint draws `character`, a symbol -- a circled number, a
+ * square, a star --, from an East Asian slot that names `eastAsian`: it does
+ * where that is an East Asian face that has it, whatever the run's language
+ * and whether its Latin face has it or not (the server's
+ * `draws_east_asian_symbols`; reading row 1290).
+ */
+function drawsEastAsianSymbol(character: string, eastAsian: string | undefined): boolean {
+  return eastAsian !== undefined && officeEastAsianSymbols(eastAsian).has(character);
+}
+
 /** The face `style`'s East Asian words draw from: its script face, else its `fontFamily`. */
 export function runEastAsianFace(style: { fontFamily?: string; scriptFaces?: RunScriptFaces } | undefined): string | undefined {
   return style?.scriptFaces?.ea ?? style?.fontFamily;
@@ -59,9 +134,11 @@ export function runEastAsianFace(style: { fontFamily?: string; scriptFaces?: Run
 
 /**
  * THE way a run stating `scriptFaces` is drawn: `[words, face]` pieces, each
- * character from the slot of its script -- East Asian words from
- * `scriptFaces.ea`, complex-script words from `scriptFaces.cs`, everything
- * else (and the words of a slot the run does not state) from `fontFamily`.
+ * character from the slot PowerPoint draws it from -- East Asian words and
+ * the marks and symbols it draws with them (`drawsEastAsianMarks`,
+ * `drawsEastAsianSymbol`) from `scriptFaces.ea`,
+ * complex-script words from `scriptFaces.cs`, everything else (and the words
+ * of a slot the run does not state) from `fontFamily`.
  * Null for a run stating no script faces: it draws in its one `fontFamily`.
  */
 export function presentationRunFacePieces(
@@ -72,16 +149,35 @@ export function presentationRunFacePieces(
   const latin = style?.fontFamily;
   if (!faces || !latin || !text) return null;
   const pieces: Array<[string, string]> = [];
-  for (const slice of resolveFontScriptSlices([
-    { text, primary: latin, eastAsia: faces.ea ?? latin, complexScript: faces.cs ?? null },
-  ])) {
-    const face = slice.value ?? latin;
-    const words = text.slice(slice.from, slice.to);
+  const add = (words: string, face: string) => {
     const last = pieces[pieces.length - 1];
     if (last && last[1] === face) last[0] += words;
     else pieces.push([words, face]);
+  };
+  const language = (style as { proofingLanguage?: unknown } | undefined)?.proofingLanguage;
+  const marks = faces.ea !== undefined && drawsEastAsianMarks(text, language);
+  const symbols = officeEastAsianSymbols(faces.ea);
+  for (const slice of resolveFontScriptSlices([
+    { text, primary: latin, eastAsia: faces.ea ?? latin, complexScript: faces.cs ?? null },
+  ])) {
+    const words = text.slice(slice.from, slice.to);
+    const face = slice.value ?? latin;
+    if (slice.slot !== "primary" || (!marks && !symbols.size)) {
+      add(words, face);
+      continue;
+    }
+    for (const character of words) add(character, symbols.has(character) || (marks && drawsEastAsianMarks(character, language)) ? faces.ea! : face);
   }
   return pieces;
+}
+
+/** Whether a run of a text body (its `paragraphs`, else its `runs`) states the face its East Asian words and marks draw from. */
+export function textStatesEastAsianFace(body: { paragraphs?: unknown; runs?: unknown }): boolean {
+  const rows = Array.isArray(body.paragraphs) && body.paragraphs.length ? (body.paragraphs as unknown[]) : [body];
+  return rows.some((row) => {
+    const runs = (row as { runs?: unknown } | null)?.runs;
+    return Array.isArray(runs) && runs.some((run) => normalizeRunScriptFaces((run as { style?: { scriptFaces?: unknown } } | null)?.style?.scriptFaces)?.ea !== undefined);
+  });
 }
 
 type RunLike = { readonly text: string; readonly style?: object };
@@ -124,17 +220,49 @@ export function presentationRunsInDisplayFaces<T extends RunLike>(runs: readonly
 }
 
 /**
+ * A table cell's runs with the marks and symbols PowerPoint draws from its
+ * East Asian slot (`EAST_ASIAN_MARK`, `drawsEastAsianSymbol`) each a run in
+ * the cell's `scriptFaces.ea` (readings rows 1288 and 1290): what the cell's
+ * drawing takes. The quotation marks stay
+ * in the Latin face: a cell keeps no run's language. The same array where
+ * there is nothing to cut.
+ */
+export function tableCellRunsInDisplayFaces<T extends RunLike>(runs: readonly T[], scriptFaces: unknown): readonly T[] {
+  const face = normalizeRunScriptFaces(scriptFaces)?.ea;
+  const taken = (character: string) => EAST_ASIAN_MARK.test(character) || drawsEastAsianSymbol(character, face);
+  if (!face || !runs.some((run) => Array.from(run.text).some(taken))) return runs;
+  return runs.flatMap((run) => {
+    if ("math" in run || "field" in run) return [run];
+    const pieces: { text: string; own: boolean }[] = [];
+    for (const character of run.text) {
+      const own = taken(character);
+      const last = pieces[pieces.length - 1];
+      if (last && last.own === own) last.text += character;
+      else pieces.push({ text: character, own });
+    }
+    if (!pieces.some((piece) => piece.own)) return [run];
+    return pieces.map(({ text, own }) => (own ? ({ ...run, text, style: { ...run.style, fontFamily: face } } as T) : { ...run, text }));
+  });
+}
+
+/**
  * The face the ribbon's font box shows for `words` of one run style: the face
  * they draw in -- an East Asian run's East Asian face, as before the row and
  * as PowerPoint's box shows the font of the words selected -- and undefined
  * (the box left empty) when they draw in more than one. No words (a caret):
- * the style's `fontFamily`, the face Latin words typed there take.
+ * the style's `fontFamily`, the face Latin words typed there take. A mark drawn
+ * or a symbol drawn from the East Asian slot among other words ("30 °C",
+ * "★ Title") does not empty the box: it shows the words' face, as it did
+ * before such marks had their own.
  */
 export function presentationFontBoxFace(
   style: { fontFamily?: string; scriptFaces?: RunScriptFaces } | undefined,
   words: string,
 ): string | undefined {
-  const pieces = presentationRunFacePieces(words, style);
+  const language = (style as { proofingLanguage?: unknown } | undefined)?.proofingLanguage;
+  const eastAsian = normalizeRunScriptFaces(style?.scriptFaces)?.ea;
+  const others = [...words].filter((character) => !drawsEastAsianMarks(character, language) && !drawsEastAsianSymbol(character, eastAsian)).join("");
+  const pieces = presentationRunFacePieces(others.trim() ? others : words, style);
   if (!pieces) return style?.fontFamily;
   const faces = new Set(pieces.filter(([text]) => text.trim() !== "").map(([, face]) => face));
   return faces.size === 1 ? [...faces][0] : faces.size === 0 ? style?.fontFamily : undefined;

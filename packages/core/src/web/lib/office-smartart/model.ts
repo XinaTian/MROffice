@@ -1343,3 +1343,11 @@ export function smartArtNodeWearsStyleBevel(block: unknown): boolean {
   const shape3d = (block as { shape3d?: { bevelTop?: unknown } }).shape3d;
   return !!shape3d && shape3d.bevelTop !== undefined && shape3d.bevelTop !== null;
 }
+
+/** `text` by paragraph, each the given number of its lines long; null where the numbers are not its lines, or it is one. */
+export function smartArtParagraphWords(text: string, lines: readonly number[] | null | undefined): string[] | null {
+  if (!lines || lines.length < 2 || !lines.every((count) => Number.isInteger(count) && count > 0)) return null;
+  const rows = text.split("\n");
+  if (lines.reduce((sum, count) => sum + count, 0) !== rows.length) return null;
+  return lines.map((count) => rows.splice(0, count).join("\n"));
+}

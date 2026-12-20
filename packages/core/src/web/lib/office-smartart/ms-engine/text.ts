@@ -26,7 +26,31 @@ export type MeasureText = ((text: string, fontPt: number) => number) & {
   bold?: (text: string, fontPt: number) => number;
   /** The measure of words set in another face, where it is recorded (`latin-face`). */
   face?: (family: string) => MeasureText | undefined;
+  /** It measures letters set apart as italic (`italicMarked`) by the face's own italic. */
+  italics?: true;
 };
+
+/** Where `italicMarked` keeps an italic letter: its code point in a private plane no text uses. */
+const ITALIC_PLANE = 0xf0000;
+
+/**
+ * `text` with the letters of its italic runs set apart for a measure that knows the face's italic
+ * (`MeasureText.italics`); spaces, hyphens and East Asian characters, where a line may end, stay as
+ * they are. `runs` are [length, italic] in order, over the whole of the text.
+ */
+export function italicMarked(text: string, runs: readonly (readonly [length: number, italic: boolean])[]): string {
+  let at = 0;
+  return runs.map(([length, italic]) => {
+    const part = text.slice(at, (at += length));
+    return italic ? Array.from(part, (ch) => (/[\s-]/.test(ch) || CJK.test(ch) || ch.codePointAt(0)! > 0xffff ? ch : String.fromCodePoint(ITALIC_PLANE + ch.codePointAt(0)!))).join("") : part;
+  }).join("") + text.slice(at);
+}
+
+/** The letter itself, whether or not `italicMarked` set it apart. */
+export function unmarkedItalic(char: string): string {
+  const code = char.codePointAt(0)!;
+  return code >= ITALIC_PLANE && code <= ITALIC_PLANE + 0xffff ? String.fromCodePoint(code - ITALIC_PLANE) : char;
+}
 
 const POINTS_PER_MM = 72 / 25.4;
 
@@ -124,18 +148,13 @@ export const dengXianNoEastAsianFaceMeasure: MeasureText = Object.assign(
 // East Asian characters.
 const BREAKABLE = /([^\S\u00A0\u2007\u202F]+)|([⺀-鿿가-힯豈-﫿＀-￯　-〿])/u;
 
-/** Break one paragraph into the lines it occupies at `widthPt`, words kept whole. */
-export function wrapLines(
-  text: string,
-  fontPt: number,
-  widthPt: number,
-  measure: MeasureText,
-  /** Break a word longer than the whole line where the line ends (see below). */
-  breakLongWords = false,
-): string[] {
-  if (!text) return [""];
-  // A line break (`a:br`) ends the line whatever room is left.
-  if (text.includes("\n")) return text.split("\n").flatMap((part) => wrapLines(part, fontPt, widthPt, measure, breakLongWords));
+/** The pieces of a paragraph a line may end between, kept: a fit breaks the same words at every size it tries. */
+const BREAK_PIECES = new Map<string, readonly string[]>();
+const BREAK_PIECES_KEPT = 500;
+
+function breakPieces(text: string): readonly string[] {
+  const known = BREAK_PIECES.get(text);
+  if (known) return known;
   const pieces: string[] = [];
   let rest = text;
   while (rest.length) {
@@ -150,6 +169,24 @@ export function wrapLines(
     pieces.push(match[0]);
     rest = rest.slice(match.index + match[0].length);
   }
+  if (BREAK_PIECES.size >= BREAK_PIECES_KEPT) BREAK_PIECES.clear();
+  BREAK_PIECES.set(text, pieces);
+  return pieces;
+}
+
+/** Break one paragraph into the lines it occupies at `widthPt`, words kept whole. */
+export function wrapLines(
+  text: string,
+  fontPt: number,
+  widthPt: number,
+  measure: MeasureText,
+  /** Break a word longer than the whole line where the line ends (see below). */
+  breakLongWords = false,
+): string[] {
+  if (!text) return [""];
+  // A line break (`a:br`) ends the line whatever room is left.
+  if (text.includes("\n")) return text.split("\n").flatMap((part) => wrapLines(part, fontPt, widthPt, measure, breakLongWords));
+  const pieces = breakPieces(text);
   const lines: string[] = [];
   let line = "";
   for (const piece of pieces) {
@@ -296,6 +333,8 @@ export type FitParagraph = {
   bold?: boolean;
   /** Set in capitals by the author (`cap="all"`): fitted as capitals. */
   capitals?: boolean;
+  /** The same words with their italic letters set apart (`italicMarked`), where some are italic. */
+  marked?: string;
   
 
 
@@ -417,7 +456,7 @@ export function textFits(
     // "Integrantes" fills the line at 51 pt in Arial, 47 in Arial Bold).
     const face: MeasureText = paragraph.bold && measure.bold ? Object.assign(measure.bold, { lines: measure.lines }) : measure;
     const eastAsian = CJK.test(paragraph.text);
-    const words = paragraph.capitals ? paragraph.text.toUpperCase() : paragraph.text;
+    const words = paragraph.capitals ? paragraph.text.toUpperCase() : measure.italics && paragraph.marked ? paragraph.marked : paragraph.text;
     // Runs of different sizes the author fixed (custT) wrap as they are set: each word at
     
     // headings before 20 pt asides, measured whole at 31 they took 1.2 times the height).

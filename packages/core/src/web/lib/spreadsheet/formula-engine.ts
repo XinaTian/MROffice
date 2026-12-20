@@ -524,7 +524,7 @@ function readStructuredName(
     if (c === "]" || (stopAtColon && c === ":")) return { name, next: j };
     // An unescaped meta character is malformed -- but an `@` or `#` inside a
     // name, past its first character, is the name's own: Excel writes and
-    // calculates Table3[[#This Row],[LogS @pH 11]] so (xlsx-rounds formula
+    
     // truth R230-X06). At the start they keep their meaning ([@Col], [#Totals]).
     if (c === "[" || ((c === "#" || c === "@") && name === "")) return null;
     if (c === "#" || c === "@") {
@@ -1159,7 +1159,7 @@ function readSheetPrefix(src: string, i: number, digitFirst = false): SheetPrefi
     // A bare first "name" that is a cell (`X33` in `S!X4:X33:'S'!Z4:Z33`) is
     // the end of a range and the colon is the range operator: Excel quotes a
     // sheet whose name reads as a cell ('X33'!A1), so a 3-D span never starts
-    // with one unquoted (xlsx-rounds R484-X26: the qualified operand after it
+    
     // was swallowed into a #NAME? token and missed by a rename or delete).
     if (src[i] !== "'" && cellRefInGrid(first.name)) return null;
     const second = readSheetName(src, pos + 1);
@@ -3210,8 +3210,8 @@ function adjustStructuralRef(
   // cell now occupying it); the "end" endpoint clamps to `at-1` (the last
   // surviving row/col). A fully-collapsed range falls through the bounds check
   // below to #REF!. A range's end on the grid's last line stays there through an
-  // insert and a delete before it (Excel 16 Mac, xlsx-rounds evidence/
-  // xprobe-gridend: $B$10:$B$1048576 reads so after either, A1048570:A1048576
+  
+  
   // reads A1048571:A1048576 and A1048569:A1048576); a start or a single cell
   // pushed past the grid is #REF!.
   if (axis === "row") {
@@ -3271,7 +3271,7 @@ function adjustStructuralWholeRef(
     const last = at - delta - 1; // the deleted lines are at..last
     nextLow = low < at ? low : low > last ? low + delta : at;
     // A side on the grid's last line stays there through a delete before it,
-    // as a cell range's end does (Windows Excel 16, xlsx-rounds
+    
     // night/n58/x41/probe: $5:$1048576 and ROWS($3:$1048576) kept after row 11
     // was deleted; R468-X41 E6, a name over Overall!$1:$1048576).
     nextHigh = high < at ? high : high === limit - 1 && high > last ? high : high > last ? high + delta : at - 1;
@@ -3327,21 +3327,21 @@ export function adjustFormulaForStructuralChange(
   const spelled = structuralFormulaPieces(formula, axis, -1, 0, scope);
   // Nothing in it moved: the formula is what it was, whatever the tokenizer
   // made of its text. Rebuilt, text a file stores as a formula that does not
-  // parse as one lost its spaces on every row insert (xlsx-rounds R381-X11:
+  
   // <f>1 if the school is a small-scale rural school ...</f>).
   if (spelled && spelled.length === moved.length && spelled.every((piece, index) => piece === moved[index])) return formula;
   return piecesInTheFormulasSpacing(formula, moved, spelled);
 }
 
-/**
- * The author's spacing and line breaks (Alt+Enter in the formula bar) stay
- * where they were, as Excel keeps them when references move: rebuilt from
- * tokens, a long laid-out formula came back as one line (xlsx-rounds R13-X13,
- * a LaTeX dictionary template). `spelled` is the same rewrite with nothing
- * moving, each token as the tokenizer reads it; where every one of those is
- * the original's own text, the whitespace between them goes back around
- * `moved`.
- */
+
+
+
+
+
+
+
+
+
 function piecesInTheFormulasSpacing(formula: string, moved: readonly string[], spelled: readonly string[] | null): string {
   const hasEq = formula.startsWith("=");
   const rewritten = `${hasEq ? "=" : ""}${moved.join("")}`;
@@ -3421,8 +3421,8 @@ function structuralFormulaPieces(
         const inverted = (pair: Array<CellRef | null>) =>
           pair[0] && pair[1] ? (axis === "row" ? pair[0].row > pair[1].row : pair[0].col > pair[1].col) : false;
         // The grid's last line itself deleted: a new line comes in at the end, and a
-        // range reaching it from before still reaches it (xlsx-rounds evidence/
-        // xprobe-gridend2: B10:B1048576 reads the same, A1048576:B1048576 is #REF!).
+        
+        
         const lastLine = axis === "row" ? MAX_GRID_ROWS - 1 : MAX_GRID_COLUMNS - 1;
         const line = (ref: CellRef | null) => (ref ? (axis === "row" ? ref.row : ref.col) : -1);
         if (
@@ -4177,10 +4177,10 @@ export function adjustFormulaForCrossSheetMove(
  * Accepts a formula with or without a leading "=", and equally a bare ref string
  * such as a named-range target or a validation source (`'Lists'!$A$1:$A$10`).
  */
-/** A sheet name as references compare it: case-insensitive, and with the
- *  outer spaces a name may carry ("Quest. ", xlsx-rounds R16-X02) compared
- *  the same way on both sides -- the name a caller passes was trimmed while
- *  the reference kept its space, so a rename or delete missed it. */
+
+
+
+
 function sheetKey(name: string): string {
   return name.trim().toUpperCase();
 }
@@ -4220,7 +4220,7 @@ export function renameSheetInFormula(
         }
       }
       // `Outputs!#REF!`: the cells are gone, the sheet it names is not, and a
-      // rename follows it (xlsx-rounds R132-X02, R132-X04).
+      
       if (tok.type === "error" && tok.value.toUpperCase().endsWith("!#REF!")) {
         const prefix = tok.value.slice(0, -"!#REF!".length);
         const named = prefix.startsWith("'") && prefix.endsWith("'") ? prefix.slice(1, -1).replace(/''/g, "'") : prefix;
@@ -4236,7 +4236,7 @@ export function renameSheetInFormula(
     });
   // Untouched formulas stay byte-identical; only a real rename re-serializes,
   // and that keeps the author's spacing and line breaks (Alt+Enter in the
-  // formula bar) around the renamed references, as Excel does (xlsx-rounds
+  
   // R101-X04: a SUMIFS laid out over three lines came back on one).
   if (!changed) return formula;
   return piecesInTheFormulasSpacing(formula, out, shiftedFormulaPieces(formula, 0, 0));
@@ -4371,8 +4371,8 @@ export function invalidateSheetInFormula(
         return `${sheetPrefixOf(tok)}${tok.value}${spillSuffixOf(tok, tok.value)}`;
       }
       // `'X'!#REF!`, cells of X already gone, X now deleted: Excel shows
-      // `#REF!#REF!` and stores the bare `#REF!` (xlsx-rounds
-      // evidence/xprobe-refprefix, Excel 16 for Mac; R159-X01 E18).
+      
+      
       if (tok.type === "error" && tok.value.toUpperCase().endsWith("!#REF!")) {
         const prefix = tok.value.slice(0, -"!#REF!".length);
         const named = prefix.startsWith("'") && prefix.endsWith("'") ? prefix.slice(1, -1).replace(/''/g, "'") : prefix;
@@ -5029,4 +5029,13 @@ export function getFunctionNames(): string[] {
 /** True iff `name` (case-insensitive) is a known engine function. */
 export function isKnownFunction(name: string): boolean {
   return KNOWN_FUNCTION_NAMES.has(stripFutureFunctionPrefix(name.toUpperCase()));
+}
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves. It reads a name, white space
+// and `(` as the call it always read.
+
+/** Whether a page's readings ask for a name, white space and `(` as an intersection: never of the frozen engine. */
+export function pageReadsNameSpaceParenIntersects(_readings: readonly string[] | null | undefined): boolean {
+  return false;
 }

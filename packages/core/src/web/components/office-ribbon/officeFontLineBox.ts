@@ -5,17 +5,17 @@
  */
 import { layoutProbeParent } from "../../lib/layout-probe-root";
 
-/**
- * Where the probes are laid out: the page's shared probe root, a shadow root
- * under one persistent, hidden host on the body (lib/layout-probe-root). A
- * probe appended to the body itself changed the body's children, and WebKit
- * restyled the whole document for each one -- with four windows open about
- * 650 ms a probe, one per face the document draws with. Inside the shadow
- * root a probe restyles only its own tree. The host inherits from the body
- * as a probe did, and @font-face reaches a shadow tree, so every number is
- * the one the body probe read (189 face, weight and line-height pairs
- * compared in Chromium and WebKit).
- */
+
+
+
+
+
+
+
+
+
+
+
 const probeParent = layoutProbeParent;
 
 /** Synchronous, non-interactive CSS line-box measurement. Font identity and

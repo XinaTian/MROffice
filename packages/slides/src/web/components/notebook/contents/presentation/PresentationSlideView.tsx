@@ -91,6 +91,7 @@ import {
   resolveSlideMaster,
   resolveSlideNativeLayout,
   resolveSlideContext,
+  slideWithMasterCardBackground,
   type SlideMaster,
   presentationSlideChartBodyFont,
 } from "@mrnote/core/web/lib/presentation-master.ts";
@@ -123,6 +124,7 @@ import {
   type RecipeColorLayer,
 } from "../../../../lib/presentation/block-play";
 import { PresentationBlockView } from "./PresentationBlockView";
+import { drawnWithGroupCasts } from "./PresentationGroupCast";
 import { smartArtGraphicPlateMemberId } from "../../../../lib/presentation/smartart-graphic-plate";
 import { PresentationChartThemeAccentsContext, PresentationChartThemeFontContext } from "./PresentationChartCanvas";
 import { chartThemeAccents } from "@mrnote/core/web/lib/office-charts/chart-color-palettes.ts";
@@ -521,7 +523,8 @@ export function PresentationSlideView({
   // byte (the rich resolver is unaware of master inheritance, so the existing
   // `slideContext.background` stays authoritative for the solid case).
   const richBackground = resolveSlideBackgroundFill(
-    slide,
+    // A slide with none of its own: its own master's (`slideWithMasterCardBackground`).
+    slideWithMasterCardBackground(slide, masters, theme),
     theme,
     isDrawableImageSource,
   );
@@ -1382,7 +1385,7 @@ export function PresentationSlideView({
         </h2>
       ) : null}
       {!contentHidden
-        ? presentationSlideRenderBlocks(slide, masters, theme).map(({ block, index: blockIndex }) => (
+        ? drawnWithGroupCasts(presentationSlideRenderBlocks(slide, masters, theme), bounds, showAnimations ? blockPlay : null, ({ block, index: blockIndex }) => (
               <PresentationBlockView
                 // The play identity is part of the key so a block whose own
                 // animation starts again (a second, identical effect on a later

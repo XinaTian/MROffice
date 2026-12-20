@@ -3,9 +3,15 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/** The depth (xref sections) at which the server rewrites a saved chain:
- * a copy this deep with edits unsaved has no room left behind the rewrite. */
-export const PDF_WORKING_REVISION_ROOM_DEPTH = 28;
+import { MRAI_NATIVE_MAX_XREF_SECTIONS } from "@mrnote/core/web/lib/pdf/engine/native/xref-section-limit.ts";
+
+
+
+
+
+
+
+export const PDF_WORKING_REVISION_ROOM_DEPTH = MRAI_NATIVE_MAX_XREF_SECTIONS - 4;
 
 const STARTXREF = [0x73, 0x74, 0x61, 0x72, 0x74, 0x78, 0x72, 0x65, 0x66]; // "startxref"
 
@@ -31,7 +37,7 @@ export function countPdfStartxref(bytes: Uint8Array, from = 0): number {
 }
 
 /** The revisions the parser reads: bytes that hold this many take no edit. */
-export const PDF_WORKING_REVISION_CEILING = 32;
+export const PDF_WORKING_REVISION_CEILING = MRAI_NATIVE_MAX_XREF_SECTIONS;
 
 
 

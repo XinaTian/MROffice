@@ -3,7 +3,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-import { advancePdfWorkingRecovery, createPdfNativeWorkingSession, PdfWorkingPlannerUnavailableError, restorePdfNativeWorkingSession,
+import { advancePdfWorkingRecovery, createPdfNativeWorkingSession, PdfWorkingPlannerUnavailableError, readPdfWorkingRecipeTypedWords, restorePdfNativeWorkingSession,
   type PdfWorkingRecovery, type PdfWorkingRecoveryLostEdit,
   type PdfWorkingSessionOptions, type PdfWorkingSaveAcknowledgement } from "./native-working-session";
 import { createPdfWorkingRecoveryStore } from "./working-recovery-store";
@@ -123,8 +123,11 @@ export async function createPdfWorkingDocument(options: Omit<PdfWorkingSessionOp
       }
     }
     plannerOutOfReach.delete(plannerKey);
-    const textOf = (operation: PdfWorkingRecovery["operations"][number]) => operation.kind === "engine" ? {}
-      : { text: Object.freeze({ selection: operation.selection, replacementText: operation.replacementText }) };
+    // (A line retyped by the engine carries its words in its command.)
+    const textOf = (operation: PdfWorkingRecovery["operations"][number]) => {
+      const typed = operation.kind === "engine" ? readPdfWorkingRecipeTypedWords(operation.recipe) : operation;
+      return typed ? { text: Object.freeze({ selection: typed.selection, replacementText: typed.replacementText }) } : {};
+    };
     if (failure !== null || !session) {
       const reason = failure instanceof Error ? failure.message.slice(0, 160) : "unknown";
       if (process.env.NODE_ENV !== "production") console.warn("[pdf-working] stale recovery let go", reason);
@@ -191,6 +194,8 @@ export async function createPdfWorkingDocument(options: Omit<PdfWorkingSessionOp
     displaySource() { assertOpen();return active.displaySource(options.dataItemId); },
     copyBytes() { assertOpen();return active.copyWorkingBytes(); },
     copyPendingOutput: (operationId: string) => closed ? null : active.copyPendingOutput(operationId),
+    /** What the reader typed in a queued (or taken-back) edit: see the session's pendingTypedWords. */
+    pendingTypedWords: (operationId: string) => closed ? null : active.pendingTypedWords(operationId),
     pendingOperationOrigin: (operationId: string) => closed ? null : active.pendingOperationOrigin(operationId),
     async stageText(input: Parameters<typeof active.prepareText>[0], publication: { start?: boolean } = {}) {
       assertOpen();

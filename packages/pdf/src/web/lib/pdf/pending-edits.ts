@@ -22,6 +22,31 @@ const listeners = new Set<() => void>();
  * a save still on its way then is not the next window's own. */
 const closings = new Map<string, number>();
 
+/** The rows whose document has gone (reloaded, closed, its tab taken to
+ * another address), named by it as it went: nobody else is writing them.
+ * Shared by this browser's tabs, newest last. */
+const LEFT_ROWS_KEY = "mrai.pdf.pending-rows-left.v1";
+const MAX_LEFT_ROWS = 200;
+
+function readRowsLeft(): string[] {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(LEFT_ROWS_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+}
+
+/** This document's rows, sent or saved, as it goes. (One that may be shown
+ * again as it stood -- the back-forward cache -- still has its queue.) */
+function nameRowsLeft(event: PageTransitionEvent): void {
+  if (event.persisted || inputs.size === 0) return;
+  const own = [...inputs.values()].map((input) => input.editId);
+  try {
+    window.localStorage.setItem(LEFT_ROWS_KEY,
+      JSON.stringify([...readRowsLeft().filter((id) => !own.includes(id)), ...own].slice(-MAX_LEFT_ROWS)));
+  } catch { /* no storage: the rows are left their two minutes */ }
+}
+let namesRowsLeft = false;
+
 function note(pageId: string, editId: string): void {
   let ids = saved.get(pageId);
   if (!ids) { ids = new Set(); saved.set(pageId, ids); }
@@ -77,6 +102,10 @@ export async function savePdfPendingEdit(input: Readonly<{
   if (!input.pageId || !EDIT_ID.test(input.editId) || !SHA256.test(baseSha256) ||
     !Number.isInteger(input.sequence) || input.sequence < 0) return false;
   inputs.set(key(input.pageId, input.editId), input);
+  if (!namesRowsLeft && typeof window !== "undefined") {
+    namesRowsLeft = true;
+    window.addEventListener("pagehide", nameRowsLeft);
+  }
   while (inputs.size > 500) inputs.delete(inputs.keys().next().value as string);
   const posted = postPdfPendingEdit(input, baseSha256);
   notePdfPendingEditSaving(input.pageId, input.editId, posted);
@@ -417,6 +446,40 @@ function rowIsNobodysElse(row: PdfPendingEditRow): boolean {
     (row.ageSeconds !== null && row.ageSeconds >= PDF_PENDING_ROW_ABANDONED_AFTER_SECONDS);
 }
 
+
+
+
+
+
+export const PDF_PENDING_ROW_LEFT_AFTER_SECONDS = 15;
+
+
+
+
+
+const rowsHeld = new Map<string, () => void>();
+function holdRow(editId: string): Promise<boolean> {
+  if (rowsHeld.has(editId)) return Promise.resolve(true);
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks?.request) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    void locks.request(`mrai.pdf.pending-row:${editId}`, { ifAvailable: true }, (lock) => {
+      resolve(lock !== null);
+      return lock === null ? undefined : new Promise<void>((release) => { rowsHeld.set(editId, release); });
+    }).catch(() => resolve(true));
+  });
+}
+function releaseRow(editId: string): void {
+  rowsHeld.get(editId)?.();
+  rowsHeld.delete(editId);
+}
+
+/** Whether this window may write the row now. */
+function rowIsThisWindowsToWrite(row: PdfPendingEditRow, rowsLeft: ReadonlySet<string>): boolean {
+  return rowIsNobodysElse(row) || (rowsLeft.has(row.editId) &&
+    row.ageSeconds !== null && row.ageSeconds >= PDF_PENDING_ROW_LEFT_AFTER_SECONDS);
+}
+
 /**
  * Write the rows no file version carries, as this window's own edits, on the
  * version the page has now -- and account for every one of them. Each row
@@ -441,7 +504,10 @@ export async function writePdfPendingEditRows(input: Readonly<{
   stage: (row: PdfPendingEditRow) => Promise<PdfPendingRowAttempt>;
   keepDraft: (row: PdfPendingEditRow) => boolean;
   report?: (pageId: string, editId: string, reason: string) => Promise<boolean>;
+  /** The rows whose document has gone (tests; the browser's own otherwise). */
+  rowsLeft?: ReadonlySet<string>;
 }>): Promise<PdfPendingRowsOutcome> {
+  const rowsLeft = input.rowsLeft ?? new Set(readRowsLeft());
   const report = input.report ?? reportPdfPendingEditUnwritten;
   const { ledger } = input;
   const open = input.rows.filter((row) => !ledger.told.has(row.editId) && !input.isHandled(row.editId));
@@ -455,12 +521,12 @@ export async function writePdfPendingEditRows(input: Readonly<{
     const writableHere = pdfPendingEditRowIsWindowWritable(row);
     if (!writableHere) {
       attempt = { refused: row.failure ?? PDF_PENDING_ROW_UNWRITABLE };
-    } else if (!writable || (row.payload?.serverWritable === false && !rowIsNobodysElse(row))) {
+    } else if (!writable || (row.payload?.serverWritable === false && !rowIsThisWindowsToWrite(row, rowsLeft))) {
       // (A format the server cannot write for its fonts is written by its
       // own window with its file version, and was never read as saved
       // before that: while that window may be at it, it is left to it.)
       attempt = "later";
-    } else if (row.status === "pending" && row.ageSeconds !== null && !rowIsNobodysElse(row)) {
+    } else if (row.status === "pending" && row.ageSeconds !== null && !rowIsThisWindowsToWrite(row, rowsLeft)) {
       // A row seconds old is its own window's to write: the same page open
       // in another tab saves its edit as a row the moment the line is left
       // and writes the file version a moment later. Staged here as well, it
@@ -474,9 +540,13 @@ export async function writePdfPendingEditRows(input: Readonly<{
     } else if (input.isHandled(row.editId)) {
       // Taken up by this window itself while the rows before it were tried.
       continue;
+    } else if (!await holdRow(row.editId)) {
+      // Another tab on the page is writing it.
+      attempt = "later";
     } else {
       try { attempt = await input.stage(row); }
       catch (error) { attempt = pdfPendingRowAttemptOfError(error); }
+      if (attempt !== "staged") releaseRow(row.editId);
     }
     if (attempt === "staged") {
       staged += 1;

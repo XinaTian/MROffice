@@ -26,6 +26,7 @@ import {
   type CommentMentionsController,
 } from "@mrnote/core/web/components/office-comments/CommentMentions.tsx";
 import { officeDialogParts as parts } from "@mrnote/core/web/components/office-ribbon/officeDialogChrome.tsx";
+import { OfficeColorPalettePopover } from "@mrnote/core/web/components/office-ribbon/OfficeColorPalettePopover.tsx";
 import { apiDelete, apiGet, apiPatch } from "@mrnote/core/web/lib/api.ts";
 import ConfirmDialog from "@mrnote/core/web/components/ui/ConfirmDialog.tsx";
 import {
@@ -46,7 +47,7 @@ import type { ManagedPdfTextMarkup } from "@mrnote/core/web/lib/pdf/native-text-
 const HIGHLIGHT_CUSTOM_ALPHA = 0.4;
 
 /**
- * Convert a strict `#rrggbb` hex (what an `<input type=color>` emits) into a
+ * Convert a strict `#rrggbb` hex (what the shared palette gives) into a
  * translucent `rgba(...)` so a freely-picked highlight color reads like a
  * highlighter (the underlying text stays visible) instead of an opaque block.
  * Returns null for anything that isn't a safe 6-digit hex.
@@ -59,7 +60,7 @@ function hexToHighlightRgba(hex: string): string | null {
   return `rgba(${r}, ${g}, ${b}, ${HIGHLIGHT_CUSTOM_ALPHA})`;
 }
 
-/** Best-effort `rgba(...)`/`#rrggbb` → `#rrggbb` for the color input's value. */
+/** Best-effort `rgba(...)`/`#rrggbb` → `#rrggbb` for the palette's current colour. */
 function highlightColorToHex(value: string): string {
   if (isSafeHexColor(value) && value.length === 7) return value;
   const m = value.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
@@ -159,6 +160,9 @@ export default function HighlightEditDialog({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
+  const customColorRef = useRef<HTMLButtonElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const customColorChosen = !HIGHLIGHT_COLORS.some((opt) => opt.value === color);
   const mutationInFlightRef = useRef(false);
 
   // Hydrate when opening / switching highlight.
@@ -166,6 +170,7 @@ export default function HighlightEditDialog({
     if (!open || !highlight) return;
     setNote(highlight.note || "");
     setColor(highlight.color || HIGHLIGHT_COLORS[0].value);
+    setPaletteOpen(false);
     setMarkupStyle(highlight.markupStyle || "highlight");
     setLinks(highlight.links || []);
     setReplies(highlight.replies || []);
@@ -332,7 +337,7 @@ export default function HighlightEditDialog({
     <OfficeDialogShell
       open={open}
       title={t("highlightEdit.title")}
-      description={t("highlightEdit.notePlaceholder")}
+      description={null}
       defaultActionLabel={
         <span className="inline-flex items-center gap-2">
           <CheckCircle2 size={13} aria-hidden />
@@ -413,32 +418,56 @@ export default function HighlightEditDialog({
               </span>
             </button>
           ))}
-          {/* Free highlight color: the picked hex is stored as a translucent
-                rgba so the underlying text stays readable (a real highlighter,
-                not an opaque block). */}
-          <label className={`${parts.iconButton} relative`}>
-            <input
-              type="color"
-              className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              data-testid="highlight-edit-color-custom"
-              value={highlightColorToHex(color)}
-              onChange={(e) => {
-                const rgba = hexToHighlightRgba(e.target.value);
-                if (rgba) setColor(rgba);
-              }}
-              aria-label={t("highlightEdit.colorLabel")}
-              title={t("highlightEdit.colorLabel")}
-            />
+          {/* Any other colour: the shared palette under its own button. The
+                picked hex is stored as a translucent rgba so the underlying
+                text stays readable (a real highlighter, not an opaque block). */}
+          <button
+            ref={customColorRef}
+            type="button"
+            className={`${parts.iconButton} inline-flex cursor-pointer items-center justify-center`}
+            aria-label={t("highlightEdit.colorLabel")}
+            aria-haspopup="dialog"
+            aria-expanded={paletteOpen}
+            title={t("highlightEdit.colorLabel")}
+            data-testid="highlight-edit-color-custom"
+            data-value={highlightColorToHex(color)}
+            onClick={() => setPaletteOpen((current) => !current)}
+          >
             <span
               aria-hidden
-              className="highlight-edit-dialog__swatch pointer-events-none peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2"
+              className={
+                customColorChosen
+                  ? "highlight-edit-dialog__swatch is-active pointer-events-none"
+                  : "highlight-edit-dialog__swatch pointer-events-none"
+              }
               style={{
                 background: highlightColorToHex(color),
                 height: 18,
                 width: 18,
               }}
+            >
+              {customColorChosen ? <CheckCircle2 size={11} /> : null}
+            </span>
+          </button>
+          {paletteOpen ? (
+            <OfficeColorPalettePopover
+              anchorRef={customColorRef}
+              value={highlightColorToHex(color)}
+              labels={{
+                themeColors: t("pdf.decoration.themeColors"),
+                standardColors: t("pdf.decoration.standardColors"),
+                recentColors: t("pdf.decoration.recentColors"),
+                moreColors: t("pdf.decoration.moreColors"),
+              }}
+              onPick={(value) => {
+                const rgba = value ? hexToHighlightRgba(value) : null;
+                if (rgba) setColor(rgba);
+                setPaletteOpen(false);
+              }}
+              onDismiss={() => setPaletteOpen(false)}
+              testIdPrefix="highlight-edit-color-custom"
             />
-          </label>
+          ) : null}
         </div>
       </div>
 

@@ -11,8 +11,10 @@ import {
   officeCropToFillRect,
   preservedSmartArtSlotMedia,
   readPreservedSlotPicture,
+  slotPictureInDuotone,
 } from "@mrnote/core/web/lib/office-smartart/preserved-slot-pictures.ts";
 import {
+  smartArtDisplaySide,
   smartArtSlotMediaAddress,
   type SmartArtSlotMedia,
 } from "@mrnote/core/web/lib/office-smartart/slot-media-client.ts";
@@ -29,20 +31,40 @@ export function usePreservedSmartArtSlotFill(block: { source?: unknown }): Reado
   const address = slot ? smartArtSlotMediaAddress(view) : null;
   const dataPart = address?.dataPart ?? null;
   const dataFingerprint = address?.dataFingerprint ?? null;
+  
+  // 1.7 to 4.2 MB, and not one was drawn).
+  const displaySide = smartArtDisplaySide(asRecord(view?.frameEmu));
   const [answer, setAnswer] = useState<{ key: string; media: SmartArtSlotMedia | null } | null>(null);
   const key = pageId && dataPart && dataFingerprint ? `${pageId}\u0000${dataPart}\u0000${dataFingerprint}` : null;
   useEffect(() => {
     if (!key || !pageId || !dataPart || !dataFingerprint) return;
     let live = true;
-    void preservedSmartArtSlotMedia({ pageId, dataPart, dataFingerprint }).then((media) => {
+    void preservedSmartArtSlotMedia({ pageId, dataPart, dataFingerprint, displaySide }).then((media) => {
       if (live) setAnswer({ key, media });
     });
     return () => {
       live = false;
     };
-  }, [key, pageId, dataPart, dataFingerprint]);
-  if (!slot || !key || answer?.key !== key) return null;
-  const url = smartArtPictureSrc(answer.media?.[slot.embed]);
+  }, [key, pageId, dataPart, dataFingerprint, displaySide]);
+  const own = slot && key && answer?.key === key ? smartArtPictureSrc(answer.media?.[slot.embed]) : null;
+  const [first, second] = slot?.duotone ?? [];
+  const [recoloured, setRecoloured] = useState<{ own: string; first: string; second: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!own || !first || !second) return;
+    let live = true;
+    void slotPictureInDuotone(own, [first, second]).then((url) => {
+      if (live) setRecoloured({ own, first, second, url });
+    });
+    return () => {
+      live = false;
+    };
+  }, [own, first, second]);
+  if (!slot || !own) return null;
+  const url = !first
+    ? own
+    : recoloured?.own === own && recoloured.first === first && recoloured.second === second
+      ? recoloured.url
+      : null;
   if (!url) return null;
   // A texture: the picture tiled at its own size (`a:tile`, row 1184), as the
   // slide draws a shape's own tiled picture fill.

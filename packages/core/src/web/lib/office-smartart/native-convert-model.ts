@@ -93,6 +93,17 @@ export interface ConvertNativeSmartArtInput {
   direction?: unknown;
   /** Fresh-id factory: `crypto.randomUUID` in the app, a counter in tests. */
   nextId: () => string;
+  
+
+
+
+
+
+
+
+
+
+  displayOnly?: boolean;
   /**
    * The host's own insert placeholders, used wherever the Office point's text
    * is the empty `[文本]` placeholder. Same providers the host already passes

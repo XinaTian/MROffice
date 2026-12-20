@@ -6,6 +6,7 @@
 import { stackPrimaryFamily } from "../office-fonts/hangul-em";
 import { ptToPx, pxToPt } from "../office-units";
 import OFFICE_DIGIT_ADVANCES from "./office-digit-advances.json";
+import OFFICE_DIGIT_GDI_WIDTHS from "./office-digit-gdi-widths.json";
 import OFFICE_DIGIT_WHOLE_EM from "./office-digit-whole-em.json";
 import OFFICE_ROW_METRICS from "./office-row-metrics.json";
 import OFFICE_ROW_HEIGHTS from "./office-row-heights.json";
@@ -352,8 +353,136 @@ export function columnCharactersToPixels(
  */
 const WHOLE_EM_DIGIT_FACES: ReadonlySet<string> = new Set(OFFICE_DIGIT_WHOLE_EM as readonly string[]);
 
+const GDI_DIGIT_MISSES = new Set<string>();
+
+
+
+
+
+
+
+
+
+export function officeGdiItalicAscent(
+  font: { readonly family?: string; readonly sizePt?: number; readonly record?: ExcelFontRecordClass | null; readonly bold?: boolean } | undefined,
+): number | undefined {
+  const size = font?.sizePt;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0 || size > 409) return undefined;
+  const table = OFFICE_DIGIT_GDI_WIDTHS as {
+    readonly emFirst: number; readonly emLast: number;
+    readonly italicAscent?: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>>;
+  };
+  const em = Math.floor((size * 96) / 72 + 0.5);
+  if (em < table.emFirst || em > table.emLast) return undefined;
+  const style = font?.bold === true ? "bold italic" : "italic";
+  const rows = table.italicAscent !== undefined && Object.prototype.hasOwnProperty.call(table.italicAscent, style) ? table.italicAscent[style] : undefined;
+  const key = excelWindowsFaceKey(font?.family, font?.record);
+  const row = rows !== undefined && Object.prototype.hasOwnProperty.call(rows, key) ? rows[key] : undefined;
+  const ascent = row?.[em - table.emFirst];
+  return typeof ascent === "number" && Number.isFinite(ascent) && ascent > 0 ? ascent : undefined;
+}
+
+
+
+
+
+
+
+
+
+
+
+export function officeGdiDigitWidth(
+  font: { readonly family?: string; readonly sizePt?: number; readonly record?: ExcelFontRecordClass | null; readonly bold?: boolean; readonly italic?: boolean } | undefined,
+): number | undefined {
+  const size = font?.sizePt;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0 || size > 409) return undefined;
+  const table = OFFICE_DIGIT_GDI_WIDTHS as {
+    readonly emFirst: number; readonly emLast: number; readonly faces: Readonly<Record<string, readonly number[]>>;
+    readonly styled?: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>>;
+  };
+  const key = excelWindowsFaceKey(font?.family, font?.record);
+  const em = Math.floor((size * 96) / 72 + 0.5);
+  const within = em >= table.emFirst && em <= table.emLast;
+  // A bold or italic cell counts that style's digit (Times New Roman 10 bold
+  // is 7 px where the regular face is 6: Excel's AutoFit of 1234567890 is
+  // 77 px bold, 67 regular; truth night/n327/numfit). A face measured without
+  // the style counts the regular digit, and says so once.
+  const style = font?.bold === true ? (font.italic === true ? "bold italic" : "bold") : font?.italic === true ? "italic" : "";
+  if (style && within) {
+    const rows = table.styled !== undefined && Object.prototype.hasOwnProperty.call(table.styled, style) ? table.styled[style] : undefined;
+    const styledRow = rows !== undefined && Object.prototype.hasOwnProperty.call(rows, key) ? rows[key] : undefined;
+    const styled = styledRow?.[em - table.emFirst];
+    if (styled !== undefined) return styled;
+    const miss = `${key} ${style}/${em}`;
+    if (Object.prototype.hasOwnProperty.call(table.faces, key) && !GDI_DIGIT_MISSES.has(miss) && GDI_DIGIT_MISSES.size < 512) {
+      GDI_DIGIT_MISSES.add(miss);
+      console.info(`xlsx digit width: no GDI measurement of "${key}" ${style} at a ${em} px em; the regular face's digit is used`);
+    }
+  }
+  const row = Object.prototype.hasOwnProperty.call(table.faces, key) ? table.faces[key] : undefined;
+  const measured = row !== undefined && within ? row[em - table.emFirst] : undefined;
+  if (measured === undefined) {
+    const miss = `${key}/${em}`;
+    if (!GDI_DIGIT_MISSES.has(miss) && GDI_DIGIT_MISSES.size < 512) {
+      GDI_DIGIT_MISSES.add(miss);
+      console.info(`xlsx digit width: no GDI measurement of "${key}" at a ${em} px em; the face's ratio is used`);
+    }
+    return undefined;
+  }
+  return measured;
+}
+
+
+
+
+
+
+
+
+
+
+export function officeGdiDigitAdvances(
+  font: { readonly family?: string; readonly sizePt?: number; readonly record?: ExcelFontRecordClass | null; readonly bold?: boolean; readonly italic?: boolean } | undefined,
+): readonly number[] | undefined {
+  const size = font?.sizePt;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0 || size > 409) return undefined;
+  const table = OFFICE_DIGIT_GDI_WIDTHS as {
+    readonly emFirst: number; readonly emLast: number;
+    readonly digitAdvances?: Readonly<Record<string, Readonly<Record<string, readonly (readonly number[])[]>>>>;
+  };
+  const key = excelWindowsFaceKey(font?.family, font?.record);
+  const faces = table.digitAdvances;
+  if (faces === undefined || !Object.prototype.hasOwnProperty.call(faces, key)) return undefined;
+  const em = Math.floor((size * 96) / 72 + 0.5);
+  if (em < table.emFirst || em > table.emLast) return undefined;
+  const style = font?.bold === true ? (font.italic === true ? "bold italic" : "bold") : font?.italic === true ? "italic" : "regular";
+  const styles = faces[key];
+  const rows = styles !== undefined && Object.prototype.hasOwnProperty.call(styles, style) ? styles[style] : undefined;
+  const row = rows?.[em - table.emFirst];
+  return row !== undefined && row.length === 10 ? row : undefined;
+}
+
+/** The import reading's name a page that counts its columns in GDI's
+ * measured digit holds (the API's GDI_DIGIT_WIDTHS_IMPORT_READING, row 1430). */
+export const GDI_DIGIT_WIDTHS_PAGE_READING = "gdi-digit-widths";
+
+/** Whether a page's readings (its response's `xlsx_page_readings`, a print's
+ * `page_readings`) say its columns are counted in GDI's measured digit. For
+ * drawing only: nothing saved is derived from it. */
+export function pageCountsGdiDigits(readings: readonly string[] | null | undefined): boolean {
+  return Array.isArray(readings) && readings.includes(GDI_DIGIT_WIDTHS_PAGE_READING);
+}
+
+/**
+ * `options.gdi`: the page holds reading row 1430 (the API's
+ * GDI_DIGIT_WIDTHS_IMPORT_READING) -- the measured width where there is one
+ * ({@link officeGdiDigitWidth}), the ratio's where there is not. A page
+ * without the reading keeps the ratio's widths.
+ */
 export function officeDigitWidth(
-  font: { readonly family?: string; readonly sizePt?: number; readonly record?: ExcelFontRecordClass | null } | undefined,
+  font: { readonly family?: string; readonly sizePt?: number; readonly record?: ExcelFontRecordClass | null; readonly bold?: boolean; readonly italic?: boolean } | undefined,
+  options?: { readonly gdi?: boolean },
 ): number {
   const size = font?.sizePt;
   if (typeof size !== "number" || !Number.isFinite(size) || size <= 0 || size > 409) {
@@ -374,8 +503,107 @@ export function officeDigitWidth(
     const em = Math.floor((size * 96) / 72 + 0.5);
     return Math.max(1, Math.floor(em / 2 + 0.5));
   }
+  if (options?.gdi) {
+    const measured = officeGdiDigitWidth(font);
+    if (measured !== undefined) return Math.max(1, measured);
+  }
   const ratio = advances[key] ?? advances.calibri;
   return Math.max(1, Math.round((ratio * size * 96) / 72));
+}
+
+/**
+ * The widest digit of a face's bold at a size as Windows GDI measured it,
+ * px -- and undefined where the bold itself was not measured: unlike
+ * {@link officeGdiDigitWidth} this never answers with the regular face's
+ * digit, so a caller can tell a bold as wide as the regular from one nobody
+ * measured.
+ */
+export function officeGdiBoldDigitWidth(
+  font: { readonly family?: string; readonly sizePt?: number; readonly record?: ExcelFontRecordClass | null } | undefined,
+): number | undefined {
+  const size = font?.sizePt;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0 || size > 409) return undefined;
+  const table = OFFICE_DIGIT_GDI_WIDTHS as {
+    readonly emFirst: number; readonly emLast: number;
+    readonly styled?: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>>;
+  };
+  const em = Math.floor((size * 96) / 72 + 0.5);
+  if (em < table.emFirst || em > table.emLast) return undefined;
+  const rows = table.styled !== undefined && Object.prototype.hasOwnProperty.call(table.styled, "bold") ? table.styled.bold : undefined;
+  const key = excelWindowsFaceKey(font?.family, font?.record);
+  const row = rows !== undefined && Object.prototype.hasOwnProperty.call(rows, key) ? rows[key] : undefined;
+  const width = row?.[em - table.emFirst];
+  return typeof width === "number" && Number.isFinite(width) && width > 0 ? width : undefined;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function excelDigitsAutoFitColumnPx(digits: number, digitPx: number): number | undefined {
+  if (!Number.isSafeInteger(digits) || digits <= 0 || !Number.isSafeInteger(digitPx) || digitPx <= 0) return undefined;
+  return digits * digitPx + 5 + 2 * (Math.ceil(digitPx / 4) - 1) + Math.max(0, Math.floor(digits / 4) - 2);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function excelWindowsDigitAutoFitTextWidthPx(
+  text: string,
+  style: {
+    readonly fontFamily?: unknown; readonly fontSize?: unknown; readonly bold?: unknown; readonly italic?: unknown;
+    readonly textRotation?: unknown; readonly verticalText?: unknown;
+  } | undefined,
+  effectiveFontStyle: { readonly fontWeight?: unknown; readonly fontStyle?: unknown } | undefined,
+  grid: { readonly digitWidth: number; readonly paddingPx: number; readonly normalFont?: { readonly family: string; readonly sizePt: number } },
+): number | undefined {
+  if (!/^[0-9]+$/.test(text)) return undefined;
+  const ownFont =
+    (typeof style?.fontFamily === "string" && style.fontFamily.trim() !== "") ||
+    (typeof style?.fontSize === "number" && Number.isFinite(style.fontSize));
+  const weight = effectiveFontStyle?.fontWeight;
+  const bold = weight !== undefined ? weight === "bold" || weight === "bolder" || Number(weight) >= 600 : style?.bold === true;
+  const italic = effectiveFontStyle?.fontStyle !== undefined ? effectiveFontStyle.fontStyle === "italic" || effectiveFontStyle.fontStyle === "oblique" : style?.italic === true;
+  if (ownFont || italic || style?.textRotation || style?.verticalText) return undefined;
+  if (bold && (grid.normalFont === undefined || officeGdiBoldDigitWidth(grid.normalFont) !== grid.digitWidth)) return undefined;
+  const column = excelDigitsAutoFitColumnPx(text.length, grid.digitWidth);
+  if (column === undefined || !Number.isFinite(grid.paddingPx) || grid.paddingPx < 0) return undefined;
+  return Math.max(0, column - 2 * grid.paddingPx);
 }
 
 /**
@@ -773,15 +1001,15 @@ export function officeStackedLinesHeight(
   return Math.max(above, floor.ascent) + Math.max(last.descent, floor.descent) + 1;
 }
 
-/**
- * Windows Excel's extra automatic height of the rows its heavy lines touch: a
- * thick or double line on a row's top edge adds a pixel, a medium or heavier
- * one on its bottom edge another (the rows Excel marks thickTop / thickBot;
- * 7,400 Windows-written rows, xlsx-rounds rowborder_edges.py: both 3 px +2 in
- * 257 of 260, a 2 px bottom alone +1 in 1,989 of 2,166). An edge is shared: a
- * row's top edge carries its cells' top lines and the row above's bottom lines.
- * `lines` are cells' top and bottom line widths (borderLineWidthPx) by row.
- */
+
+
+
+
+
+
+
+
+
 /**
  * The extra automatic height of the rows a file marks thickTop (1) / thickBot
  * (2) (`sheet.rowThickEdges`, row -> marks, the import's reading

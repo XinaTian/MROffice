@@ -160,6 +160,16 @@ function sameMarkSet(live: unknown, stored: unknown): boolean {
   });
 }
 
+
+
+
+function bothBlank(live: unknown, stored: unknown): boolean {
+  if (!Array.isArray(live) || live.length !== 1 || (Array.isArray(stored) ? stored.length > 0 : (stored ?? null) !== null)) return false;
+  const only = plainRecord(live[0]);
+  const inner = only?.type === "pageBlock" && Array.isArray(only.content) && only.content.length === 1 ? plainRecord(only.content[0]) : only;
+  return inner?.type === "paragraph" && (!Array.isArray(inner.content) || inner.content.length === 0);
+}
+
 export function settledDocumentContentVersion(
   input: SettledDocumentSaveInput,
 ): number | null {
@@ -191,6 +201,7 @@ export function settledDocumentContentVersion(
       if (!settled.content) return null;
       const project = input.semanticProjection ?? ((content: Record<string, unknown>) => content);
       const bound = input.boundBlockIds ? new Set(input.boundBlockIds) : null;
+      if (!bound?.size && bothBlank(live.content, blocksOf(project(settled.content)))) return baseline.contentVersion;
       return sameServerBlocks(blocksOf(project(live)), blocksOf(project(settled.content)), bound)
         ? baseline.contentVersion
         : null;

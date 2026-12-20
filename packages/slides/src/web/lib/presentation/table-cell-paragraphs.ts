@@ -3,6 +3,8 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import type { CSSProperties } from "react";
+
 import type { PresentationCellParagraphStyle } from "@mrnote/core/web/components/notebook/contents/PresentationCellRichTextEditor.tsx";
 import {
   normalizeOfficeTextLayout,
@@ -17,6 +19,8 @@ import { nativeAutoNumberLabel } from "@mrnote/core/web/lib/office-paragraph-ren
 import { ptToPx } from "@mrnote/core/web/lib/office-units.ts";
 import { exactLineSpacingCss } from "@mrnote/core/web/lib/presentation-line-spacing.ts";
 import type { RunStyle } from "@mrnote/core/web/lib/presentation-runs.ts";
+import { runsAreOneEquation } from "@mrnote/core/web/lib/presentation/equation-paragraphs.ts";
+import { powerPointDrawnSpacing } from "../presentation-spacing-percent";
 
 function textOfRuns(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
@@ -28,6 +32,35 @@ function textOfRuns(value: unknown): string | null {
     text += (run as { text: string }).text;
   }
   return text;
+}
+
+/**
+ * The points a cell's paragraph spacing is drawn at (`powerPointDrawnSpacing`): whole points where the file states
+ * points, as read where it is a share of one of the cell's sizes. (The cell's size is points, its runs' px.)
+ */
+function cellDrawnSpacing(cell: object): (points: number) => number {
+  const { fontSize, nativeText, runs } = cell as { fontSize?: unknown; nativeText?: { runs?: unknown } | null; runs?: unknown };
+  const sizes = new Set<number>();
+  const add = (size: unknown, factor = 1) => {
+    if (typeof size === "number" && size > 0) sizes.add(Math.round(size * factor * 100) / 100);
+  };
+  add(fontSize);
+  for (const list of [nativeText?.runs, runs]) {
+    if (Array.isArray(list)) for (const run of list) add((run as { style?: { fontSize?: unknown } } | null)?.style?.fontSize, 0.75);
+  }
+  if (sizes.size === 0) sizes.add(18);
+  return (points) => {
+    const drawn = [...sizes].map((size) => powerPointDrawnSpacing(points, [size], { percents: [] }));
+    return drawn.includes(points) ? points : drawn[0]!;
+  };
+}
+
+/** Which of the cell's paragraphs are one equation: by the runs that spell `text`, else those it was read with. */
+function equationParagraphs(cell: object, text: string): readonly boolean[] {
+  const { nativeText, runs } = cell as { nativeText?: { runs?: unknown } | null; runs?: unknown };
+  const own = textOfRuns({ runs }) === text ? runs : nativeText?.runs;
+  if (!Array.isArray(own) || !own.some((run) => (run as { math?: unknown } | null)?.math)) return [];
+  return presentationTableCellRunParagraphs(own as { text: string; style?: RunStyle }[]).map(runsAreOneEquation);
 }
 
 interface CellParagraphIndent {
@@ -62,6 +95,26 @@ export function presentationTableCellParagraphIndents(
   return Array.from({ length: count }, (_, index) => read[Math.min(index, read.length - 1)]);
 }
 
+/**
+ * Each line's own alignment, where the cell's paragraphs do not share one (readings row 1350): the receipt states every
+ * paragraph's. Held only while the cell still says what its first words do -- an alignment picked for the cell since is
+ * every paragraph's. Null where they share one (the cell's own `align` draws it).
+ */
+function cellLineAligns(cell: { readonly align?: unknown }, lines: readonly OfficeTextLine[]): (OfficeTextLine["align"])[] | null {
+  if (!lines.some((line) => line.align !== undefined)) return null;
+  const first = lines.find((line) => line.text.trim() !== "") ?? lines[0];
+  // (The cell spells the spread alignments apart; the receipt calls them all one.)
+  const stated = typeof cell.align === "string" ? cell.align : "left";
+  const own = stated === "distributed" || stated === "thaiDistributed" ? "distribute" : stated === "justifyLow" ? "justify" : stated;
+  return (first?.align ?? "left") === own ? lines.map((line) => line.align ?? "left") : null;
+}
+
+/** An alignment as the browser draws a block of words. */
+function alignCss(align: OfficeTextLine["align"]): CSSProperties {
+  if (align === undefined) return {};
+  return align === "distribute" ? { textAlign: "justify", textAlignLast: "justify" } : { textAlign: align, textAlignLast: "auto" };
+}
+
 export function presentationTableCellParagraphStyles(
   cell: {
     readonly text?: unknown;
@@ -72,6 +125,12 @@ export function presentationTableCellParagraphStyles(
     readonly paragraphIndents?: unknown;
   },
   text: string,
+  /**
+   * How a bullet that names its face (`a:buFont`) is drawn: its glyph in the
+   * face the page has, else its stand-in (`presentationCellMarkerGlyph`, the
+   * one a text box's rows and the engine's cells take).
+   */
+  markerGlyph?: (marker: { readonly char: string; readonly typeface: string }) => { readonly text: string; readonly fontFamily?: string } | undefined,
 ): PresentationCellParagraphStyle[] | undefined {
   const indents = presentationTableCellParagraphIndents(cell, text);
   if (indents) {
@@ -94,12 +153,25 @@ export function presentationTableCellParagraphStyles(
       (line) =>
         line.marker !== null || line.marginPx || line.indentPx || line.spaceBeforePx || line.spaceAfterPx ||
         line.lineSpacingPoints !== undefined || line.dir === "rtl",
-    )
+    ) && !cellLineAligns(cell, lines)
   ) {
     return undefined;
   }
+  const aligns = cellLineAligns(cell, lines);
   const typeSizePt = typeof cell.fontSize === "number" && cell.fontSize > 0 ? cell.fontSize : undefined;
   const leftAligned = cell.align === undefined || cell.align === null || cell.align === "left";
+  const drawn = cellDrawnSpacing(cell);
+  
+  const drawnMarker = (line: OfficeTextLine, css: ReturnType<typeof officeTextLineIndentCss>["marker"]) => {
+    const glyph = line.markerTypeface !== undefined && line.marker !== null ? markerGlyph?.({ char: line.marker, typeface: line.markerTypeface }) : undefined;
+    return glyph
+      ? { text: glyph.text, css: { ...css, ...(glyph.fontFamily ? { fontFamily: glyph.fontFamily } : {}) } }
+      : { text: line.marker ?? "", css };
+  };
+  // The space after the last paragraph is no part of a row's height, except where that paragraph is an equation
+  
+  
+  const equations = equationParagraphs(cell, text);
   return lines.map((line, index) => {
     const css = officeTextLineIndentCss(line);
     // The space between paragraphs PowerPoint adds (`a:spcBef` / `a:spcAft`,
@@ -107,8 +179,8 @@ export function presentationTableCellParagraphStyles(
     return {
       block: {
         ...css.block,
-        ...(index > 0 && line.spaceBeforePx ? { paddingTop: `${line.spaceBeforePx}px` } : {}),
-        ...(index < lines.length - 1 && line.spaceAfterPx ? { paddingBottom: `${line.spaceAfterPx}px` } : {}),
+        ...(index > 0 && line.spaceBeforePx && !equations[index] ? { paddingTop: `${drawn(line.spaceBeforePx * 0.75) / 0.75}px` } : {}),
+        ...((index < lines.length - 1 || equations[index]) && line.spaceAfterPx ? { paddingBottom: `${drawn(line.spaceAfterPx * 0.75) / 0.75}px` } : {}),
         // Line Spacing > Exactly on this paragraph (readings row 832): its
         // lines that tall, as a text box's row (`exactLineSpacingCss`).
         ...(line.lineSpacingPoints !== undefined ? exactLineSpacingCss(line.lineSpacingPoints, typeSizePt) : {}),
@@ -117,8 +189,9 @@ export function presentationTableCellParagraphStyles(
         // Its alignment is a physical side, Left where it states none
         // (PowerPoint's print of truth-probes/lookfit-rtl-align-probe.pptx).
         ...(line.dir === "rtl" ? { direction: "rtl" as const, ...(leftAligned ? { textAlign: "left" as const } : {}) } : {}),
+        ...(aligns ? alignCss(aligns[index]) : {}),
       },
-      ...(line.marker !== null ? { marker: { text: line.marker, css: css.marker } } : {}),
+      ...(line.marker !== null ? { marker: drawnMarker(line, css.marker) } : {}),
     };
   });
 }
@@ -133,13 +206,13 @@ export function presentationTableCellParagraphStyles(
 
 
 export function presentationTableCellParagraphSpacing(
-  cell: { readonly text?: unknown; readonly textLayout?: unknown; readonly nativeText?: unknown; readonly paragraphIndents?: unknown },
+  cell: { readonly text?: unknown; readonly textLayout?: unknown; readonly nativeText?: unknown; readonly paragraphIndents?: unknown; readonly align?: unknown },
   text: string,
   /** Paragraph margins and first-line indents taken too (else they are the browser's to draw). */
   withIndents = false,
   /** Bullets and numbers taken too (readings row 1036), else a marked paragraph is "drawn". */
   withMarkers = false,
-): { spaceBeforePt: number; spaceAfterPt: number; marginLeftPt: number; marginRightPt?: number; indentPt: number; lineSpacing?: number; marker?: CellParagraphMarker }[] | "drawn" | null {
+): { spaceBeforePt: number; spaceAfterPt: number; marginLeftPt: number; marginRightPt?: number; indentPt: number; lineSpacing?: number; marker?: CellParagraphMarker; align?: OfficeTextLine["align"] }[] | "drawn" | null {
   const indents = presentationTableCellParagraphIndents(cell, text);
   if (indents) {
     // Readings row 1028: the indents the cell states (the text layout is never
@@ -167,16 +240,19 @@ export function presentationTableCellParagraphSpacing(
   // PowerPoint does (a numbering scheme outside the catalogue, a bullet
   // stating no character, a picture): the browser's, never a guess.
   if (markers.some((marker) => marker === null)) return "drawn";
-  if (!lines.some((line, index) => line.spaceBeforePx || line.spaceAfterPx || line.lineSpacing !== undefined || line.marginPx || line.indentPx || markers[index])) return null;
+  const aligns = cellLineAligns(cell, lines);
+  if (!aligns && !lines.some((line, index) => line.spaceBeforePx || line.spaceAfterPx || line.lineSpacing !== undefined || line.marginPx || line.indentPx || markers[index])) return null;
+  const drawn = cellDrawnSpacing(cell);
   return lines.map((line, index) => {
     const marker = markers[index];
     return {
-      spaceBeforePt: (line.spaceBeforePx ?? 0) * 0.75,
-      spaceAfterPt: (line.spaceAfterPx ?? 0) * 0.75,
+      spaceBeforePt: drawn((line.spaceBeforePx ?? 0) * 0.75),
+      spaceAfterPt: drawn((line.spaceAfterPx ?? 0) * 0.75),
       marginLeftPt: (line.marginPx ?? 0) * 0.75,
       indentPt: (line.indentPx ?? 0) * 0.75,
       ...(line.lineSpacing !== undefined ? { lineSpacing: line.lineSpacing } : {}),
       ...(marker ? { marker } : {}),
+      ...(aligns ? { align: aligns[index] } : {}),
     };
   });
 }

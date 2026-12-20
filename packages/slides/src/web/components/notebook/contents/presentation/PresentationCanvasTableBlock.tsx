@@ -18,6 +18,7 @@
 
 import presentationChrome from "@mrnote/core/web/lib/presentation/presentation-window-shell.module.css";
 import { useMeasuredLeadingVersion } from "@mrnote/core/web/lib/presentation/measured-leading.ts";
+import { followedTextLink } from "./contextLinkAtPoint";
 import { hasLayoutGeometry } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
 import type { PresentationTableBlock, PresentationBlock } from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
 import {
@@ -46,6 +47,7 @@ import {
   presentationTableCellParagraphStyles,
   presentationTableCellTrailingParagraphStyle,
 } from "../../../../lib/presentation/table-cell-paragraphs";
+import { presentationCellMarkerGlyph } from "./presentationParagraphRows";
 import { PresentationTypingCellEditor } from "./PresentationTypingCellEditor";
 import type { EditingHostHandover } from "./PresentationCanvasTextBlock";
 import { mapOffsetThroughTextChange } from "@mrnote/core/web/lib/presentation/text-selection.ts";
@@ -117,6 +119,8 @@ export interface PresentationCanvasTableBlockCtl {
   beginBlockGesture: (blockId: string, handle: ResizeHandle | "move", event: PointerEvent, scope?: "member" | "group") => void;
   updateTableCell: (blockId: string, rowIndex: number, cellIndex: number, text: string, runs?: TextRun[], caretAfter?: number,
     edit?: PresentationCellTextEdit) => void;
+  /** Open Hyperlink: an address in a new tab, a slide link to its slide. */
+  openContextLink: (href: string) => void;
   copyTableSelectionToClipboard: (blockId: string, clipboard: DataTransfer) => boolean;
   cutTableSelectionToClipboard: (blockId: string, clipboard: DataTransfer) => boolean;
   clearSelectedTableContents: (blockId: string) => boolean;
@@ -478,7 +482,7 @@ const PresentationCanvasTableCell = memo(function PresentationCanvasTableCell({
       key={editorKey}
       runs={cell.runs}
       
-      paragraphStyles={presentationTableCellParagraphStyles(cell, cell.text)}
+      paragraphStyles={presentationTableCellParagraphStyles(cell, cell.text, presentationCellMarkerGlyph)}
       
       trailingParagraph={presentationTableCellTrailingParagraphStyle({ source: { cellTrailingParagraphLines: trailingParagraphLines } }, cell)}
       
@@ -501,7 +505,22 @@ const PresentationCanvasTableCell = memo(function PresentationCanvasTableCell({
       readOnly={readOnly}
       onSelectionUpdate={() => L().setTableCharacterSelectionVersion(value => value + 1)}
       className={presentationChrome.tableCellRichEditor}
-      onPointerDown={() => { L().textSelectionIntentRef.current += 1; }}
+      onPointerDown={(event) => {
+        // Ctrl+click on a linked word follows it, and selects nothing.
+        if (followedTextLink(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        L().textSelectionIntentRef.current += 1;
+      }}
+      onClick={(event) => {
+        const href = followedTextLink(event);
+        if (!href) return;
+        event.preventDefault();
+        event.stopPropagation();
+        L().openContextLink(href);
+      }}
       ref={(element) => {
         const key = `${blockId}:${rowIndex}:${cellIndex}`;
         // The cell, kept by the window while its table is drawn again whole
@@ -603,6 +622,7 @@ const PresentationCanvasTableCell = memo(function PresentationCanvasTableCell({
       // the prior focus as the anchor + flag the focus
       // handler to preserve it.
       onMouseDown={(event) => {
+        if (followedTextLink(event)) event.preventDefault();
         if (!event.shiftKey) return;
         const prior = L().tableCellFocus;
         if (

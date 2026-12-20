@@ -271,6 +271,12 @@ class Parser {
     }
     if (token.t === "close") return { k: "raw", raw: "}" };
     const name = token.name;
+    // An italic capital (`\\mathit{\\Delta}`, PowerPoint's 𝛥): LaTeX's own stands upright, so the wrapper is the letter's.
+    const [open, capital, close] = this.tokens.slice(this.at, this.at + 3);
+    if (name === "mathit" && open?.t === "open" && capital?.t === "cmd" && UPPER_GREEK.has(capital.name) && close?.t === "close") {
+      this.at += 3;
+      return { k: "leaf", raw: `${token.raw}{${capital.raw}}`, kind: "upperGreek", style };
+    }
     const wrapper = STYLE_WRAPPERS[name];
     if (wrapper || name === "uline") {
       // A font wrapper or the run underline: its characters take its look
@@ -422,7 +428,8 @@ function serializeFonts(run: readonly Leaf[]): string {
       break;
     }
     const body = joiner();
-    for (const leaf of run.slice(at, last + 1)) body.append(leaf.raw);
+    // (`\\boldsymbol` is bold italic: an italic capital goes in it as its letter.)
+    for (const leaf of run.slice(at, last + 1)) body.append(wrapper === "\\mathrm" ? leaf.raw : leaf.raw.replace(/^\\mathit\{(\\[A-Za-z]+)\}$/, "$1"));
     out.append(`${wrapper}{${body.text()}}`);
     at = last + 1;
   }

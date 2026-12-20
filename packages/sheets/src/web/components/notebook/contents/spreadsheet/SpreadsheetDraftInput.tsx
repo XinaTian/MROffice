@@ -418,9 +418,25 @@ export function spreadsheetDraftShortcutFormat(
 }
 
 // Private draft bridge for explicit save/export/close. No focus change is needed.
-const draftFlushers = new WeakMap<HTMLInputElement, { flush(): boolean; dirty(): boolean }>();
+const draftFlushers = new WeakMap<HTMLInputElement, { flush(): boolean; dirty(): boolean; endComposition(): void }>();
 export function flushSpreadsheetDraftInput(input: HTMLInputElement): boolean {
   return draftFlushers.get(input)?.flush() ?? true;
+}
+
+
+
+export function withdrawSpreadsheetDraft(element: Element): string | null {
+  const input = element as HTMLInputElement;
+  if (!spreadsheetDraftInputIsDirty(input)) return null;
+  const words = input.value ?? input.textContent ?? "";
+  // A word an input method is composing goes too; Escape would be the input method's own.
+  draftFlushers.get(input)?.endComposition();
+  for (let press = 0; press < 3 && spreadsheetDraftInputIsDirty(input); press += 1) {
+    flushSync(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+  }
+  return words;
 }
 export function spreadsheetDraftInputIsDirty(input: HTMLInputElement): boolean {
   return draftFlushers.get(input)?.dirty() ?? false;
@@ -1616,6 +1632,7 @@ function SpreadsheetDraftInputRuntime({ inst, s }: { inst: DraftInstance; s: Dra
     const input = inputRef.current;
     if (input) draftFlushers.set(input, {
       dirty: () => current.session.composing || current.session.draft !== null,
+      endComposition: () => { current.session.composing = false; current.pendingBlur = null; },
       flush: () => {
         if (current.session.composing) return false;
         if (!publishDraft(inst, input, "flush")) commitDraft(inst, input);

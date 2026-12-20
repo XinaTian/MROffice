@@ -63,6 +63,12 @@ export interface CommentComposerProps {
   enterPosts?: boolean;
 }
 
+/** `window.__docsComposerKeepsLockedOff = true`: a box locked while typed into is disabled at once, as before (A/B). */
+function composerKeepsLockedOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsComposerKeepsLockedOff?: boolean }).__docsComposerKeepsLockedOff === true;
+}
+
 export function CommentComposer({
   value,
   onChange,
@@ -89,6 +95,15 @@ export function CommentComposer({
   enterPosts = false,
 }: CommentComposerProps) {
   const [composing, setComposing] = useState(false);
+  // Locked while the box is being typed into (the document paused a moment:
+  // its editor not editable while it is split into parts or read again), the
+  // box stays the typist's: disabled, it lost the keyboard to the page, whose
+  // hold took what was typed next and wrote it into the body at the caret
+  
+  // "editing paused, 10 characters kept"). Posting waits for the lock to go;
+  // the words stay in the box. Unfocused, a locked box is disabled as before.
+  const [focused, setFocused] = useState(false);
+  const typingKept = locked && focused && !composerKeepsLockedOff();
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (onKeyDownFirst?.(event)) return;
     if (event.key === "Escape") {
@@ -115,7 +130,7 @@ export function CommentComposer({
         rows={1}
         maxLength={maxLength}
         value={value}
-        disabled={locked}
+        disabled={locked && !typingKept}
         title={locked ? lockedReason : undefined}
         placeholder={placeholder}
         aria-label={placeholder}
@@ -124,6 +139,8 @@ export function CommentComposer({
         data-testid={testId}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={handleKeyDown}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={() => setComposing(false)}
       />

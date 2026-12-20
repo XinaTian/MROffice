@@ -736,9 +736,11 @@ function localFaceInstalled(sources: readonly string[]): Promise<boolean> {
  * ranges). Declared again here, a family had two sets of faces: Microsoft
  * YaHei's stand-in made Noto Sans SC 808 faces, every one of which Blink
  * consults, unloaded, at each new size, weight and style the page lays out
- * (R116-X02: 3,507 faces, a 2 s relayout after a font loaded).
+ * (R116-X02: 3,507 faces, a 2 s relayout after a font loaded). Barlow and
+ * Selawik are styles/office-fonts.css's; the registry lists them for the
+ * families named for one of their weights (`registerStyledAlias`).
  */
-const SITE_DECLARED_STAND_INS = new Set(["noto sans sc"]);
+const SITE_DECLARED_STAND_INS = new Set(["noto sans sc", "barlow", "selawik"]);
 
 function registerSubstitute(doc: Document, registry: Registry, name: string) {
   const names = registeredNames.get(doc)!;

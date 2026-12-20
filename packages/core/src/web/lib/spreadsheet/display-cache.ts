@@ -15,6 +15,7 @@
  */
 
 import { cellMapRowPermutation, nearestKnownCellMap, permutedCellKeys, permutedSpanOf, recordCellMapEdit } from "./cell-map-lineage";
+import { cellMapFacts } from "./cell-map-facts";
 import { SPREADSHEET_DEEP_FORMULA_CHAINS } from "../feature-flags";
 import type { BackgroundCalculationSheetContext } from "./background-calculation-protocol";
 import type { CellMap, SpreadsheetCell } from "./cell-buttons";
@@ -62,7 +63,7 @@ import {
   type WorkbookSheetInput,
 } from "./formula-engine";
 import { normalizeManualHidden } from "./manual-hidden";
-import { coveredCells, mergeAnchorCells, normalizeMerges } from "./merge-cells";
+import { coveredCells, edgeMergeSpans, mergeAnchorCells, normalizeMerges } from "./merge-cells";
 import { normalizeNamedRanges, resolveName as resolveNamedRange, type NamedRange } from "./named-ranges";
 import {
   applyCellNumberFormat,
@@ -551,6 +552,13 @@ export function cellsCarryingEngineFacts(cells: CellMap): CellMap {
     return moved;
   }
   const prior = nearestKnownCellMap(cells, (before) => cellsWithEngineFacts.get(before) ?? (cellMapRowPermutation(before) ? cellsCarryingEngineFacts(before) : undefined));
+  if (!prior) {
+    // A map with nothing known behind it: one walk answers this, its text
+    // cells and its call of CELL( together (cell-map-facts).
+    const whole = cellMapFacts(cells).carrying;
+    cellsWithEngineFacts.set(cells, whole);
+    return whole;
+  }
   const carrying: CellMap = prior ? { ...prior.value } : {};
   for (const key of prior ? prior.keys : Object.keys(cells)) consider(carrying, key);
   cellsWithEngineFacts.set(cells, carrying);
@@ -712,7 +720,8 @@ export function textCellKeys(cells: CellMap): string[] {
     const listed = new Set(keys);
     for (const key of changed) if (!listed.has(key) && isText(key)) keys.push(key);
   } else {
-    keys = Object.keys(cells).filter(isText);
+    // One walk answers this with the map's other facts (cell-map-facts).
+    keys = cellMapFacts(cells).textKeys;
   }
   textCellKeysByCells.set(cells, keys);
   return keys;
@@ -778,6 +787,7 @@ export function workbookSheetInputFor<S extends DisplayCacheSheet>(
 ): WorkbookSheetInput {
   const merges = normalizeMerges(sheet.merges);
   const covered = coveredCells(merges);
+  const edgeMerges = edgeMergeSpans(merges);
   const namedRanges = normalizeNamedRanges(sheet.namedRanges);
   const rowCount = Number(sheet.rowCount) || 0;
   const columnCount = Number(sheet.columnCount) || 0;
@@ -884,6 +894,7 @@ export function workbookSheetInputFor<S extends DisplayCacheSheet>(
     ...(shownPrecision.length ? { displayPrecision: shownPrecision } : {}),
     ...(opts?.columnWidths ? { columnWidths: opts.columnWidths } : {}),
     ...(covered.size ? { coveredCells: [...covered] } : {}),
+    ...(edgeMerges.length ? { edgeMerges } : {}),
   });
   return input;
 }
@@ -1020,15 +1031,15 @@ export function withDisplayCache<S extends DisplayCacheSheet>(
   workbook?: Workbook,
   evaluatorFor?: (sheetName: string) => SheetEvaluator,
   candidates?: DisplayCacheCandidates,
-  /** `withholdComputed`: store no computed value at all -- no formula's
-   * display or number, no spilled value -- for a workbook that imports
-   * another page's data (`workbookImportsRanges`): what this page stores
-   * is what every reader of it, a print and an export see.
-   * `resultsOnly`: a sheet this save did not touch. Only what a change elsewhere
-   * can have moved is stamped: a formula whose result differs from the one it
-   * stores, and what it spills. A formatted cell's text waits until its sheet
-   * is edited: a first save stamping every sheet sent 3 MB for one typed cell
-   * (xlsx-rounds R116-X02) and wrote into sheets nobody opened (R133-X02). */
+  
+
+
+
+
+
+
+
+
   options?: {
     readonly withholdComputed?: boolean;
     readonly resultsOnly?: boolean;
@@ -1244,7 +1255,7 @@ export function withDisplayCache<S extends DisplayCacheSheet>(
     if (display.length > MAX_CELL_DISPLAY_CHARS) {
       // Past what a page may store (the page schema's bound): a long text
       // shown as itself is read from its value, so no cache is kept rather
-      // than a page no save accepts (xlsx-rounds R6-X08: a 7,780-character
+      
       // abstract under an explicit General format refused every command).
       if ("display" in cell || !sameChartValue || !sameSpill) {
         const next = { ...cell } as typeof cell & { spillRef?: string };
@@ -1456,7 +1467,7 @@ function cycleHeldKeptNumber(cell: SpreadsheetCell | undefined): number | undefi
 export function formulaCallsUnknownFunction(formula: string): boolean {
   let outside = formula.replace(/"(?:[^"]|"")*"/g, '""');
   // A structured reference's column name and a quoted sheet name are names, not
-  // calls: Tabelle1[Assets (d.h. ...)] is no function "Assets" (xlsx-rounds
+  
   // R479-X03: E3's spill kept its stamp after the table grew, E3:E20 for E3:E21).
   for (let previous = ""; previous !== outside; ) {
     previous = outside;

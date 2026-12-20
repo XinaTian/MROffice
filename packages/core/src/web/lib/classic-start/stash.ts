@@ -3,23 +3,14 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
-/**
- * What a signed-out visitor started on the homepage's workbench (classic
- * mode): up to one document, one spreadsheet, one presentation (and one
- * PDF), each a file they dropped or a blank page they made, with what they
- * did to it and where its window stood. Kept in this browser until it is
- * placed in their workspace after sign-up (/open/start). A file's bytes
- * travel as the File itself, never in localStorage and never to the server
- * before sign-up. A record older than its expiry is dropped unread; an item
- * is removed once it is placed (and its edits are on the page), or kept
- * while it still holds edits the visitor has not been able to copy out.
- */
-
 export const CLASSIC_START_DB = "mrai-classic-start";
 export const CLASSIC_START_STORE = "sessions";
 export const CLASSIC_START_KEY = "current";
 /** Long enough for a sign-up that waits on an e-mailed code. */
 export const CLASSIC_START_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Once placed in the account, edits wait for their page to be opened (its
+ *  own editor makes them): a page behind other tabs may wait some days. */
+export const CLASSIC_PLACED_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type ClassicPageType = "document" | "spreadsheet" | "presentation" | "pdf" | "code";
 
@@ -47,8 +38,38 @@ export interface ClassicKeptOutcome {
   readonly reason: string;
 }
 
+/** What a visitor did to a PDF: the editor keeps it in three places. */
+export interface ClassicPdfWork {
+  /** The file with the native edits in it, when there are any. */
+  readonly edited?: File;
+  /** The ids the records below were made under. */
+  readonly dataItemId: string;
+  /** The reader's annotation rows (highlights, notes, ink, shapes). */
+  readonly rows: readonly { readonly id: string; readonly type: string; readonly payload_json: Record<string, unknown> }[];
+  /** Page edits held until Save (lib/pdf/held-content-record), as its JSON. */
+  readonly held?: string;
+  /** Text boxes held until Save, as their record's JSON. */
+  readonly boxes?: string;
+  /** Files those records name (a watermark picture, pages to insert). */
+  readonly uploads: readonly { readonly id: string; readonly file: File }[];
+  /** Old id -> the account's id, for the rows and uploads already placed. */
+  readonly placedIds?: Readonly<Record<string, string>>;
+}
+
+/** The question a visitor asked the AI before they had an account. */
+export interface ClassicQuestion {
+  readonly text: string;
+  readonly files?: readonly File[];
+  /** Asked, then signed up from that very prompt: it is sent, not only put in the box. */
+  readonly send: boolean;
+  /** The notebook it was placed in (/open/start). */
+  readonly notebookId?: string;
+}
+
 export interface ClassicItem {
-  /** One per page type: the workbench holds one window of each. */
+  /** Its own name where there may be several of a type (the guest
+   *  notebook); absent, the type names it: the workbench holds one window of each. */
+  readonly id?: string;
   readonly type: ClassicPageType;
   readonly kind: "file" | "blank";
   readonly title: string;
@@ -66,6 +87,11 @@ export interface ClassicItem {
   /** The page /open/start made of it (a resume goes on from there). */
   readonly placed?: { readonly notebookId: string; readonly pageId: string };
   readonly kept?: ClassicKeptOutcome;
+  readonly pdf?: ClassicPdfWork;
+}
+
+export function classicItemKey(item: ClassicItem): string {
+  return item.id ?? item.type;
 }
 
 export interface ClassicStartRecord {
@@ -75,6 +101,7 @@ export interface ClassicStartRecord {
   /** The workbench canvas the frames are relative to. */
   readonly canvas?: { readonly width: number; readonly height: number };
   readonly items: readonly ClassicItem[];
+  readonly question?: ClassicQuestion;
 }
 
 export type ClassicStartDraft = Omit<ClassicStartRecord, "v" | "savedAt" | "expiresAt">;
@@ -112,7 +139,7 @@ async function withStore<T>(
 
 /** Keep (or replace) the visitor's session; an empty one is deleted. */
 export async function writeClassicStart(draft: ClassicStartDraft, now = Date.now()): Promise<void> {
-  if (draft.items.length === 0) {
+  if (draft.items.length === 0 && !draft.question) {
     await clearClassicStart();
     return;
   }
@@ -120,7 +147,7 @@ export async function writeClassicStart(draft: ClassicStartDraft, now = Date.now
     ...draft,
     v: 2,
     savedAt: now,
-    expiresAt: now + CLASSIC_START_MAX_AGE_MS,
+    expiresAt: now + (draft.items.some((item) => item.placed) ? CLASSIC_PLACED_MAX_AGE_MS : CLASSIC_START_MAX_AGE_MS),
   };
   await withStore("readwrite", (store) => store.put(record, CLASSIC_START_KEY));
 }
@@ -176,7 +203,7 @@ export async function readClassicStart(now = Date.now()): Promise<ClassicStartRe
     const stored = await withStore<unknown>("readonly", (store) => store.get(CLASSIC_START_KEY));
     if (stored === undefined) return null;
     const record = asRecord(stored);
-    if (!record || now > record.expiresAt || record.items.length === 0) {
+    if (!record || now > record.expiresAt || (record.items.length === 0 && !record.question)) {
       await clearClassicStart();
       return null;
     }
@@ -194,23 +221,41 @@ export async function clearClassicStart(): Promise<void> {
   }
 }
 
-/** Change one item (by page type) of the kept session, or drop it (null). */
+/** Change one item (by its key, {@link classicItemKey}) of the kept session, or drop it (null). */
 export async function updateClassicItem(
-  type: ClassicPageType,
+  key: string,
   change: (item: ClassicItem) => ClassicItem | null,
 ): Promise<ClassicStartRecord | null> {
   const record = await readClassicStart();
   if (!record) return null;
   const items: ClassicItem[] = [];
   for (const item of record.items) {
-    if (item.type !== type) {
+    if (classicItemKey(item) !== key) {
       items.push(item);
       continue;
     }
     const next = change(item);
     if (next) items.push(next);
   }
-  const draft: ClassicStartDraft = { ...(record.canvas ? { canvas: record.canvas } : {}), items };
+  const draft: ClassicStartDraft = {
+    ...(record.canvas ? { canvas: record.canvas } : {}),
+    items,
+    ...(record.question ? { question: record.question } : {}),
+  };
   await writeClassicStart(draft);
   return items.length ? { ...record, items } : null;
+}
+
+/** Change the kept question, or drop it (null). */
+export async function updateClassicQuestion(
+  change: (question: ClassicQuestion) => ClassicQuestion | null,
+): Promise<void> {
+  const record = await readClassicStart();
+  if (!record?.question) return;
+  const question = change(record.question);
+  await writeClassicStart({
+    ...(record.canvas ? { canvas: record.canvas } : {}),
+    items: record.items,
+    ...(question ? { question } : {}),
+  });
 }

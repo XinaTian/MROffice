@@ -18,7 +18,7 @@ import { type CellRange } from "../../../../lib/spreadsheet/block-clear";
 import { type SheetExtent } from "../../../../lib/spreadsheet/range-preview";
 import { type GridRect } from "../../../../lib/spreadsheet/grid-nav";
 import { type Dispatch, type SetStateAction } from "react";
-import { spreadsheetCanvasRunCellAt, spreadsheetCellNodeAt } from "./spreadsheetCellLookup";
+import { spreadsheetCanvasRunCellAt, spreadsheetCellKeyAtPoint, spreadsheetCellNodeAt } from "./spreadsheetCellLookup";
 
 /** What useSpreadsheetCellRangeDrag reads from SpreadsheetWindow's render scope. */
 export interface SpreadsheetCellRangeDragInputs {
@@ -113,7 +113,8 @@ export function useSpreadsheetCellRangeDrag({
         // A gridline is the cell's own box (data-range-cell).
         const owner = candidate?.closest<HTMLElement>("[data-cell], [data-range-cell]");
         // Or a cell drawn on the canvas, inside a run's one element.
-        const raw = owner ? (wrap.contains(owner) ? owner.dataset.cell ?? owner.dataset.rangeCell : undefined)
+        const table = candidate === owner && !owner?.dataset.cell ? owner?.closest('table[role="grid"]') : null;
+        const raw = owner ? (wrap.contains(owner) ? owner.dataset.cell ?? (table ? spreadsheetCellKeyAtPoint(table, clientX, clientY, owner) : owner.dataset.rangeCell) : undefined)
           : candidate && wrap.contains(candidate) ? spreadsheetCanvasRunCellAt(candidate, clientX) : undefined;
         if (!raw) return null;
         const [row, col] = raw.split(":").map(Number);
@@ -448,6 +449,12 @@ export function useSpreadsheetCellRangeDrag({
         pointerIsOnSelectionBorder(event, row, col)
       ) {
         event.preventDefault();
+        // Pressed and let go it moves nothing, and the keys are the active cell's: not the page's, nor the table's.
+        const held = document.activeElement;
+        if (!held || held === document.body || held.matches('table[role="grid"]')) {
+          selectionExtendingRef.current = true;
+          spreadsheetCellNodeAt<HTMLInputElement>(gridWrapRef.current, `${activeCell.row}:${activeCell.col}`)?.focus({ preventScroll: true });
+        }
         beginSelectionMoveDrag(event, row, col);
         return;
       }

@@ -4699,7 +4699,7 @@ export interface DocumentShapePaintRequest {
 export function documentShapePresetPatch(
   value: DocumentShapeAttrsInput,
   preset: unknown,
-): Readonly<Pick<DocumentShapeAttrs, "preset">> | null {
+): Readonly<Pick<DocumentShapeAttrs, "preset"> & Partial<Pick<DocumentShapeAttrs, "headEnd" | "tailEnd">>> | null {
   const current = normalizeDocumentShapeAttrs(value);
   if (
     current.groupMembers?.length ||
@@ -4715,7 +4715,26 @@ export function documentShapePresetPatch(
   ) {
     return null;
   }
-  return { preset };
+  // Change Shape keeps "all the existing attributes of the original shape"
+  // (Microsoft Support, "Change a shape into another shape"), its outline's
+  // arrowheads among them. An end the shape draws only because its preset
+  // implies it (an arrow connector's tail: the page states no type, only its
+  // w / len) is stated on the shape when the new preset does not imply the
+  // same: an elbow arrow connector changed to a callout kept its leader's
+  // arrowhead sizes and lost the arrowhead, written without it and read
+  // back without its sizes (corpus R603-D09 WALK1, ledger DQ-1743/1744).
+  const impliedEnds = (kind: DocumentShapePreset) =>
+    normalizePresentationConnectorSpec({ shape: officeShapeDefinition(kind).previewKind });
+  const before = impliedEnds(current.preset);
+  const after = impliedEnds(preset);
+  const kept: { headEnd?: PresentationConnectorEnd; tailEnd?: PresentationConnectorEnd } = {};
+  for (const end of ["headEnd", "tailEnd"] as const) {
+    const implied = before?.[end];
+    if (current[end] === undefined && implied && implied !== "none" && (after?.[end] ?? "none") !== implied) {
+      kept[end] = implied;
+    }
+  }
+  return { preset, ...kept };
 }
 
 /**

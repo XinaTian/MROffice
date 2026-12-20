@@ -280,6 +280,32 @@ export function engineRequestsInFlight(): number {
   return requestsOnTheWire;
 }
 
+/** The header an engine answer names the caller's limit in: how many of its
+ * calls the engine host takes at once (app/routers/engine.py; a guest's and a
+ * member's differ, and each is the server's to set). */
+export const ENGINE_INFLIGHT_LIMIT_HEADER = "x-mrai-engine-inflight-limit";
+/** Until an answer says: two, the smaller of the limits the engine host gives
+ * its callers (a guest's; a member's is four), so a page's first calls are
+ * within either. A page that sends no more than the engine takes is refused
+ * nothing. */
+const CALLER_IN_FLIGHT_BEFORE_AN_ANSWER = 2;
+let callerInFlightLimit = CALLER_IN_FLIGHT_BEFORE_AN_ANSWER;
+/** How many engine calls of this page the engine host takes at once, as its
+ * last answer said (two before any answer). */
+export function engineCallerInFlightLimit(): number {
+  return callerInFlightLimit;
+}
+/** An answer's limit, read from its header; an answer without one (an API
+ * that predates it, a header the browser does not show) changes nothing. */
+export function noteEngineCallerInFlightLimit(value: string | number | null | undefined): void {
+  const limit = typeof value === "number" ? value : value ? Number(value) : Number.NaN;
+  if (Number.isInteger(limit) && limit >= 1 && limit <= 64) callerInFlightLimit = limit;
+}
+/** Tests: before any answer. */
+export function resetEngineCallerInFlightLimitForTests(): void {
+  callerInFlightLimit = CALLER_IN_FLIGHT_BEFORE_AN_ANSWER;
+}
+
 async function request(path: string, json: string | EngineRequestBody, signal: AbortSignal | undefined): Promise<unknown> {
   requestsOnTheWire += 1;
   try {
@@ -310,6 +336,7 @@ async function requestOnce(path: string, json: string | EngineRequestBody, signa
         raw = await post(path, body, signal, false);
       }
     }
+    noteEngineCallerInFlightLimit(raw.headers.get(ENGINE_INFLIGHT_LIMIT_HEADER));
     const busy = await softBusyRefusal(raw);
     if (busy) throw busy;
     // A method that answers whole files (binary_answer): the framed body.

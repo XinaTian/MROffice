@@ -1702,6 +1702,7 @@ export default function CodeWindow({
   guestDemoConsoleEntries,
   onGuestSaveRequest,
   onGuestAiRequest,
+  onGuestCodeChange,
   snippet,
 }: {
   pageId: string;
@@ -1773,6 +1774,9 @@ export default function CodeWindow({
   onGuestSaveRequest?: () => void;
   /** Guest only: the AI button asks for an account through this. */
   onGuestAiRequest?: () => void;
+  /** Guest only: the file's text and language each time the visitor changes
+   * them (lib/guest-work carries them through sign-up). */
+  onGuestCodeChange?: (code: string, language: string) => void;
 }) {
   const t = useTranslations("console-notebooks");
   // A draft's review is a guest window in everything it stores (nothing),
@@ -5963,7 +5967,7 @@ export default function CodeWindow({
   useEffect(() => {
     if (!codeEditable || editableNotedForRef.current === pageId) return;
     editableNotedForRef.current = pageId;
-    noteDocumentEditable();
+    noteDocumentEditable(pageId);
   }, [codeEditable, pageId]);
   // A Copilot ask made before this window was closed reopens inline, bound
   // to the same file content (stale otherwise).
@@ -6017,6 +6021,7 @@ export default function CodeWindow({
       // so the next Cmd/Ctrl+S states it afresh instead of standing silent.
       if (guestMode) {
         setGuestSaveRejected(false);
+        onGuestCodeChange?.(nextContent, nextLanguage);
         return;
       }
       if (!codeMayAuthorRef.current) return;
@@ -6034,7 +6039,7 @@ export default function CodeWindow({
         autosave.queueSave(draft);
       }
     },
-    [autosave, buildPageDraft, guestMode],
+    [autosave, buildPageDraft, guestMode, onGuestCodeChange],
   );
   useLayoutEffect(() => {
     persistRef.current = persist;

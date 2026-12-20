@@ -5,6 +5,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { forOwnWindow } from "../../../lib/editor/window-command-target";
 import { commentsWritable } from "./native-document/commentOnlyLane";
 import type { ResolvedPos } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
@@ -23,6 +24,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useTranslations } from "../../../../host/next-intl";
 import type { Editor } from "@tiptap/react";
@@ -66,6 +68,7 @@ import {
 } from "./native-document/comments";
 import { isImeCompositionActive } from "./native-document/imeCompositionGuard";
 import { useCurrentPageId } from "./PageIdContext";
+import type { NewCommentLayerStore } from "./DocumentNewCommentLayer";
 import { pageInterfaceLocale } from "../../../lib/i18n/content-locale";
 import { embedAllowsManagingComment, embedShowsComment } from "../../../lib/embed/session-access";
 import { reviewerKey } from "./native-document/trackChangesExtension";
@@ -81,8 +84,15 @@ interface CommentsPanelProps {
   newCommentRequestId?: number;
   /** Monotonic Office Alt/Option+F12 request for an anchored thread. */
   focusCommentRequest?: { threadId: string; requestId: number } | null;
+  /** The window's layer holding the new-comment box (DocumentNewCommentLayer):
+   * with it the pane only keeps the box's place, and the box, its text and its
+   * anchor outlive this pane. Without it the pane holds its own box, as before. */
+  newCommentLayer?: NewCommentLayerStore | null;
   onClose: () => void;
 }
+
+const NO_LAYER_SUBSCRIBE = () => () => undefined;
+const NO_LAYER_STATE = () => null;
 
 type RuntimeEditor = Editor & {
   isEditable?: boolean;
@@ -345,8 +355,14 @@ export default function CommentsPanel({
   reactionActor,
   focusCommentRequest = null,
   newCommentRequestId = 0,
+  newCommentLayer = null,
   onClose,
 }: CommentsPanelProps) {
+  const layerState = useSyncExternalStore(
+    newCommentLayer ? newCommentLayer.subscribe : NO_LAYER_SUBSCRIBE,
+    newCommentLayer ? newCommentLayer.read : NO_LAYER_STATE,
+    newCommentLayer ? newCommentLayer.read : NO_LAYER_STATE,
+  );
   const t = useTranslations("console-notebooks");
   const documentId = useCurrentPageId();
   const selfIdentity = useSelfCollabIdentity();
@@ -377,9 +393,11 @@ export default function CommentsPanel({
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<CommentViewMode>("list");
   const [filter, setFilter] = useState<CommentFilter>("all");
-  const [showNewComposer, setShowNewComposer] = useState(
+  const [ownShowNewComposer, setShowNewComposer] = useState(
     () => snapshot.threads.length === 0 || newCommentRequestId > 0,
   );
+  // The layer's box, when the window has one: shown while it is open.
+  const showNewComposer = newCommentLayer ? Boolean(layerState?.open) : ownShowNewComposer;
   const [draft, setDraft] = useState(() => UNSENT_COMMENT_DRAFTS.get(editor)?.draft ?? "");
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>(
     () => UNSENT_COMMENT_DRAFTS.get(editor)?.replyDrafts ?? {},
@@ -457,6 +475,13 @@ export default function CommentsPanel({
   const newComposerAnchorLostRef = useRef(false);
   const [anchorChanged, setAnchorChanged] = useState(false);
   const openNewComposer = useCallback(() => {
+    if (newCommentLayer) {
+      newCommentLayer.open(editor);
+      setEditingTarget(null);
+      setEditDraft("");
+      setReplyDrafts({});
+      return;
+    }
     newComposerAnchorRef.current = commentDraftAnchorAt(editor.state);
     newComposerAnchorLostRef.current = false;
     setAnchorChanged(false);
@@ -465,7 +490,21 @@ export default function CommentsPanel({
     setEditDraft("");
     setReplyDrafts({});
     window.setTimeout(() => composerRef.current?.focus(), 0);
-  }, [editor]);
+  }, [editor, newCommentLayer]);
+
+  // With no thread yet the pane shows the box from the start (unanchored: the
+  // comment goes on what is selected at posting), the layer's as its own.
+  const noThreads = snapshot.threads.length === 0;
+  const layerOpen = Boolean(layerState?.open);
+  useEffect(() => {
+    if (newCommentLayer && noThreads && !layerOpen) newCommentLayer.open(editor, { focus: false, anchor: false });
+  }, [editor, layerOpen, newCommentLayer, noThreads]);
+  // The pane's place for the layer's box.
+  const layerSlotRef = useCallback((node: HTMLDivElement | null) => {
+    if (!newCommentLayer) return;
+    if (node) newCommentLayer.setSlot(node);
+    else newCommentLayer.setSlot(null);
+  }, [newCommentLayer]);
 
   useEffect(() => {
     if (!showNewComposer) return;
@@ -488,15 +527,35 @@ export default function CommentsPanel({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    window.addEventListener(ADD_COMMENT_EVENT, openNewComposer);
-    return () => window.removeEventListener(ADD_COMMENT_EVENT, openNewComposer);
-  }, [openNewComposer]);
+    // This document's New Comment alone (lib/editor/window-command-target): every open pane hears it.
+    const own = forOwnWindow(() => (editor.isDestroyed ? null : editor.view.dom), openNewComposer);
+    window.addEventListener(ADD_COMMENT_EVENT, own);
+    return () => window.removeEventListener(ADD_COMMENT_EVENT, own);
+  }, [editor, openNewComposer]);
 
   useEffect(() => {
     if (newCommentRequestId <= 0 || typeof window === "undefined") return;
+    if (newCommentLayer) {
+      // Answered once: a pane mounted again over the page read again keeps the box as it is.
+      if (newCommentLayer.lastRequestId === newCommentRequestId) return;
+      newCommentLayer.lastRequestId = newCommentRequestId;
+    }
     const request = window.setTimeout(openNewComposer, 0);
     return () => window.clearTimeout(request);
-  }, [newCommentRequestId, openNewComposer]);
+  }, [newCommentLayer, newCommentRequestId, openNewComposer]);
+
+  // A comment the layer posted: its thread is the active one, as for the pane's own box.
+  useEffect(() => {
+    if (!newCommentLayer) return undefined;
+    const heard = (threadId: string | null) => {
+      setActiveThreadId(threadId);
+      publishCurrentSnapshot();
+    };
+    newCommentLayer.onPosted = heard;
+    return () => {
+      if (newCommentLayer.onPosted === heard) newCommentLayer.onPosted = null;
+    };
+  }, [newCommentLayer, publishCurrentSnapshot]);
 
   const authenticateRenderedSnapshot = useCallback(():
     | CommentThread[]
@@ -1131,7 +1190,17 @@ export default function CommentsPanel({
   // The pane's own header (title, count, previous/next, close) comes first;
   // the view controls and the composer stand under it, inside the same card,
   // instead of above a second card nested in this one.
-  const paneLead = (
+  const paneLead = newCommentLayer ? (
+    // The box itself is the window's layer, standing over this place.
+    <div
+      ref={layerSlotRef}
+      className="comments-panel-composer comments-panel-composer-place"
+      hidden={!showNewComposer}
+      data-testid="comments-panel-new-composer"
+      data-layer="true"
+      aria-hidden="true"
+    />
+  ) : (
     <>
       <div
         className="comments-panel-composer"

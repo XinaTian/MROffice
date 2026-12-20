@@ -15,7 +15,14 @@
  */
 
 import { normalizeOfficeShapeGradient, officeGradientAngleForBox, officeGradientDrawnStops, type OfficeShapeGradient } from "@mrnote/core/web/lib/office-shape-paint.ts";
-import { officeCirclePathGradient, officeCirclePathGradientSvg, officeRectPathGradient } from "@mrnote/core/web/lib/office-path-gradient.ts";
+import {
+  officeCirclePathGradient,
+  officeCirclePathGradientSvg,
+  officeMapAbsolutePath,
+  officeRectPathGradient,
+  officeShapePathGradientBands,
+  shapePathGradientDrawing,
+} from "@mrnote/core/web/lib/office-path-gradient.ts";
 import {
   isShortSideArrowKind,
   presentationShortSideGeometry,
@@ -102,7 +109,7 @@ import {
 } from "@mrnote/core/web/components/office-ribbon/OfficeSmartArtBevelFilter.tsx";
 import { OFFICE_HIT_BOX_ATTRIBUTE, officeHitBandProps, officePaintIsNone } from "@mrnote/core/web/components/office-ribbon/OfficeDrawingSelection.tsx";
 import { LIGHTING_FILTER_LAYER, OfficeShapeEffectsFrame } from "@mrnote/core/web/components/office-ribbon/OfficeShapeEffectsFrame.tsx";
-import { normalizeOfficeLineSketch, officeEffectsUnderGroupCamera, officeShapeEffectsPaint, officeShapeSilhouetteAlpha, officeSketchSeed } from "@mrnote/core/web/lib/office-shape-effects-paint.ts";
+import { normalizeOfficeLineSketch, officeEffectsUnderGroupCamera, officeShapeEffectsPaint, officeShapeGlowFilters, officeShapeSilhouetteAlpha, officeSketchSeed } from "@mrnote/core/web/lib/office-shape-effects-paint.ts";
 import { presentationDrawnShapeEffects, presentationShapeEffects } from "@mrnote/core/web/lib/presentation-shape-effects.ts";
 import { smartArtBevelOutline, smartArtContourStroke, smartArtShape3dFilter } from "@mrnote/core/web/lib/office-smartart/canvas-3d.ts";
 import { legacyLineSlopeFlipsHorizontally } from "@mrnote/core/web/lib/presentation-connectors.ts";
@@ -127,7 +134,7 @@ import { POWERPOINT_SHADOW_BLUR_DEVIATION } from "@mrnote/core/web/lib/office-sh
 
 /** Whether the shape's outline is the package's (`nativeStrokeDisposition`
  * preserve-only): one the page cannot read, kept as the file has it. */
-function presentationNativeOutlineKeptByPackage(block: { source?: unknown }): boolean {
+export function presentationNativeOutlineKeptByPackage(block: { source?: unknown }): boolean {
   return asRecord(block.source)?.nativeStrokeDisposition === "preserve-only";
 }
 /** A shape's pattern fill as an SVG `<pattern>` tile (Office's preset, the shared classification). */
@@ -251,6 +258,7 @@ export const PresentationShapeGraphic = memo(function PresentationShapeGraphic(p
         flipV: turned.flipV === true,
       },
       gradientFill: Boolean(props.block.fillGradient) || typeof props.block.fillTo === "string",
+      ...(typeof props.block.fillTransparency === "number" && props.block.fillTransparency > 0 ? { fillOpacity: 1 - props.block.fillTransparency / 100 } : {}),
     });
     const paint =
       drawn && props.reflectionOutside && drawn.reflect
@@ -269,6 +277,13 @@ export const PresentationShapeGraphic = memo(function PresentationShapeGraphic(p
       effect: undefined,
       shape3d: withStatedContourColor(smartArtShape3dUnderEffects(props.block.shape3d, stated), stated),
     };
+    const worn = block as Record<string, unknown>;
+    const hollow = worn.fill === "none" && !worn.fillGradient && !worn.fillTo && !worn.fillImage && !worn.fillPattern;
+    // PowerPoint casts a line of two or three strokes whole, the width it states, and glows from all of it, the glow
+    
+    const whole = worn.outlineCompound ? ({ ...block, outlineCompound: undefined } as typeof block) : block;
+    const glow = worn.outlineCompound ? (effects as { glow?: { color?: unknown; alpha?: unknown } } | undefined)?.glow : undefined;
+    const halo = glow && typeof glow.color === "string" && /^#[0-9a-f]{6}$/i.test(glow.color) && block.stroke !== "none" ? glow.color : null;
     if (paint) {
       return (
         <OfficeShapeEffectsFrame
@@ -279,18 +294,25 @@ export const PresentationShapeGraphic = memo(function PresentationShapeGraphic(p
               // The override takes a hex: the colour with its alpha was refused
               // and the silhouette kept the shape's own paint, so a Perspective
               
-              // A shape with no line gets no line in its shadow.
-              <span style={{ ...SILHOUETTE_LAYER, opacity: officeShapeSilhouetteAlpha(paint) }}>
+              // A shape with no line gets no line in its shadow, one with no fill
+              
+              // Its glow casts the shadow with it: the band round a 6 pt line with an 8 pt glow is 13 pt wide there.
+              <span style={{ ...SILHOUETTE_LAYER, opacity: officeShapeSilhouetteAlpha(paint), filter: officeShapeGlowFilters(paint, paint.silhouette.hex) || undefined }}>
                 <PresentationShapeGraphicBody
                   {...props}
-                  block={block}
-                  fillOverride={paint.silhouette.hex}
+                  block={whole}
+                  fillOverride={hollow ? undefined : paint.silhouette.hex}
                   strokeOverride={block.stroke === "none" ? undefined : paint.silhouette.hex}
                 />
               </span>
             ) : undefined
           }
         >
+          {halo ? (
+            <span aria-hidden style={{ ...SILHOUETTE_LAYER, zIndex: -1, opacity: typeof glow?.alpha === "number" ? glow.alpha / 100_000 : 1 }}>
+              <PresentationShapeGraphicBody {...props} block={{ ...whole, fill: "none", fillGradient: undefined, fillTo: undefined, fillImage: undefined, fillPattern: undefined } as typeof block} strokeOverride={halo} />
+            </span>
+          ) : null}
           <PresentationShapeGraphicBody {...props} block={block} />
         </OfficeShapeEffectsFrame>
       );
@@ -525,6 +547,18 @@ function PresentationShapeGraphicBody({
   // whose slide 5 has its own block "slide-5-shape-6" -- painted each other's
   
   const gradientId = `presentation-grad-${block.id}-${pictureInstanceId}`;
+  // A gradient that follows the shape's outline (`a:path path="shape"`): a
+  // rounded rectangle's own outline, read as its drawing reads it, its copies
+  // grown from the focus (`shapePathGradientDrawing`).
+  const fillPathDrawing = shapePathGradientDrawing(style.kind, style.fillGradient);
+  const fillPathOutline = (() => {
+    if (fillPathDrawing !== "outline") return null;
+    const geometry = presentationShortSideGeometry(style.kind, drawingWidth, drawingHeight,
+      asRecord(asRecord(block.source)?.nativeShapeDrawing) ?? undefined);
+    const path = geometry?.paths.length === 1 ? geometry.paths[0] : null;
+    const [width, height] = geometry?.viewBox ?? [0, 0];
+    return path && width > 0 && height > 0 && officeMapAbsolutePath(path.d, 1, 1, 0, 0) ? { d: path.d, width, height } : null;
+  })();
   const strokeGradientId = `presentation-stroke-grad-${block.id}-${pictureInstanceId}`;
   const shadowId = `presentation-shadow-${block.id}-${pictureInstanceId}`;
   const picturePatternId = `presentation-fillimg-${block.id}-${pictureInstanceId}`;
@@ -661,8 +695,13 @@ function PresentationShapeGraphicBody({
             outline={smartArtBevelOutline(normalizeShapeKind(block.shape), block as { rotation?: unknown; flipH?: unknown; flipV?: unknown })}
           />
         ) : null}
-        {grad && style.fillGradient?.path?.kind === "rect" ? (
-          <RectPathGradientPattern id={gradientId} gradient={style.fillGradient} />
+        {grad && fillPathOutline ? (
+          <OutlinePathGradientPattern id={gradientId} gradient={style.fillGradient!} outline={fillPathOutline} />
+        ) : grad && (style.fillGradient?.path?.kind === "rect" || fillPathDrawing) ? (
+          // A gradient that follows the shape (`path="shape"`) on a rectangle is
+          // the rectangular path's contours; on a rounded rectangle whose
+          // outline is not read, the nearest (it was the ellipse below).
+          <RectPathGradientPattern id={gradientId} gradient={style.fillGradient!} />
         ) : grad && style.fillGradient?.path ? (
           // A path gradient (`a:path`: circle, rect, shape) radiates from its
           // focus rectangle, as the box path's CSS draws it
@@ -957,7 +996,7 @@ function PresentationShapeGraphicBody({
       overlay={fillOverlayPaint}
       compound={lineDetail.outlineCompound}
       join={lineDetail.outlineJoin ? { join: lineDetail.outlineJoin, miterLimit: lineDetail.outlineJoin === "miter" ? (lineDetail.outlineMiterLimit ?? 800_000) / 100_000 : undefined } : undefined}
-      dashArray={dashArray} dashCap={dashCap} shadowFilter={shadowFilter} style={svgWrapperStyle}>
+      dashArray={dashArray} dashCap={dashCap} solidCap={style.outlineCap ? dashCap : undefined} shadowFilter={shadowFilter} style={svgWrapperStyle}>
       {svgDefs}
       {fillOverlayDefs}
     </PresentationNativeShapeGraphic>;
@@ -1773,17 +1812,41 @@ function shapeFillOverlayPaint(
 }
 
 
-/**
- * A rectangular path gradient (`a:path path="rect"`) over the shape's box, as
- * PowerPoint prints it: rectangular contours from the focus rectangle to the
- * box (`officeRectPathGradient`; look-fit truth-probes/lookfit-rect-shape-
- * probe.pptx: rectangles 4:3 and 2:1, an ellipse, a rounded rectangle and a
- * right triangle, each over its own box, within 0.006 along the stops on
- * average; the circle about the box's centre was 0.12 off). An SVG pattern in
- * the box's own units: the last stop's colour, the focus in the first, each
- * trapezoid a linear gradient across it, stroked with itself so that no seam
- * shows.
- */
+
+
+
+
+
+
+
+
+
+
+
+/** A gradient that follows the shape's outline: rings between copies of the outline grown from the focus
+ * (`officeShapePathGradientBands`), each filled even-odd, in the filled path's bounding box (`outline` in its drawing's
+ * units). As `presentation_pdf.paint_outline_path_gradient` prints it. */
+function OutlinePathGradientPattern({ id, gradient, outline }: {
+  id: string; gradient: OfficeShapeGradient; outline: { d: string; width: number; height: number };
+}) {
+  const bands = officeShapePathGradientBands(officeGradientDrawnStops(gradient.stops), gradient.path?.fillToRect);
+  const copy = ([sx, sy, tx, ty]: readonly [number, number, number, number]) =>
+    officeMapAbsolutePath(outline.d, sx / outline.width, sy / outline.height, tx, ty) ?? "";
+  return (
+    <pattern id={id} patternUnits="objectBoundingBox" patternContentUnits="objectBoundingBox" x={0} y={0} width={1} height={1} data-path-gradient="shape">
+      {bands.map((band, index) => (
+        <path
+          key={index}
+          d={copy(band.outer) + (band.inner ? copy(band.inner) : "")}
+          fill={band.color}
+          fillOpacity={band.alpha < 1 ? band.alpha : undefined}
+          fillRule="evenodd"
+        />
+      ))}
+    </pattern>
+  );
+}
+
 function RectPathGradientPattern({ id, gradient }: { id: string; gradient: OfficeShapeGradient }) {
   const shape = officeRectPathGradient(gradient.path?.fillToRect, gradient.tileRect);
   const stops = officeGradientDrawnStops(gradient.stops);

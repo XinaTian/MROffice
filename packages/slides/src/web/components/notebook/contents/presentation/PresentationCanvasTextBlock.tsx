@@ -93,7 +93,7 @@ import type {
   SetStateAction,
 } from "react";
 import { normalizeColumnCount, anchorCssForColumns } from "@mrnote/core/web/lib/presentation-text-columns.ts";
-import { balanceOverflowingColumns } from "../../../../lib/presentation/text-columns-overflow";
+import { fillTextColumns } from "../../../../lib/presentation/text-columns-overflow";
 import { verticalAnchorWrapperCss, readVerticalAnchor } from "@mrnote/core/web/lib/presentation-vertical-anchor.ts";
 import { readSpacingFromStyle } from "@mrnote/core/web/lib/presentation-line-spacing.ts";
 import { textBodyRotationCss } from "@mrnote/core/web/lib/presentation-shape-text-rect.ts";
@@ -934,20 +934,17 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                           // A SmartArt label's Chinese lines at PowerPoint's line, as its preview draws them.
                           const labelLine = presentationSmartArtLabelLineHeight(block, theme);
                           const base = labelLine === undefined ? styled : { ...styled, lineHeight: labelLine };
+                          const fit = autofitRenderForBlock(
+                            block,
+                            activeSlideBounds,
+                            base.fontSize as number | undefined,
+                            activeSlide.blocks,
+                            { slide: activeSlide, masters, theme, fontAliases: fontDisplay.aliases },
+                          );
                           const autofitted = {
-                            ...withAutofitFontSize(
-                              base,
-                              autofitRenderForBlock(
-                                block,
-                                activeSlideBounds,
-                                base.fontSize as number | undefined,
-                                activeSlide.blocks,
-                                { slide: activeSlide, masters, theme, fontAliases: fontDisplay.aliases },
-                              ),
-                              fontSizeUnit,
-                            ),
+                            ...withAutofitFontSize(base, fit, fontSizeUnit),
                             // A SmartArt label's WordArt (PPT-A010).
-                            ...shapeTextPaintCss(block),
+                            ...shapeTextPaintCss(block, { fontSize: base.fontSize, fontScale: fit.fontScale }),
                           };
                           // Kerned as its preview draws it (GAP K9m): at or above the box's kern size in its face's
                           // kerned twin, else unkerned, so the caret and the line ends stand where the words do.
@@ -1521,6 +1518,9 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                           normalizeColumnCount(
                             (block as PresentationTextBlock).columnCount,
                           ) > 1;
+                        // Without a frame to overlay there is no foot to fill a column to.
+                        const flowingColumnsCss: CSSProperties =
+                          multiColumn && !importedTextHasPreview ? { ...columnsCss, columnFill: "balance" } : columnsCss;
                         const importedOverlayStyle: CSSProperties =
                           importedTextHasPreview
                             ? {
@@ -1578,7 +1578,7 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                               {...richPreviewSelectionProps}
                               style={{
                                 ...promptLayout.paragraphTextStyles.containerStyle,
-                                ...columnsCss,
+                                ...flowingColumnsCss,
                                 whiteSpace: textBlockWraps(block) ? "pre-wrap" : "pre",
                                 overflowWrap: textBlockOverflowWrap(block),
                                 ...textBlockTabSizeCss(block),
@@ -1604,7 +1604,7 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                           return (
                             <div
                               key={importedRichEditorKey}
-                              ref={balanceOverflowingColumns}
+                              ref={fillTextColumns}
                               className="presentation-window__paragraph-preview"
                               data-testid="presentation-paragraph-preview"
                               // A flow body (no frame to overlay) shows ONE
@@ -1625,7 +1625,7 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                               {...richPreviewSelectionProps}
                               style={{
                                 ...paragraphTextStyles.containerStyle,
-                                ...columnsCss,
+                                ...flowingColumnsCss,
                                 ...importedOverlayStyle,
                                 ...(importedPptxText
                                   ? textBodyRotationCss((block as { source?: unknown }).source, "frame", block)
@@ -1640,13 +1640,13 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                           return (
                             <div
                               key={importedRichEditorKey}
-                              ref={balanceOverflowingColumns}
+                              ref={fillTextColumns}
                               className="presentation-window__paragraph-preview"
                               data-testid="presentation-run-preview"
                               {...richPreviewSelectionProps}
                               style={{
                                 ...paragraphTextStyles.containerStyle,
-                                ...columnsCss,
+                                ...flowingColumnsCss,
                                 whiteSpace: textBlockWraps(block) ? "pre-wrap" : "pre",
                                 overflowWrap: textBlockOverflowWrap(block),
                                 ...textBlockTabSizeCss(block),
@@ -1702,7 +1702,7 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                           return (
                             <div
                               key={importedRichEditorKey}
-                              ref={balanceOverflowingColumns}
+                              ref={fillTextColumns}
                               className="presentation-window__paragraph-preview"
                               data-testid={
                                 multiColumn
@@ -1716,7 +1716,7 @@ function PresentationCanvasTextBlockBody({ ctl }: { ctl: PresentationCanvasTextB
                               {...richPreviewSelectionProps}
                               style={{
                                 ...paragraphTextStyles.containerStyle,
-                                ...columnsCss,
+                                ...flowingColumnsCss,
                                 whiteSpace: textBlockWraps(block) ? "pre-wrap" : "pre",
                                 overflowWrap: textBlockOverflowWrap(block),
                                 ...textBlockTabSizeCss(block),

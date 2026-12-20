@@ -219,6 +219,8 @@ export interface PdfAnnotationFormatContextRibbonLabels {
   lineStyle: string;
   lineStart: string;
   lineEnd: string;
+  /** Shape Outline > Arrows. */
+  arrows: string;
   lineStyleLabels: Record<ShapeLineStyle, string>;
   lineEndingLabels: Record<ShapeLineEnding, string>;
   fill: string;
@@ -398,6 +400,7 @@ export function createPdfAnnotationFormatContextRibbonLabels(
     lineStyle: t("pdf.annotationFormat.lineStyle"),
     lineStart: t("pdf.annotationFormat.lineStart"),
     lineEnd: t("pdf.annotationFormat.lineEnd"),
+    arrows: t("officeArrows.arrows"),
     lineStyleLabels: {
       solid: t("pdf.annotationFormat.lineStyleSolid"),
       dashed: t("pdf.annotationFormat.lineStyleDashed"),

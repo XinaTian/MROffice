@@ -20,6 +20,7 @@ export type PageSaveAcknowledgement = any;
 export type PageSaveConflictDetails = any;
 export type PageSaveStatus = any;
 export type PageSaveWithAcknowledgementResult = any;
+export type RereadLanding = any;
 export const clearPersistedPageDraft: any = inertFunction("hooks/useAutosavedPageDocument.ts#clearPersistedPageDraft", "void");
 export type clearPersistedPageDraft = any;
 export const isPageMarkerReadOnlyRefusal: any = inertFunction("hooks/useAutosavedPageDocument.ts#isPageMarkerReadOnlyRefusal", "boolean");

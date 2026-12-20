@@ -157,16 +157,16 @@ function readEmphasisDotStyle(element: HTMLElement): EmphasisDotStyle {
   return coerceEmphasisDotStyle(element.getAttribute("data-emphasis-dots"));
 }
 
-/**
- * Word's emphasis marks are drawn by the editor, one per character
- * (note-editor.css `.docs-emphasis-mark`), not by CSS `text-emphasis`.
- * Measured in Word 16 (probe-em, 11pt): a dot is ~0.12em across, centred
- * 1.07em above the baseline when over the text and 0.31em below it when
- * under; the marks do not make the line taller. CSS `text-emphasis` sat
- * ~6px higher and grew every line by half an em (~15%). The mark keeps its
- * `text-emphasis` declaration for stylesheet-less HTML; the editor's
- * stylesheet turns it off and draws these per-character decorations.
- */
+
+
+
+
+
+
+
+
+
+
 const EMPHASIS_GRAPHEMES =
   typeof Intl !== "undefined" && "Segmenter" in Intl
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" })

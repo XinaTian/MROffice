@@ -2965,9 +2965,10 @@ function positiveGeometryValue(value: unknown): number | undefined {
 
 function sanitizePdfTextBoxRectFromFields(
   primary: PdfTextBoxRectFieldSource,
-  fallback?: PdfTextBoxRectFieldSource,
+  fallback?: PdfTextBoxRectFieldSource & { angle?: unknown },
 ) {
-  return sanitizePdfTextBoxRect({
+  return sanitizePdfTextBoxEditGeometry({
+    angle: fallback?.angle,
     x: finiteGeometryValue(primary.x) ?? finiteGeometryValue(fallback?.x),
     y: finiteGeometryValue(primary.y) ?? finiteGeometryValue(fallback?.y),
     width:

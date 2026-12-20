@@ -122,6 +122,8 @@ const COPY_SOURCE_KEYS = [
   "nativeShapeStyleReceipt",
   // The outline ladder its bulleted rows hang on (PPT-D005): without it a copy drew the editor's half-inch ladder.
   "nativeListIndents",
+  // The picture its words are filled with (API readings row 1265).
+  "nativeTextPictureFill",
 ] as const;
 
 export function pageCopySource(

@@ -1080,49 +1080,6 @@ function PdfFormFieldAuthoringDialogBody({
                                   ? t("pdf.formField.titleAddWebLinkButton")
                                   : t("pdf.formField.titleAddText")
   );
-  const dialogDescription = (
-        editing
-          ? initialKind === "checkbox"
-            ? t("pdf.formField.descEditCheckbox")
-            : initialKind === "dropdown"
-              ? t("pdf.formField.descEditDropdown")
-              : initialKind === "listbox"
-                ? t("pdf.formField.descEditListbox")
-                : initialKind === "signature"
-                  ? t("pdf.formField.descEditSignature")
-                  : initialKind === "imageField"
-                    ? t("pdf.formField.descEditImageField")
-                  : isActionButton
-                    ? t("pdf.formField.descEditButton")
-                    : t("pdf.formField.descEditText")
-          : initialKind === "checkbox"
-            ? t("pdf.formField.descCreateCheckbox")
-            : initialKind === "dropdown"
-              ? t("pdf.formField.descCreateDropdown")
-              : initialKind === "listbox"
-                ? t("pdf.formField.descCreateListbox")
-                : initialKind === "radio"
-                  ? t("pdf.formField.descCreateRadio")
-                  : initialKind === "signature"
-                    ? t("pdf.formField.descCreateSignature")
-                    : initialKind === "imageField"
-                      ? t("pdf.formField.descCreateImageField")
-                    : initialKind === "resetButton"
-                      ? t("pdf.formField.descCreateResetButton")
-                      : initialKind === "printButton"
-                        ? t("pdf.formField.descCreatePrintButton")
-                        : initialKind === "navigationButton"
-                          ? t("pdf.formField.descCreateNavigationButton")
-                          : initialKind === "viewButton"
-                            ? t("pdf.formField.descCreateViewButton")
-                            : initialKind === "saveButton"
-                              ? t("pdf.formField.descCreateSaveButton")
-                              : initialKind === "goToPageButton"
-                                ? t("pdf.formField.descCreateGoToPageButton")
-                                : initialKind === "webLinkButton"
-                                  ? t("pdf.formField.descCreateWebLinkButton")
-                                  : t("pdf.formField.descCreateText")
-  );
   const content = (
     <>
       <div
@@ -1177,17 +1134,18 @@ function PdfFormFieldAuthoringDialogBody({
           disabled={busy}
           className={FIELD_CLASS}
           autoComplete="off"
-          aria-describedby="pdf-form-field-name-help"
+          aria-describedby={editing ? "pdf-form-field-name-help" : undefined}
           data-testid="pdf-form-field-name"
         />
-        <span
-          id="pdf-form-field-name-help"
-          className={parts.hint}
-        >
-          {editing
-            ? t("pdf.formField.nameLockedHint")
-            : t("pdf.formField.nameHierarchyHint")}
-        </span>
+        {/* Why the box is locked, where it is; no line of advice otherwise. */}
+        {editing ? (
+          <span
+            id="pdf-form-field-name-help"
+            className={parts.hint}
+          >
+            {t("pdf.formField.nameLockedHint")}
+          </span>
+        ) : null}
       </label>
 
       {!isActionButton ? (
@@ -1199,15 +1157,8 @@ function PdfFormFieldAuthoringDialogBody({
             onChange={(event) => setAlternateName(event.target.value)}
             className={FIELD_CLASS}
             autoComplete="off"
-            aria-describedby="pdf-form-field-alternate-name-help"
             data-testid="pdf-form-field-alternate-name"
           />
-          <span
-            id="pdf-form-field-alternate-name-help"
-            className={parts.hint}
-          >
-            {t("pdf.formField.alternateNameHint")}
-          </span>
         </label>
       ) : null}
 
@@ -1259,7 +1210,6 @@ function PdfFormFieldAuthoringDialogBody({
               </span>
             </div>
           ) : null}
-          <span className={parts.hint}>{t("pdf.formField.roleHint")}</span>
         </div>
       ) : null}
 
@@ -2126,7 +2076,9 @@ function PdfFormFieldAuthoringDialogBody({
     <OfficeDialogShell
       open={open}
       title={dialogTitle}
-      description={dialogDescription}
+      // Names, inputs, actions and facts only: no sentence under the title
+      
+      description={null}
       defaultActionLabel={
         nativeAuthoring
           ? editing

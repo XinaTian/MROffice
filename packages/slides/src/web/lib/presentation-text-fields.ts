@@ -16,7 +16,15 @@
  * put the `a:fld` back.
  */
 
-import type { PresentationTextBlock } from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
+import type {
+  PresentationBlock,
+  PresentationShapeBlock,
+  PresentationTextBlock,
+} from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
+import { readSmartArtBlockMarker } from "@mrnote/core/web/lib/office-smartart/model.ts";
+import { presentationShapeBlockTakesText } from "./presentation/text-editing-host";
+import { isTextEditLocked } from "@mrnote/core/web/lib/presentation-text-case.ts";
+import { MAX_SHAPE_TEXT_LENGTH } from "@mrnote/core/web/lib/presentation-text-format.ts";
 import {
   formatDeckDate,
   type PresentationDateFieldFormat,
@@ -68,9 +76,24 @@ export function dateTimeInsertion(
 }
 
 /**
+ * Whether a slide number or a date goes into this object's words: a text
+ * box's, or a shape's -- which a title or a body read from a file is on the
+ * page too (its `p:sp` with its own text body). Not a SmartArt shape's words,
+ * which are the diagram's, nor words the file locks.
+ */
+export function presentationBlockTakesTextField(
+  block: PresentationBlock | null | undefined,
+): block is PresentationTextBlock | PresentationShapeBlock {
+  if (!block || isTextEditLocked(block)) return false;
+  return block.type === "text" || (presentationShapeBlockTakesText(block) && !readSmartArtBlockMarker(block));
+}
+
+/**
  * The text block with `[start, end)` replaced by `text`, and that text one
  * field run when `field` is given. Null when the text cannot hold it (a line
- * break in the inserted text, an out-of-range selection).
+ * break in the inserted text, an out-of-range selection, a shape's words past
+ * what one holds). A shape's words (`presentationBlockTakesTextField`) are
+ * kept in the same fields and take it the same way.
  */
 export function textBlockWithInsertedField(
   block: PresentationTextBlock,
@@ -84,12 +107,19 @@ export function textBlockWithInsertedField(
     return null;
   }
   const nextText = current.slice(0, start) + text + current.slice(end);
+  if ((block as { type?: string }).type === "shape" && nextText.length > MAX_SHAPE_TEXT_LENGTH) return null;
   const selection = { start, end };
   const existing = normalizeParagraphsWithRuns(block.paragraphs);
   const range = { from: start, to: start + text.length };
   if (existing && ownsParagraphRichLayout(existing)) {
     const paragraphs = reconcileParagraphsAfterTextEdit(existing, nextText, selection);
-    if (!field) return { ...block, text: textFromParagraphs(paragraphs), paragraphs };
+    if (!field) {
+      // The rows are the words now: the flat runs some boxes state beside them hold the text before it, and a page
+      
+      const next = { ...block, text: textFromParagraphs(paragraphs), paragraphs };
+      delete (next as { runs?: unknown }).runs;
+      return next;
+    }
     const ranges = paragraphRunSelectionRanges(paragraphs, range.from, range.to);
     if (ranges.length !== 1) return null;
     const [only] = ranges;

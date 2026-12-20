@@ -21,6 +21,7 @@ import { measureText, onTextEngineChange, resolveFace } from "../text-engine/mea
 import { splitFamilyList } from "../text-engine/face-index";
 import { localOnlyFaceState } from "../text-engine/verify";
 import { layoutProbeParent } from "../layout-probe-root";
+import { drawnCharacters, graphemes } from "./drawn-characters";
 import { drawnWeight, glyphPath, onGlyphPaths, releaseOutlineGlyphs, type GlyphPath } from "./outline-client";
 import {
   OFFICE_TEXT_OUTLINE_COLOR,
@@ -40,6 +41,18 @@ import {
   type OfficeTextOutlineStroke,
   type OfficeTextOutlineSvgGlyph,
 } from "./office-text-outline-css";
+import {
+  OFFICE_TEXT_LINE_GRADIENT,
+  OFFICE_TEXT_LINE_PICTURE,
+  officeTextGradientLayers,
+  officeTextGradientLines,
+  officeTextGradientPieceLayers,
+  officeTextLineGradientOf,
+  officeTextLinePictureOf,
+  officeTextPictureLayers,
+  type OfficeTextGradientLine,
+  type OfficeTextStretch,
+} from "./office-text-line-gradient";
 
 const MARK = OFFICE_TEXT_OUTLINE_WIDTH;
 const BOX = ["--office-text-outline-x", "--office-text-outline-y", "--office-text-outline-w", "--office-text-outline-h"] as const;
@@ -58,7 +71,15 @@ const STYLE_ID = "mrnote-office-text-outline";
 
 
 const FILL_HOST = "data-office-text-outline-fill-host";
+/** Set on an element whose gradient runs over each of its lines, its layers in {@link LINE_LAYERS}. */
+const LINE_FILLED = "data-office-text-line-gradient";
+const LINE_LAYERS = ["--office-text-line-gradient-image", "--office-text-line-gradient-size", "--office-text-line-gradient-position"] as const;
+/** Set on an element whose picture lies on each of its lines, as the custom properties after it say. */
+const LINE_PICTURED = "data-office-text-line-picture";
+const PICTURE_LAYERS = ["--office-text-line-picture-image", "--office-text-line-picture-size", "--office-text-line-picture-position", "--office-text-line-picture-repeat"] as const;
 const STYLESHEET = `
+[${LINE_PICTURED}]{background-image:var(${PICTURE_LAYERS[0]})!important;background-size:var(${PICTURE_LAYERS[1]})!important;background-position:var(${PICTURE_LAYERS[2]})!important;background-repeat:var(${PICTURE_LAYERS[3]})!important;background-origin:padding-box!important}
+[${LINE_FILLED}]{background-image:var(${LINE_LAYERS[0]})!important;background-size:var(${LINE_LAYERS[1]})!important;background-position:var(${LINE_LAYERS[2]})!important;background-repeat:no-repeat!important;background-origin:padding-box!important}
 [style*="${OFFICE_TEXT_OUTLINE_IMAGE}"]{-webkit-text-stroke-width:0!important;${OFFICE_TEXT_OUTLINE_RINGS}:opacity(1)!important}
 [style*="${OFFICE_TEXT_OUTLINE_FILLED}"],[${FILL_HOST}],[${FILL_HOST}] *,textarea[data-office-text-outline-filled]{-webkit-text-fill-color:transparent!important}
 [style*="${OFFICE_TEXT_OUTLINE_FILLED}"][style*="background-clip"],[${FILL_HOST}] [style*="background-clip"],textarea[data-office-text-outline-filled][style*="background-clip"]{background-image:none!important}
@@ -80,6 +101,8 @@ interface State {
 
 let started: Document | null = null;
 const tracked = new Map<HTMLElement, State>();
+/** The elements whose gradient runs over each line, by how their lines stood when it was set. */
+const lined = new Map<HTMLElement, string>();
 const dirty = new Set<HTMLElement>();
 let frame = 0;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -133,7 +156,7 @@ export function startOfficeTextOutlineOverlay(doc: Document): void {
   });
   doc.fonts?.addEventListener?.("loadingdone", () => {
     fontBoxes.clear();
-    for (const element of tracked.keys()) dirty.add(element);
+    for (const element of [...tracked.keys(), ...lined.keys()]) dirty.add(element);
     schedule();
   });
   doc.defaultView.addEventListener("resize", () => sweep(), { passive: true });
@@ -159,13 +182,20 @@ export function drawOfficeTextOutlinesNow(doc: Document): void {
 }
 
 function scanAll(doc: Document): void {
-  for (const element of doc.querySelectorAll<HTMLElement>(`[style*="${MARK}"]`)) dirty.add(element);
+  for (const element of doc.querySelectorAll<HTMLElement>(MARKED)) dirty.add(element);
   schedule();
 }
 
 function marked(element: Element): element is HTMLElement {
   return element instanceof HTMLElement && (element.getAttribute("style") ?? "").includes(MARK);
 }
+
+/** Whether an element's fill runs over each of its lines: a label's row states it, its outline is the label's. */
+function lineMarked(element: Element): element is HTMLElement {
+  const style = element instanceof HTMLElement ? element.getAttribute("style") ?? "" : "";
+  return style.includes(`${OFFICE_TEXT_LINE_GRADIENT}:`) || style.includes(`${OFFICE_TEXT_LINE_PICTURE}:`);
+}
+const MARKED = [MARK, `${OFFICE_TEXT_LINE_GRADIENT}:`, `${OFFICE_TEXT_LINE_PICTURE}:`].map((name) => `[style*="${name}"]`).join(",");
 
 /** The element whose outline draws this node's text: its nearest marked ancestor. */
 function ownerOf(node: Node | null): HTMLElement | null {
@@ -175,6 +205,15 @@ function ownerOf(node: Node | null): HTMLElement | null {
   return null;
 }
 
+/** The elements that draw this node's text: the nearest whose outline does, and the nearest whose fill runs over its lines. */
+function ownersOf(node: Node | null): HTMLElement[] {
+  let fill: HTMLElement | null = null;
+  for (let at: Node | null = node; at && !fill; at = at.parentNode) {
+    if (at instanceof Element && lineMarked(at)) fill = at;
+  }
+  return [...new Set([fill, ownerOf(node)])].filter((element) => element !== null);
+}
+
 function onMutations(records: MutationRecord[]): void {
   let any = false;
   for (const record of records) {
@@ -182,29 +221,27 @@ function onMutations(records: MutationRecord[]): void {
     if (record.type === "attributes") {
       const target = record.target as Element;
       if (leftStyle.has(target) && leftStyle.get(target) === target.getAttribute("style")) continue;
-      if (marked(target) || tracked.has(target as HTMLElement)) {
+      if (marked(target) || lineMarked(target) || tracked.has(target as HTMLElement) || lined.has(target as HTMLElement)) {
         dirty.add(target as HTMLElement);
         any = true;
       }
       continue;
     }
     if (record.type === "characterData") {
-      const owner = ownerOf(record.target);
-      if (owner) {
+      for (const owner of ownersOf(record.target)) {
         dirty.add(owner);
         any = true;
       }
       continue;
     }
-    const owner = ownerOf(record.target);
-    if (owner) {
+    for (const owner of ownersOf(record.target)) {
       dirty.add(owner);
       any = true;
     }
     for (const node of record.addedNodes) {
       if (!(node instanceof Element)) continue;
-      if (marked(node)) dirty.add(node as HTMLElement);
-      for (const inner of node.querySelectorAll<HTMLElement>(`[style*="${MARK}"]`)) dirty.add(inner);
+      if (marked(node) || lineMarked(node)) dirty.add(node as HTMLElement);
+      for (const inner of node.querySelectorAll<HTMLElement>(MARKED)) dirty.add(inner);
       any = true;
     }
     if (record.removedNodes.length) any = true;
@@ -219,7 +256,7 @@ let shapeCheck = false;
 const shapeScopes = new Set<Node>();
 
 function noteScope(node: Node): void {
-  if (tracked.size) shapeScopes.add(node);
+  if (tracked.size || lined.size) shapeScopes.add(node);
 }
 
 /** The block a change lays out anew: the nearest ancestor that is not
@@ -256,7 +293,7 @@ function markWaiting(): void {
 /** Characters can move within an element with no change to it (its box
  * resized, a font arrived): its shape is compared now and then. */
 function sweep(): void {
-  if (!tracked.size && !dirty.size) {
+  if (!tracked.size && !lined.size && !dirty.size) {
     if (sweepTimer && Date.now() - emptySince > 30_000) {
       clearInterval(sweepTimer);
       sweepTimer = null;
@@ -292,11 +329,16 @@ function run(): void {
       if (scopes && !scopes.some((scope) => scope.contains(element))) continue;
       if (shapeOf(element) !== state.shape) dirty.add(element);
     }
+    for (const [element, shape] of lined) {
+      if (dirty.has(element)) continue;
+      if (!element.isConnected) lined.delete(element);
+      else if ((!scopes || scopes.some((scope) => scope.contains(element))) && shapeOf(element) !== shape) dirty.add(element);
+    }
   }
   const work = [...dirty];
   dirty.clear();
   drawAll(work);
-  if (!tracked.size) emptySince = Date.now();
+  if (!tracked.size && !lined.size) emptySince = Date.now();
 }
 
 /** The element's fragments relative to its first, scale-free: what changes
@@ -453,7 +495,7 @@ export interface Glyph {
   readonly m: readonly [number, number, number, number, number, number];
   /** px per font unit. */
   readonly scale: number;
-  /** Extra width a synthesized bold adds to the band, px. */
+  /** How far a synthesized bold moves the glyph's edge out, px. */
   readonly bold: number;
   /** The colour the words are filled with here (null: no fill). */
   readonly fill?: string | null;
@@ -509,13 +551,6 @@ export const n2 = (value: number) => {
   const rounded = Math.round(value * 100) / 100;
   return Object.is(rounded, -0) ? "0" : String(rounded);
 };
-
-let segmenter: Intl.Segmenter | null = null;
-export function graphemes(text: string): { segment: string; index: number }[] {
-  segmenter ??= typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
-  if (!segmenter) return Array.from(text, (segment, index) => ({ segment, index }));
-  return Array.from(segmenter.segment(text), ({ segment, index }) => ({ segment, index }));
-}
 
 /** Scripts the browser shapes (joins, reorders, places marks): not placed
  * character by character. */
@@ -582,7 +617,7 @@ function untransformed<T>(elements: readonly HTMLElement[], measure: () => T): T
 /** Whether the element is drawn measured with its transforms lifted: one
  * under a 3-D turn. */
 function turnedIn3D(element: HTMLElement, memo: Map<Element, readonly number[] | null>): boolean {
-  return element.isConnected && marked(element) && linearChain(element, memo) === null;
+  return element.isConnected && (marked(element) || lineMarked(element)) && linearChain(element, memo) === null;
 }
 
 function drawCaught(element: HTMLElement): void {
@@ -601,7 +636,8 @@ function drawAll(elements: readonly HTMLElement[]): void {
   const memo = new Map<Element, readonly number[] | null>();
   const turned: HTMLElement[] = [];
   const flat: HTMLElement[] = [];
-  for (const element of elements) {
+  // A row's fill stands on its lines before its label's outline reads it.
+  for (const element of [...elements].sort((a, b) => Number(lineMarked(b)) - Number(lineMarked(a)))) {
     let inTurn = false;
     try {
       inTurn = turnedIn3D(element, memo);
@@ -742,6 +778,12 @@ function drawFlat(element: HTMLElement): void {
   if (wasFilled) element.style.removeProperty(OFFICE_TEXT_OUTLINE_FILLED);
   const wasHost = element.hasAttribute(FILL_HOST);
   if (wasHost) element.removeAttribute(FILL_HOST);
+  // Its gradient stands on its lines before the outline's picture reads it.
+  try {
+    fillLines(element);
+  } catch {
+    // Words this browser cannot measure keep the box's own gradient.
+  }
   let filled = false;
   try {
     filled = drawElement(element);
@@ -752,6 +794,90 @@ function drawFlat(element: HTMLElement): void {
     }
     if (filled || wasFilled) wrote(element);
   }
+}
+
+/** The element's own gradient run over each line of its words (`office-text-line-gradient`), one background layer a line. */
+function fillLines(element: HTMLElement): void {
+  const gradient = element.isConnected ? officeTextLineGradientOf(element.style.getPropertyValue(OFFICE_TEXT_LINE_GRADIENT)) : null;
+  const picture = element.isConnected && !gradient ? officeTextLinePictureOf(element.style.getPropertyValue(OFFICE_TEXT_LINE_PICTURE)) : null;
+  const stood = gradient || picture ? linesOf(element) : null;
+  const laid = picture && stood && !stood.pieces ? officeTextPictureLayers(picture, stood.lines) : null;
+  // The picture is the element's own background, a paint of its style.
+  const image = laid ? element.style.backgroundImage : "";
+  setLayers(element, LINE_PICTURED, PICTURE_LAYERS, laid && image ? [Array(laid.count).fill(image).join(","), laid.size, laid.position, laid.repeat] : null);
+  const layers = !gradient || !stood ? null
+    : stood.pieces ? officeTextGradientPieceLayers(gradient, stood.lines, stood.pieces) : officeTextGradientLayers(gradient, stood.lines);
+  if (layers || laid) lined.set(element, shapeOf(element));
+  else if (gradient || picture) lined.set(element, "");
+  else lined.delete(element);
+  setLayers(element, LINE_FILLED, LINE_LAYERS, layers ? [layers.image, layers.size, layers.position] : null);
+}
+
+/** An element's line layers, under the attribute that has the stylesheet draw them; null takes them away. */
+function setLayers(element: HTMLElement, attribute: string, names: readonly string[], values: readonly string[] | null): void {
+  if (!values && !element.hasAttribute(attribute)) return;
+  if (values && element.hasAttribute(attribute) && names.every((name, index) => element.style.getPropertyValue(name) === values[index])) return;
+  names.forEach((name, index) => {
+    if (values) element.style.setProperty(name, values[index]);
+    else element.style.removeProperty(name);
+  });
+  if (values) element.setAttribute(attribute, "");
+  else element.removeAttribute(attribute);
+  wrote(element);
+}
+
+/**
+ * The lines an element's words stand on, each with the box its gradient runs
+ * over, in the element's own px. A run's lines are its paragraph's: what stands
+ * beside it on the line counts; one broken across lines has its `pieces` too.
+ * Null for words the browser lays otherwise than in lines across (vertical
+ * text, a turn).
+ */
+function linesOf(element: HTMLElement): { lines: OfficeTextGradientLine[]; pieces?: OfficeTextGradientLine[] } | null {
+  const style = getComputedStyle(element);
+  const rects = element.getClientRects();
+  if (style.writingMode !== "horizontal-tb" || !rects.length) return null;
+  const L = linearChain(element, new Map());
+  if (!L || !isAxisAligned(L)) return null;
+  const toLocal = localPoint(element, style, L, rects);
+  if (!toLocal) return null;
+  const doc = element.ownerDocument;
+  const scope = style.display === "inline" ? blockOf(element) : element;
+  const stretches: OfficeTextStretch[] = [];
+  const walker = doc.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? "";
+    const parent = node.parentElement;
+    if (!text || !parent) continue;
+    const bullet = Boolean(parent.closest("[data-testid='presentation-paragraph-marker']"));
+    if (!bullet && parent.closest("[aria-hidden='true']")?.contains(element) === false) continue;
+    const own = getComputedStyle(parent);
+    const box = fontBox(own, doc);
+    const size = Number.parseFloat(own.fontSize);
+    if (!box || !(size > 0)) continue;
+    for (const match of text.matchAll(/\s+|\S+/g)) {
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      for (const rect of range.getClientRects()) {
+        // A tab drawn as a span of its own has a box of no width, and its size counts all the same.
+        if (!(rect.height > 0) || (!(rect.width > 0) && match[0].trim() !== "")) continue;
+        const [left, top] = toLocal(rect.left, rect.top);
+        const height = rect.height / L[3];
+        stretches.push({
+          left, right: left + rect.width / L[0], baseline: top + (height * box.baseline) / box.height, size,
+          ascentShare: box.baseline / box.height, ink: match[0].trim() !== "", ...(bullet ? { bullet } : {}),
+        });
+      }
+    }
+  }
+  const lines = officeTextGradientLines(stretches);
+  if (style.display !== "inline" || rects.length < 2) return { lines };
+  const pieces = Array.from(rects, (rect) => {
+    const [left, top] = toLocal(rect.left, rect.top);
+    return { left, top, width: rect.width / L[0], height: rect.height / L[3] };
+  });
+  return { lines, pieces };
 }
 
 /** Whether an element's linear map only scales it, up and across. */
@@ -857,7 +983,8 @@ export function placedGlyph(
   const scale = (sizePx * resolved.face.sizeAdjust) / path.unitsPerEm;
   const synthesizedItalic = italic && resolved.face.style === "normal" && !own.getPropertyValue("font-synthesis-style").includes("none");
   // Skia's synthetic bold widens each glyph by its size over 24 (at 9 px)
-  // to over 32 (at 36 px and up), half on each side.
+  // to over 32 (at 36 px and up), half on each side (measured on TeX Gyre
+  
   const ratio = sizePx <= 9 ? 1 / 24 : sizePx >= 36 ? 1 / 32 : 1 / 24 + ((sizePx - 9) / 27) * (1 / 32 - 1 / 24);
   const skew = synthesizedItalic ? SYNTHETIC_SKEW * scale : 0;
   let m: Glyph["m"];
@@ -884,7 +1011,7 @@ export function placedGlyph(
     id: `${resolved.glyph}@${url}`,
     m,
     scale,
-    bold: resolved.syntheticBold && !own.getPropertyValue("font-synthesis-weight").includes("none") ? sizePx * ratio : 0,
+    bold: resolved.syntheticBold && !own.getPropertyValue("font-synthesis-weight").includes("none") ? (sizePx * ratio) / 2 : 0,
   };
 }
 
@@ -1019,57 +1146,65 @@ function drawElement(element: HTMLElement): boolean {
     const weight = Number.parseInt(own.fontWeight, 10) || 400;
     const italic = own.fontStyle !== "normal";
     const sizePx = Number.parseFloat(own.fontSize);
-    const fontCss = `${own.fontStyle} ${own.fontWeight} ${own.fontSize} ${own.fontFamily}`;
     for (const { segment, index } of graphemes(text)) {
       if (!segment.trim()) continue;
-      const codePoint = segment.codePointAt(0)!;
       range.setStart(node, index);
       range.setEnd(node, index + segment.length);
       const charRects = range.getClientRects();
       if (!charRects.length) continue;
-      const place = characterPlace(charRects[0], own, box, L, axisAligned, toLocal, codePoint);
-      if (!place) continue;
-      const { left, baseline } = place;
-      const resolved = resolveFace(families, weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false, true);
-      if (resolved === "pending") {
-        waiting = true;
-        continue;
+      // Where the next of a character's drawn ones starts (ß in capitals is two).
+      let pen = 0;
+      for (const { text: drawnText, size } of drawnCharacters(segment, own)) {
+        const codePoint = drawnText.codePointAt(0)!;
+        const placedAt = characterPlace(charRects[0], own, box, L, axisAligned, toLocal, codePoint);
+        if (!placedAt) continue;
+        const place = pen ? { ...placedAt, left: placedAt.left + pen } : placedAt;
+        const { left, baseline } = place;
+        const drawnPx = sizePx * size;
+        const fontCss = `${own.fontStyle} ${own.fontWeight} ${size === 1 ? own.fontSize : `${n2(drawnPx)}px`} ${own.fontFamily}`;
+        const fallback = () => fallbacks.push({ text: drawnText, x: left, y: baseline, font: fontCss, fill: fillOf(parent, own) });
+        const resolved = resolveFace(families, weight, italic, codePoint === 0xa0 ? 0x20 : codePoint, true, false, true);
+        if (resolved === "pending") {
+          waiting = true;
+          continue;
+        }
+        if (typeof resolved === "string") {
+          // A face the overlay cannot read (a system or installed font): the
+          // SVG picture draws the character itself, in that font, stroked
+          // round (its contours as they stand).
+          fallback();
+          continue;
+        }
+        // A variable face (Google's Noto Sans SC, its default instance Thin)
+        // is outlined at the instance the page draws. Only one that varies
+        // along an axis the browser sets from something else is drawn by the
+        // picture itself -- an SVG image reads none of the page's web fonts,
+        // so that is a stand-in's outline, never one over these glyphs.
+        const wght = drawnWeight(resolved.face, resolved.metrics, weight);
+        if (wght === null) {
+          fallback();
+          continue;
+        }
+        const served = drawsServedFile(resolved);
+        if (served === "pending") {
+          waiting = true;
+          continue;
+        }
+        if (!served) installedDrawn = true;
+        const url = resolved.face.url!;
+        const path = glyphPath(url, resolved.glyph, wght);
+        if (path === "pending") {
+          waiting = true;
+          continue;
+        }
+        if (!path) {
+          fallback();
+          continue;
+        }
+        const glyph = placedGlyph(place, path, resolved, url, drawnPx, italic, own, box);
+        pen += path.advance * glyph.scale;
+        if (path.d) glyphs.push({ ...glyph, fill: fillOf(parent, own) });
       }
-      if (typeof resolved === "string") {
-        // A face the overlay cannot read (a system or installed font): the
-        // SVG picture draws the character itself, in that font, stroked
-        // round (its contours as they stand).
-        fallbacks.push({ text: segment, x: left, y: baseline, font: fontCss, fill: fillOf(parent, own) });
-        continue;
-      }
-      // A variable face (Google's Noto Sans SC, its default instance Thin)
-      // is outlined at the instance the page draws. Only one that varies
-      // along an axis the browser sets from something else is drawn by the
-      // picture itself -- an SVG image reads none of the page's web fonts,
-      // so that is a stand-in's outline, never one over these glyphs.
-      const wght = drawnWeight(resolved.face, resolved.metrics, weight);
-      if (wght === null) {
-        fallbacks.push({ text: segment, x: left, y: baseline, font: fontCss, fill: fillOf(parent, own) });
-        continue;
-      }
-      const served = drawsServedFile(resolved);
-      if (served === "pending") {
-        waiting = true;
-        continue;
-      }
-      if (!served) installedDrawn = true;
-      const url = resolved.face.url!;
-      const path = glyphPath(url, resolved.glyph, wght);
-      if (path === "pending") {
-        waiting = true;
-        continue;
-      }
-      if (!path) {
-        fallbacks.push({ text: segment, x: left, y: baseline, font: fontCss, fill: fillOf(parent, own) });
-        continue;
-      }
-      if (!path.d) continue;
-      glyphs.push({ ...placedGlyph(place, path, resolved, url, sizePx, italic, own, box), fill: fillOf(parent, own) });
     }
     if (unsupported) break;
   }
@@ -1201,11 +1336,24 @@ export function pictureOf(
   // definition: the picture's own document clones every <use>, which cost
   // more to lay out than the repeated path data does to read).
   let uses = "";
+  // A synthesized bold's edge stands out of the glyph's own, so its band is
+  // what is past the bold letter less half the outline: a stroke as wide as
+  
+  // 0.07 pt outline filled Monotype Corsiva's bold words with its blue).
+  let emboldened = "";
+  let inside = "";
   for (const glyph of glyphs) {
     const [a, b, c, d, e, f] = glyph.m;
     const unit = (widthPx + 2 * glyph.bold) / glyph.scale;
     const dash = stroke.dash ? ` stroke-dasharray="${stroke.dash.map((length) => p6(length * unit)).join(" ")}"` : "";
-    uses += `<path d="${glyph.path.d}" transform="matrix(${p6(a)} ${p6(b)} ${p6(c)} ${p6(d)} ${n2(e - x0)} ${n2(f - y0)})" stroke-width="${p6(unit)}"${dash}/>`;
+    const placed = `<path d="${glyph.path.d}" transform="matrix(${p6(a)} ${p6(b)} ${p6(c)} ${p6(d)} ${n2(e - x0)} ${n2(f - y0)})" stroke-width="`;
+    if (!glyph.bold) {
+      uses += `${placed}${p6(unit)}"${dash}/>`;
+      continue;
+    }
+    emboldened += `${placed}${p6(unit)}"${dash}/>`;
+    const inner = 2 * glyph.bold - widthPx;
+    inside += `${placed}${p6(Math.abs(inner) / glyph.scale)}" stroke="${inner > 0 ? "#000" : "#fff"}"/>`;
   }
   let texts = "";
   for (const fallback of fallbacks) {
@@ -1219,13 +1367,18 @@ export function pictureOf(
     // A gradient or pattern clipped to the words: its element's background,
     // laid where the element lays it, clipped to these outlines.
     const clipped = clips.map(() => "");
+    // A clip takes no stroke, so letters a synthesized bold widens are masked.
+    const widened = clips.map(() => false);
     for (const glyph of glyphs) {
       if (!glyph.fill || !glyph.path.d) continue;
       const [a, b, c, d, e, f] = glyph.m;
       const transform = `matrix(${p6(a)} ${p6(b)} ${p6(c)} ${p6(d)} ${n2(e - x0)} ${n2(f - y0)})`;
       const clip = clipOf(glyph.fill);
       if (clip !== null) {
-        if (clip < clipped.length) clipped[clip] += `<path d="${glyph.path.d}" transform="${transform}"/>`;
+        if (clip < clipped.length) {
+          clipped[clip] += `<path d="${glyph.path.d}" transform="${transform}"${glyph.bold ? ` stroke="#fff" stroke-width="${p6((2 * glyph.bold) / glyph.scale)}"` : ""}/>`;
+          if (glyph.bold) widened[clip] = true;
+        }
         continue;
       }
       const bold = glyph.bold ? ` stroke="${svgEscape(glyph.fill)}" stroke-width="${p6((2 * glyph.bold) / glyph.scale)}"` : "";
@@ -1247,7 +1400,9 @@ export function pictureOf(
         `<foreignObject x="${n2(box.x - x0)}" y="${n2(box.y - y0)}" width="${n2(box.width)}" height="${n2(box.height)}">` +
         `<div xmlns="http://www.w3.org/1999/xhtml" style="${svgEscape(`width:${n2(clip.width)}px;height:${n2(box.height)}px;margin-left:${n2(-box.offset)}px;${clip.background}`)}"/></foreignObject>`,
       ).join("");
-      fill += `<clipPath id="w${index}" clipPathUnits="userSpaceOnUse">${clipped[index]}</clipPath><g clip-path="url(#w${index})">${boxes}</g>`;
+      fill += widened[index]
+        ? `<mask id="w${index}" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}"><g fill="#fff">${clipped[index]}</g></mask><g mask="url(#w${index})">${boxes}</g>`
+        : `<clipPath id="w${index}" clipPathUnits="userSpaceOnUse">${clipped[index]}</clipPath><g clip-path="url(#w${index})">${boxes}</g>`;
     });
   }
   // A see-through outline (#rrggbbaa: Word's outline transparency) is the
@@ -1255,9 +1410,14 @@ export function pictureOf(
   // they do not darken, as Office strokes the words' outline as one path.
   const alpha = color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
   const opacity = alpha < 1 ? ` opacity="${p6(alpha)}"` : "";
+  const cut = emboldened
+    ? `<mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#fff"/><g fill="#000" stroke-linejoin="round">${inside}</g></mask>`
+    : "";
+  if (emboldened) uses += `<g mask="url(#b)">${emboldened}</g>`;
   const markup =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" overflow="visible">` +
     (fill ? `<g stroke-linejoin="round">${fill}</g>` : "") +
+    cut +
     `<g fill="none" stroke="${color.slice(0, 7)}" stroke-linejoin="${stroke.join}"` +
     `${stroke.join === "miter" ? ` stroke-miterlimit="${p6(stroke.miterLimit)}"` : ""} stroke-linecap="${stroke.dash ? stroke.cap : "round"}"${opacity}>${uses}${texts}</g></svg>`;
   return { markup, box: [x0, y0, width, height] };

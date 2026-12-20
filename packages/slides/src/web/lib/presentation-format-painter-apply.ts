@@ -26,20 +26,29 @@ import {
   FORMAT_PAINTER_BODY_STYLE_KEYS,
   FORMAT_PAINTER_SPACING_KEYS,
   SHAPE_FILL_LOOK_KEYS,
+  selectedRunStyles,
   tableWithPaintedLook,
   type FormatPainterBodySnapshot,
+  type FormatPainterRunRange,
   type FormatPainterSpacing,
+  type FormatPainterTextEffects,
   type FormatPaintPlan,
 } from "@mrnote/core/web/lib/presentation-format-painter.ts";
 import type { MasterTextStyleLevelKey, SlideMaster } from "@mrnote/core/web/lib/presentation-master.ts";
 import { applyRunFormat, normalizeRuns, runsFromText, textFromRuns, type RunStyle, type TextRun } from "@mrnote/core/web/lib/presentation-point-runs.ts";
-import { isPresentationOleObjectPreview, pictureBorderIsOpaque } from "@mrnote/core/web/lib/presentation-picture-effects.ts";
+import { isPresentationOleObjectPreview, pictureBorderIsOpaque, presentationPictureEffectsBlocker } from "@mrnote/core/web/lib/presentation-picture-effects.ts";
+import { PICTURE_STYLE_EXCLUSIVE_FIELDS } from "@mrnote/core/web/lib/presentation-picture-style-native.ts";
 import {
   presentationBlockWithFontColor,
   presentationBlockWithoutFlatTextFills,
   presentationBlockWithText3d,
+  presentationBlockWithTextPaintIn,
+  presentationTextPaintAt,
 } from "@mrnote/core/web/lib/presentation-run-text-paint.ts";
+import type { OfficeShapeShadow } from "@mrnote/core/web/lib/office-shape-paint.ts";
+import { officeTextPaintFlatFill } from "@mrnote/core/web/lib/office-text-paint.ts";
 import { shapeBlockWithPatch } from "@mrnote/core/web/lib/presentation-shape-buttons.ts";
+import { presentationBlockWithTextPaint } from "@mrnote/core/web/lib/presentation-wordart-buttons.ts";
 import { isPresentationConnectorShapeKind } from "@mrnote/core/web/lib/presentation-shapes.ts";
 import { DEFAULT_PRESENTATION_TEXT_INSETS } from "./presentation-text-insets";
 import { presentationBlockWithPaintedBindings } from "@mrnote/core/web/lib/presentation-theme-color-binding.ts";
@@ -47,6 +56,7 @@ import {
   flatRunsFromParagraphs,
   normalizeParagraphsWithRuns,
   ownsParagraphRichLayout,
+  type LiveTextSelection,
   type SlideParagraphWithRuns,
 } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
 
@@ -66,10 +76,14 @@ export function formatPaintRunStylePatch(plan: FormatPaintPlan): Partial<RunStyl
  */
 function withPaintedLevelOne(block: PresentationTextBlock, plan: FormatPaintPlan): PresentationTextBlock {
   const patch = plan.levelOnePatch;
-  if (!patch) return block;
+  const rows = (block as { paragraphs?: readonly { level?: number }[] }).paragraphs;
+  // No row stands on the first level: none leaves its format to it, and the save writes none there.
+  if (!patch || (rows?.length && rows.every((row) => (row.level ?? 0) > 0))) return block;
   const source = (block as { source?: unknown }).source;
   const record = source && typeof source === "object" ? (source as Record<string, unknown>) : {};
   const ladder = Array.isArray(record.nativeLevelStyles) ? [...(record.nativeLevelStyles as unknown[])] : [];
+  // A ladder says equal trailing levels once: the first painted apart, the rest stay what they were.
+  if (ladder.length === 1) ladder.push(ladder[0]);
   const first: Record<string, unknown> = { ...((ladder[0] && typeof ladder[0] === "object" ? ladder[0] : {}) as object) };
   for (const [key, value] of Object.entries(patch)) {
     if (value === null || value === undefined || value === false) delete first[key];
@@ -140,8 +154,114 @@ function runsInPaint(runs: readonly TextRun[], length: number, patch: Partial<Ru
     : painted?.map((run) => ({ ...run, style: { ...run.style, ...Object.fromEntries(off.map((flag) => [flag, false])) } }));
 }
 
+/** What a run's WordArt and text shadow are said in. */
+const TEXT_EFFECT_KEYS = [
+  "textPaint", "textShadow", "textShadowEffect", "textOutline", "textOutlineWidthPt", "textOutlineJoin", "textOutlineMiterLimit",
+  "textOutlineCap", "textOutlineDash",
+];
+
+/**
+ * `block` without the WordArt, the outline and the text shadow its words wear,
+ * on the box and on every run: what a painted format replaces whole
+ * (`plan.textEffects`; an outline the source has comes with its run's format).
+ */
+function withoutTextEffects(block: PresentationTextBlock, effects: NonNullable<FormatPaintPlan["textEffects"]>): PresentationTextBlock {
+  const shadowKeys = ["textShadow", "textShadowEffect"];
+  // What the source's selected words differ in (`undefined`) the target keeps.
+  const keys = TEXT_EFFECT_KEYS.filter((key) => (shadowKeys.includes(key) ? effects.shadow : effects.paint) !== undefined);
+  const bare = Object.fromEntries(
+    Object.entries(block).filter(([key]) => !((key === "textPaint" || shadowKeys.includes(key)) && keys.includes(key))),
+  );
+  return withoutTextShadow(bare as unknown as PresentationTextBlock, keys);
+}
+
+/** `block` in the WordArt and the text shadow of the source's words. */
+function withTextEffects(block: PresentationBlock, effects: NonNullable<FormatPaintPlan["textEffects"]>): PresentationBlock {
+  const worn = effects.paint ? presentationBlockWithTextPaint(block, effects.paint) : block;
+  if (!effects.shadow || Object.keys(effects.shadow).length === 0) return worn;
+  return { ...worn, style: { ...((worn as { style?: object }).style ?? {}), ...effects.shadow } } as PresentationBlock;
+}
+
+/**
+ * The WordArt and the text shadow the selected words of `block` wear, what
+ * they differ in left `undefined`: what a Format Painter armed on words
+ * carries with their font (PowerPoint copies the run's whole `a:rPr`, its
+ * gradient, outline and effects with it, truth c74paintfx2). A flat colour
+ * seen through is the colour's own and goes with it.
+ */
+export function selectedWordsTextEffects(
+  block: PresentationTextBlock, selection: LiveTextSelection, ranges: readonly FormatPainterRunRange[],
+): FormatPainterTextEffects {
+  const paint = presentationTextPaintAt(block as unknown as PresentationBlock, selection);
+  const box = (block as { style?: Record<string, unknown> }).style;
+  const shadows = ranges.flatMap(selectedRunStyles).map((style) => {
+    const worn = [style as Record<string, unknown> | undefined, box].find((from) => from?.textShadow === true || from?.textShadowEffect);
+    return {
+      ...(worn?.textShadow === true ? { textShadow: true as const } : {}),
+      ...(worn?.textShadowEffect ? { textShadowEffect: worn.textShadowEffect as OfficeShapeShadow } : {}),
+    };
+  });
+  const alike = shadows.length > 0 && shadows.every((shadow) => JSON.stringify(shadow) === JSON.stringify(shadows[0]));
+  return structuredClone({
+    paint: paint && officeTextPaintFlatFill(paint) ? null : paint,
+    shadow: alike ? shadows[0] : undefined,
+  });
+}
+
+/**
+ * `block` with the words a Format Painter lands on (`selection`, null: all of
+ * them) in the source words' WordArt and text shadow, taken off where the
+ * source wears none. `format` paints the rest of the character format: before
+ * a paint that then owns the glyphs' fill and line, after one taken away,
+ * whose words are left the painted colour.
+ */
+export function withSelectedWordsTextEffects(
+  block: PresentationTextBlock,
+  selection: LiveTextSelection,
+  effects: FormatPaintPlan["textEffects"],
+  format: (block: PresentationTextBlock) => PresentationTextBlock,
+): PresentationTextBlock {
+  if (!effects) return format(block);
+  const runPatch: Partial<RunStyle> = effects.shadow
+    ? { textShadow: effects.shadow.textShadow, textShadowEffect: effects.shadow.textShadowEffect }
+    : {};
+  const wear = (onto: PresentationTextBlock) =>
+    (presentationBlockWithTextPaintIn(
+      onto as unknown as PresentationBlock, selection,
+      (worn) => (effects.paint === undefined ? worn : effects.paint), runPatch,
+    ) ?? onto) as unknown as PresentationTextBlock;
+  return effects.paint ? wear(format(block)) : format(wear(block));
+}
+
+
+
+
+
+
+
+function withoutTextShadow(
+  block: PresentationTextBlock,
+  keys: readonly string[] = ["textShadow", "textShadowEffect"],
+): PresentationTextBlock {
+  const plain = <T,>(holder: T): T => {
+    const style = (holder as { style?: Record<string, unknown> }).style;
+    if (!style || !keys.some((key) => key in style)) return holder;
+    return { ...holder, style: Object.fromEntries(Object.entries(style).filter(([key]) => !keys.includes(key))) };
+  };
+  const next = plain(block) as PresentationTextBlock & { runs?: unknown[]; paragraphs?: unknown[] };
+  const runs = Array.isArray(next.runs) ? next.runs.map(plain) : undefined;
+  const rows = Array.isArray(next.paragraphs)
+    ? next.paragraphs.map((row) => {
+        const own = (row as { runs?: unknown[] }).runs;
+        return Array.isArray(own) ? { ...(row as object), runs: own.map(plain) } : row;
+      })
+    : undefined;
+  return { ...next, ...(runs ? { runs } : {}), ...(rows ? { paragraphs: rows } : {}) } as PresentationTextBlock;
+}
+
 /** The block text style and a uniform run style over the whole text. */
-function paintWholeText(textBlock: PresentationTextBlock, plan: FormatPaintPlan): PresentationTextBlock {
+function paintWholeText(block: PresentationTextBlock, plan: FormatPaintPlan): PresentationTextBlock {
+  const textBlock = plan.textEffects ? withoutTextEffects(block, plan.textEffects) : plan.levelOnePatch ? withoutTextShadow(block) : block;
   let merged: PresentationTextBlock = withPaintedLevelOne(textBlock, plan);
   if (plan.textPatch) {
     // A painted box's format is its first level's (P2), never a whole-object
@@ -162,13 +282,19 @@ function paintWholeText(textBlock: PresentationTextBlock, plan: FormatPaintPlan)
   }
   const patch = formatPaintRunStylePatch(plan);
   if (!patch) return merged;
+  // The box's first level states the format (`levelOnePatch`) for the rows on it alone. One on a deeper level left to
+  
+  // then Format Painter): its runs say the format themselves.
+  const { inheritedKeys: _left, colorFromList: _fromList, ...patchOnItsOwn } = patch;
+  void _left;
+  void _fromList;
   // Apply as a uniform whole-block run style, mirroring the editor's
   // no-sub-selection run-format path (covers flat + list paragraphs).
   const paragraphs = normalizeParagraphsWithRuns(merged.paragraphs);
   if (paragraphs && ownsParagraphRichLayout(paragraphs)) {
     const nextParagraphs = paragraphs.map((paragraph) => {
       const baseRuns = paragraph.runs?.length ? [...paragraph.runs] : runsFromText(paragraph.text);
-      const normalized = runsInPaint(baseRuns, paragraph.text.length, patch);
+      const normalized = runsInPaint(baseRuns, paragraph.text.length, (paragraph.level ?? 0) > 0 ? patchOnItsOwn : patch);
       const nextParagraph: SlideParagraphWithRuns = { ...paragraph };
       if (normalized) nextParagraph.runs = normalized;
       return nextParagraph;
@@ -185,7 +311,8 @@ function paintWholeText(textBlock: PresentationTextBlock, plan: FormatPaintPlan)
     return painted;
   }
   const baseRuns = normalizeRuns(merged.runs) ?? runsFromText(merged.text);
-  const normalized = runsInPaint(baseRuns, merged.text.length, patch);
+  const deeper = (merged.paragraphs ?? []).some((paragraph) => (paragraph.level ?? 0) > 0);
+  const normalized = runsInPaint(baseRuns, merged.text.length, deeper ? patchOnItsOwn : patch);
   const withRuns: PresentationTextBlock = {
     ...merged,
     text: normalized ? textFromRuns(normalized) : merged.text,
@@ -248,7 +375,14 @@ export function paintPresentationBlockFormat(block: PresentationBlock, plan: For
     const patch: Record<string, unknown> = { ...plan.imagePatch };
     // A line the file states in a form the page cannot stays the file's.
     if (pictureBorderIsOpaque(block)) for (const key of ["borderColor", "borderWidth", "borderStyle", "borderCompound", "borderJoin"]) delete patch[key];
+    // A picture whose effects stay the file's takes none.
+    if (presentationPictureEffectsBlocker(block)) delete patch.pictureEffects;
+    // The older shadow switch and corner radius do not stand beside a Picture Style, whose recipe draws its own, nor
+    
+    if (block.pictureStylePreset !== undefined) for (const key of PICTURE_STYLE_EXCLUSIVE_FIELDS) delete patch[key];
+    if (patch.pictureEffects !== undefined) delete patch.shadow;
     next = { ...next, ...patch } as PresentationBlock;
+    if (patch.pictureEffects !== undefined) Reflect.deleteProperty(next, "shadow");
     // A painted frame is the source's whole line: one line with round
     // corners where the source states no compound or join.
     if (patch.borderStyle !== undefined) {
@@ -281,6 +415,7 @@ export function paintPresentationBlockFormat(block: PresentationBlock, plan: For
       // Transparency (readings row 1052) is the colour's, copied with it.
       if (!runPatch.textPaint) next = presentationBlockWithoutFlatTextFills(next);
     }
+    if (plan.textEffects) next = withTextEffects(next, plan.textEffects);
   }
   if (plan.spacingPatch && (block.type === "text" || (block.type === "shape" && typeof block.text === "string"))) {
     next = withPaintedSpacing(next, plan.spacingPatch);
@@ -314,6 +449,13 @@ function withPaintedSpacing(block: PresentationBlock, spacing: FormatPainterSpac
       if (!paragraph || typeof paragraph !== "object") return paragraph;
       const row = { ...(paragraph as Record<string, unknown>) };
       for (const key of keys) delete row[key];
+      // Nor does a row keep the box's painted spacing off it: a row whose level gave none (`spacingFallbackBlocked`,
+      // as the import reads it or a List Level move leaves it, PPTX reading row 1444) draws the painted spacing too.
+      const kept = Array.isArray(row.spacingFallbackBlocked)
+        ? row.spacingFallbackBlocked.filter((key) => !(keys as readonly unknown[]).includes(key))
+        : [];
+      if (kept.length > 0) row.spacingFallbackBlocked = kept;
+      else delete row.spacingFallbackBlocked;
       if (exactly !== undefined) {
         delete row.lineSpacing;
         row.lineSpacingPoints = exactly;

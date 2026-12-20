@@ -19,21 +19,26 @@ import { useEffect, useRef, type ReactElement } from "react";
 
 import { normalizeOfficeTextWarp } from "../../lib/office-text-warp";
 import { attachOfficeTextWarp, type TextWarpShadow } from "../../lib/office-text-warp-render";
+import type { OfficeShapeGradient } from "../../lib/office-shape-paint";
 
 export function OfficeTextWarpMarker({
   warp,
   shadow,
-  noWrap,
   align,
+  frameRect,
+  fillGradient,
 }: {
   warp: unknown;
   shadow?: TextWarpShadow | null;
-  noWrap?: boolean;
   align?: "left" | "center" | "right" | "justify";
+  /** The words' gradient fill (their WordArt's `fillGradient`): one ramp over the bent words, as Docs hands it. */
+  fillGradient?: OfficeShapeGradient | null;
+  /** The text rectangle of the words' shape, as shares of its box (none: the whole box). */
+  frameRect?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | null;
 }): ReactElement | null {
   const ref = useRef<HTMLSpanElement | null>(null);
   const normalized = normalizeOfficeTextWarp(warp);
-  const key = JSON.stringify([normalized, shadow ?? null, noWrap === true, align ?? "center"]);
+  const key = JSON.stringify([normalized, shadow ?? null, align ?? "center", frameRect, fillGradient ?? null]);
   useEffect(() => {
     // The nearest ancestor that has a box (a `display: contents` wrapper —
     // a WordArt paint scope — is part of its parent's box, not one of its own).
@@ -43,17 +48,6 @@ export function OfficeTextWarpMarker({
     }
     const host = source?.parentElement;
     if (!normalized || !source || !host) return;
-    // PowerPoint bends the words across the whole text rectangle (the frame
-    // less its insets). Where the words' element is the frame (the editor's
-    // preview) it is the geometry; where it is a body shrink-wrapped to its
-    // lines inside a padded frame (the show, the thumbnails), the frame is:
-    // measured on the one-line body, an arch's letters ran off the top of
-    
-    const hostStyle = host.ownerDocument.defaultView?.getComputedStyle(host);
-    const hostInner = host.clientHeight -
-      (Number.parseFloat(hostStyle?.paddingTop ?? "") || 0) -
-      (Number.parseFloat(hostStyle?.paddingBottom ?? "") || 0);
-    const shrinkWrapped = hostInner > source.offsetHeight + 1;
     // A host that states no alignment bends the words as the page aligns
     // them: a text box's are left-aligned, and PowerPoint starts them at the
     // arch's left end. Read as centred, they sat on its crown.
@@ -71,12 +65,11 @@ export function OfficeTextWarpMarker({
     return attachOfficeTextWarp({
       source,
       host,
-      overSource: !shrinkWrapped,
+      frameRect: frameRect ?? { left: 0, top: 0, right: 1, bottom: 1 },
       hide: "opacity",
-      insetsFromPadding: true,
       warp: normalized,
       shadow: shadow ?? null,
-      noWrap: noWrap === true,
+      fillGradient: fillGradient ?? null,
       align: align ?? drawnAlign(),
     });
     // `key` stands for every input the surface is built from.

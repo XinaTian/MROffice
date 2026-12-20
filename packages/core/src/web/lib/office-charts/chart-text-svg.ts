@@ -49,6 +49,7 @@ function frameSvg(frame: ChartTextFrame): string {
       .map((run) => {
         // Character Spacing and capitals as the picture draws them (`chart-letter-spacing`).
         const spacing = run.look.letterSpacing ? ` letter-spacing="${run.look.letterSpacing}"` : "";
+        const lined = [run.look.underline !== undefined ? "underline" : "", run.look.strike !== undefined ? "line-through" : ""].filter(Boolean).join(" ");
         const words =
           run.look.caps === "small"
             ? chartTextSmallCapsPieces(run.text)
@@ -59,7 +60,7 @@ function frameSvg(frame: ChartTextFrame): string {
                 )
                 .join("")
             : escape(run.look.caps === "all" ? chartTextAllCaps(run.text) : run.text);
-        return `<tspan font-family="${escape(cssFontFamilyList(run.look.fontFamily))}" font-size="${run.look.fontSize}" font-weight="${escape(run.look.fontWeight)}" font-style="${escape(run.look.fontStyle)}" fill="${escape(fill ?? run.look.color)}"${spacing}>${words}</tspan>`;
+        return `<tspan font-family="${escape(cssFontFamilyList(run.look.fontFamily))}" font-size="${run.look.fontSize}" font-weight="${escape(run.look.fontWeight)}" font-style="${escape(run.look.fontStyle)}" fill="${escape(fill ?? run.look.color)}"${spacing}${lined ? ` text-decoration="${lined}"` : ""}>${words}</tspan>`;
       })
       .join("");
     return `<text x="0" y="${middle}" text-anchor="middle" dominant-baseline="central" xml:space="preserve"${stroke}>${spans}</text>`;

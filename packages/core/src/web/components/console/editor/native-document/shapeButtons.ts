@@ -124,7 +124,7 @@ export function startLiveDocumentShapeEditPoints(editor: Editor): boolean {
   if (!target || !editor.isEditable || !documentShapeEditPointsAvailable(target.attrs)) return false;
   window.dispatchEvent(
     new CustomEvent<DocumentShapeEditPointsDetail>(DOCUMENT_SHAPE_EDIT_POINTS_EVENT, {
-      detail: { position: target.pos },
+      detail: { position: target.pos, opener: editor.view.dom },
     }),
   );
   return true;

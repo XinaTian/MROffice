@@ -375,7 +375,9 @@ function PdfSplitSettingsPopover({
               type="text"
               className={`${officeDialogParts.field} ${styles.rangeField}`}
               value={customText}
-              placeholder="1"
+              // How a range is written is the empty box's own text, not a
+              // line under it.
+              placeholder="1,3,5-9"
               disabled={draft.range.mode !== "custom"}
               aria-label={t("pdf.splitPage.customPages")}
               data-testid="pdf-split-range-text"
@@ -385,7 +387,6 @@ function PdfSplitSettingsPopover({
             />
             <span className={styles.muted}>{t("pdf.splitPage.pageCount", { count: pageCount })}</span>
           </div>
-          <p className={officeDialogParts.hint}>{t("pdf.splitPage.rangeExample")}</p>
         </div>
         <label className={officeDialogParts.row}>
           <span className={officeDialogParts.label}>{t("pdf.splitPage.applyTo")}</span>

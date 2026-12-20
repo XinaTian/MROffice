@@ -28,6 +28,7 @@ import {
   type LineFitLine,
   type LineFitToken,
 } from "./powerpoint-line-fit";
+import { hangTrailingSpaces } from "./trailing-space-dom";
 
 /** Set on a column whose margin this module wrote. */
 export const POWERPOINT_LINE_FIT_ATTRIBUTE = "data-ppt-line-fit";
@@ -600,7 +601,9 @@ function releaseColumn(column: HTMLElement): void {
  * width change.
  */
 export function fitColumnsToPowerPointLines(columns: Iterable<HTMLElement>): number {
-  const plans = [...columns].map(planColumn);
+  const every = [...columns];
+  hangTrailingSpaces(every);
+  const plans = every.map(planColumn);
   const written: Extract<ColumnPlan, { kind: "fit" }>[] = [];
   for (const plan of plans) {
     if (plan.kind === "keep") continue;

@@ -43,6 +43,7 @@ import {
   textWarpFollowGlyphs,
   textWarpGroupSizes,
 } from "./office-text-warp";
+import { drawnCharacters } from "./office-text-outline/drawn-characters";
 import { officeGradientAngleForBox, type OfficeShapeGradient } from "./office-shape-paint";
 
 export type { OfficeTextWarp };
@@ -90,6 +91,11 @@ export interface TextWarpPaintInput {
    * glyph. The glyphs' own fill colour then only says where the words are.
    */
   readonly fillGradient?: OfficeShapeGradient | null;
+  /**
+   * PowerPoint's and Excel's fit (`TextWarpSurfaceOptions.frameRect`): the fill's ink edge to edge, the spaces that end
+   * a line left free, the outline past it at its own width.
+   */
+  readonly fillsBox?: boolean;
 }
 
 /**
@@ -164,18 +170,32 @@ export function textWarpLines(glyphs: readonly TextWarpGlyph[]): TextWarpGlyph[]
   return [...lines.entries()].sort((a, b) => a[0] - b[0]).map(([, line]) => line);
 }
 
+
+
+
+
+
+
+export function textWarpFollowBleed(preset: unknown, glyphs: readonly TextWarpGlyph[]): number {
+  if (textWarpDrawing(preset) !== "follow") return 0;
+  const lines = textWarpLines(glyphs).map((line) => Math.max(...line.map((glyph) => glyph.ascent + glyph.descent + glyph.strokeWidth)));
+  return Math.ceil(lines.reduce((sum, height) => sum + height, 0));
+}
+
 /**
  * Which part of a glyph a pass draws: all of it, its outline, its fill, or
  * its whole `silhouette` (outline and an opaque fill: where the glyph IS,
  * whatever it is painted with -- a gradient-filled glyph's own fill colour is
- * transparent, and a see-through one is faint).
+ * transparent, and a see-through one is faint); or, where the outline is drawn
+ * after the words are bent (`fillsBox`), its fill in its own colour alone
+ * (`paint`) and where that fill is (`ink`).
  */
-type GlyphPart = "all" | "stroke" | "fill" | "silhouette";
+type GlyphPart = "all" | "stroke" | "fill" | "silhouette" | "paint" | "ink";
 
 function drawGlyph(context: Canvas2D, glyph: TextWarpGlyph, x: number, y: number, part: GlyphPart = "all"): void {
   context.font = glyph.font;
   const stroke = () => {
-    if (part === "fill" || !glyph.stroke || !(glyph.strokeWidth > 0)) return;
+    if (part === "fill" || part === "paint" || part === "ink" || !glyph.stroke || !(glyph.strokeWidth > 0)) return;
     const line = glyph.strokeLine;
     context.lineJoin = line?.join ?? "round";
     context.miterLimit = line?.miterLimit ?? 10;
@@ -193,7 +213,7 @@ function drawGlyph(context: Canvas2D, glyph: TextWarpGlyph, x: number, y: number
   if (!glyph.strokeOver) stroke();
   if (part !== "stroke") {
     // A fill-only pass draws where the words ARE (it is painted afterwards).
-    context.fillStyle = part === "all" ? glyph.fill : "#000000";
+    context.fillStyle = part === "all" || part === "paint" ? glyph.fill : "#000000";
     // An outlined glyph is filled from its band's own outline where an
     // installed font would draw another one under it.
     const outlined = glyph.strokeOver && Boolean(glyph.stroke) && glyph.strokeWidth > 0;
@@ -250,6 +270,52 @@ function grow(points: [number, number][], by: number): [number, number][] {
   });
 }
 
+/** Where the furthest line that ends in spaces ends, left to right; -Infinity where none does. */
+function trailingSpaceEnd(glyphs: readonly TextWarpGlyph[]): number {
+  return Math.max(-Infinity, ...textWarpLines(glyphs).map((line) => {
+    const last = line.reduce((far, glyph) => (glyph.x > far.x ? glyph : far));
+    return last.text.trim() ? -Infinity : last.x + last.advance;
+  }));
+}
+
+/**
+ * The outline of words already bent, `width` device pixels wide whatever the words were stretched
+ * by, as PowerPoint draws it: what the words' own shape covers moved round a circle of half the
+ * width, less what it covers at every place on it (the half inside the letters), in one colour.
+ */
+function outlineOfBentWords(shape: HTMLCanvasElement, width: number, color: string, inside: boolean): HTMLCanvasElement | null {
+  const copy = () => {
+    const canvas = shape.ownerDocument.createElement("canvas");
+    canvas.width = shape.width;
+    canvas.height = shape.height;
+    return canvas;
+  };
+  const ring = copy();
+  const context = ring.getContext("2d");
+  if (!context) return null;
+  const radius = width / 2;
+  const steps = Math.min(48, Math.max(12, Math.ceil(radius * 8)));
+  const round = Array.from({ length: steps }, (_, at) => [Math.cos((at / steps) * 2 * Math.PI) * radius, Math.sin((at / steps) * 2 * Math.PI) * radius] as const);
+  for (const [x, y] of round) context.drawImage(shape, x, y);
+  context.globalCompositeOperation = "source-in";
+  context.fillStyle = color;
+  context.fillRect(0, 0, ring.width, ring.height);
+  if (!inside) return ring;
+  const core = copy();
+  const inner = core.getContext("2d");
+  if (!inner) return ring;
+  // (Laid on itself: the bent words are put together from strips whose seams are not quite opaque,
+  // and the steps below would multiply that into the letters' middle.)
+  for (let time = 0; time < 5; time += 1) inner.drawImage(shape, 0, 0);
+  const solid = copy();
+  solid.getContext("2d")?.drawImage(core, 0, 0);
+  inner.globalCompositeOperation = "destination-in";
+  for (const [x, y] of round) inner.drawImage(solid, x, y);
+  context.globalCompositeOperation = "destination-out";
+  context.drawImage(core, 0, 0);
+  return ring;
+}
+
 function paintEnvelope(
   context: Canvas2D,
   input: TextWarpPaintInput,
@@ -291,9 +357,12 @@ function paintEnvelope(
       // them: an outline pass and a fill pass must land on the same strips
       // (or the outline would sit beside its own fill), and words whose own
       // fill colour is transparent still have a place.
-      for (const glyph of group) drawGlyph(sourceContext, glyph, glyph.x, glyph.baseline, "silhouette");
+      for (const glyph of group) drawGlyph(sourceContext, glyph, glyph.x, glyph.baseline, input.fillsBox ? "ink" : "silhouette");
       const bounds = inkBounds(sourceContext, sourceWidth, sourceHeight);
       if (!bounds) return null;
+      
+      // "O saco de carvão " leaves its last space free at the box's right edge.
+      if (input.fillsBox) bounds[2] = Math.min(sourceWidth, Math.max(bounds[2], (trailingSpaceEnd(group) - minX) * resolutionX));
       sourceContext.save();
       sourceContext.setTransform(1, 0, 0, 1, 0, 0);
       sourceContext.clearRect(0, 0, sourceWidth, sourceHeight);
@@ -350,6 +419,27 @@ function paintEnvelope(
     ];
     const pointAt = (u: number, v: number) =>
       toCanvas(textWarpEnvelopePoint(top as TextWarpPath, bottom as TextWarpPath, u, v));
+    if (input.fillsBox) {
+      // Two straight edges one over the other (WordArt's Square): one stretch, no strips to join.
+      const corner = pointAt(0, 0);
+      const across = pointAt(1, 0);
+      const down = pointAt(0, 1);
+      const flat = [[0.25, 0], [0.5, 1], [0.75, 0], [0.8, 1], [1, 1]].every(([u, v]) => {
+        const [x, y] = pointAt(u, v);
+        return (
+          Math.abs(corner[0] + u * (across[0] - corner[0]) + v * (down[0] - corner[0]) - x) < 0.05 &&
+          Math.abs(corner[1] + u * (across[1] - corner[1]) + v * (down[1] - corner[1]) - y) < 0.05
+        );
+      });
+      const transform = flat ? triangleTransform([[left, inkTop], [right, inkTop], [left, inkBottom]], [corner, across, down]) : null;
+      if (transform) {
+        context.save();
+        context.setTransform(...transform);
+        context.drawImage(source, 0, 0);
+        context.restore();
+        return;
+      }
+    }
     for (let index = 0; index < strips; index += 1) {
       const u0 = index / strips;
       const u1 = (index + 1) / strips;
@@ -496,6 +586,26 @@ export function paintOfficeTextWarp(canvas: HTMLCanvasElement, input: TextWarpPa
     target.setTransform(1, 0, 0, 1, 0, 0);
     target.drawImage(filled, 0, 0);
     target.restore();
+  } else if (input.fillsBox && drawing !== "follow" && input.glyphs.some((glyph) => glyph.stroke && glyph.strokeWidth > 0)) {
+    // The words first, then their outline at its own width: drawn before they are bent it was
+    
+    const { stroke, strokeWidth, strokeOver } = input.glyphs.find((glyph) => glyph.stroke && glyph.strokeWidth > 0)!;
+    const shape = canvas.ownerDocument.createElement("canvas");
+    shape.width = layer.width;
+    shape.height = layer.height;
+    const shapeContext = shape.getContext("2d");
+    if (shapeContext) paintWords(shapeContext, "ink");
+    const outline = shapeContext ? outlineOfBentWords(shape, strokeWidth * input.scale, stroke!, strokeOver === true) : null;
+    const lay = () => {
+      if (!outline) return;
+      target.save();
+      target.setTransform(1, 0, 0, 1, 0, 0);
+      target.drawImage(outline, 0, 0);
+      target.restore();
+    };
+    if (!strokeOver) lay();
+    paintWords(target, "paint");
+    if (strokeOver) lay();
   } else {
     paintWords(target, "all");
   }
@@ -534,7 +644,11 @@ export function paintOfficeTextWarp(canvas: HTMLCanvasElement, input: TextWarpPa
   return true;
 }
 
+ 
+const JOINED_LETTERS = /[\u0600-\u08ff\u0900-\u0dff\ufb50-\ufdff\ufe70-\ufefc]/;
+
 function segments(text: string): string[] {
+  if (JOINED_LETTERS.test(text)) return text.match(/\s+|\S+/g) ?? [];
   const Segmenter = (Intl as unknown as { Segmenter?: new (locale?: string, options?: object) => { segment(input: string): Iterable<{ segment: string }> } }).Segmenter;
   if (Segmenter) return [...new Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((part) => part.segment);
   return Array.from(text);
@@ -554,7 +668,11 @@ function statedTextFill(element: HTMLElement, root: HTMLElement): string {
  * Every visible glyph under `root`, as laid out, in `root`'s own CSS pixels
  * (a host scaled by a CSS transform is measured in its untransformed space).
  */
-export function collectTextWarpGlyphs(root: HTMLElement): TextWarpGlyph[] {
+export function collectTextWarpGlyphs<Note extends object = object>(
+  root: HTMLElement,
+  /** What else to keep of the words' own element (null leaves its words out). */
+  note?: (style: CSSStyleDeclaration, parent: HTMLElement) => Note | null,
+): (TextWarpGlyph & Note)[] {
   const document = root.ownerDocument;
   const view = document.defaultView;
   const bounds = root.getBoundingClientRect();
@@ -562,7 +680,7 @@ export function collectTextWarpGlyphs(root: HTMLElement): TextWarpGlyph[] {
   if (!view || !(zoom > 0)) return [];
   const measure = document.createElement("canvas").getContext("2d");
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const glyphs: TextWarpGlyph[] = [];
+  const glyphs: (TextWarpGlyph & Note)[] = [];
   const lineTops: number[] = [];
   const range = document.createRange();
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
@@ -570,6 +688,8 @@ export function collectTextWarpGlyphs(root: HTMLElement): TextWarpGlyph[] {
     if (!parent) continue;
     const style = view.getComputedStyle(parent);
     if (style.display === "none") continue;
+    const noted = note ? note(style, parent) : ({} as Note);
+    if (!noted) continue;
     const fontSize = Number.parseFloat(style.fontSize) || 16;
     const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     let ascent = fontSize * 0.9;
@@ -620,12 +740,16 @@ export function collectTextWarpGlyphs(root: HTMLElement): TextWarpGlyph[] {
         lineTops.push(top);
       }
       const baseline = top + (height - (ascent + descent)) / 2 + ascent;
+      // All Caps and Small Caps are the run's style; the text keeps the letters typed.
+      const drawn = drawnCharacters(text, style);
+      const size = drawn[0]?.size ?? 1;
       glyphs.push({
-        text,
+        ...noted,
+        text: drawn.map((part) => part.text).join(""),
         x,
         baseline,
         advance: rect.width / zoom,
-        font,
+        font: size === 1 ? font : `${style.fontStyle} ${style.fontWeight} ${fontSize * size}px ${style.fontFamily}`,
         fill,
         stroke,
         strokeWidth,
@@ -655,6 +779,15 @@ export interface TextWarpSurfaceOptions {
    */
   readonly host: HTMLElement;
   readonly overSource?: boolean;
+  
+
+
+
+
+
+
+
+  readonly frameRect?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
   /**
    * How the source's own glyphs give way: `opacity` (the whole element; for a
    * label that is not edited in place) or `fill` (only the glyph fill, so a
@@ -691,7 +824,7 @@ export function paintTextWarpSurface(canvas: HTMLCanvasElement, options: TextWar
   const turned: [HTMLElement, string][] = [];
   if (!textWarpTurnedMeasureOff(options.host.ownerDocument)) {
     for (
-      let element: HTMLElement | null = options.overSource ? options.source : options.host;
+      let element: HTMLElement | null = options.overSource || options.frameRect ? options.source : options.host;
       element && element !== element.ownerDocument.body;
       element = element.parentElement
     ) {
@@ -772,20 +905,30 @@ function textWarpTurnedMeasureOff(doc: Document): boolean {
   return (doc.defaultView as (Window & { __docsTextWarpTurnedMeasureOff?: boolean }) | null)?.__docsTextWarpTurnedMeasureOff === true;
 }
 
+/** The box a shape's words are placed in: what `source` is positioned against. */
+const shapeBoxOf = (source: HTMLElement, host: HTMLElement): HTMLElement =>
+  (source.offsetParent as HTMLElement | null) ?? host;
+
 function paintTextWarpSurfaceUnturned(canvas: HTMLCanvasElement, options: TextWarpSurfaceOptions): boolean {
   const { source, host, warp } = options;
   const view = host.ownerDocument.defaultView;
   if (!view) return false;
-  const box = options.overSource ? source : host;
+  const box = options.frameRect ? shapeBoxOf(source, host) : options.overSource ? source : host;
   const width = box.offsetWidth;
   const height = box.offsetHeight;
   if (!(width > 0 && height > 0)) return false;
   const bounds = box.getBoundingClientRect();
   const zoom = bounds.width / width || 1;
   const shadow = options.shadow ?? null;
-  // Room past the box for a shadow that is offset or larger than the words.
-  const bleed = shadow ? textWarpShadowBleed(shadow, width, height) : 0;
-  if (options.overSource) {
+  const laid = collectTextWarpGlyphs(source);
+  // Room past the box for letters standing on its edge, and for a shadow that
+  // is offset or larger than the words.
+  const bent = textWarpDrawing(warp.preset) !== "follow";
+  const bleed =
+    textWarpFollowBleed(warp.preset, laid) +
+    (shadow ? textWarpShadowBleed(shadow, width, height) : 0) +
+    (options.frameRect && bent ? Math.ceil(Math.max(0, ...laid.map((glyph) => (glyph.stroke ? glyph.strokeWidth : 0))) / 2) + 1 : 0);
+  if (options.overSource || options.frameRect) {
     // Wherever the canvas's containing block is: measure where (0, 0)
     // lands and move by the difference.
     Object.assign(canvas.style, { left: "0px", top: "0px" });
@@ -804,7 +947,10 @@ function paintTextWarpSurfaceUnturned(canvas: HTMLCanvasElement, options: TextWa
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   let insets = options.insets ?? { left: 0, top: 0, right: 0, bottom: 0 };
-  if (options.insetsFromPadding) {
+  if (options.frameRect) {
+    const { left, top, right, bottom } = options.frameRect;
+    insets = { left: left * width, top: top * height, right: (1 - right) * width, bottom: (1 - bottom) * height };
+  } else if (options.insetsFromPadding) {
     // The geometry box's own padding: the source's when the words are
     // drawn over it, the host's when the host is the frame.
     const style = view.getComputedStyle(box);
@@ -818,12 +964,24 @@ function paintTextWarpSurfaceUnturned(canvas: HTMLCanvasElement, options: TextWa
     };
   }
   const sourceBounds = source.getBoundingClientRect();
-  const glyphs = collectTextWarpGlyphs(source).map((glyph) => ({
+  let glyphs = laid.map((glyph) => ({
     ...glyph,
     // Into the geometry box's coordinates.
     x: glyph.x + (sourceBounds.left - bounds.left) / zoom - insets.left,
     baseline: glyph.baseline + (sourceBounds.top - bounds.top) / zoom - insets.top,
   }));
+  // A line wider than the words' element overflows it at its end, whatever its alignment, where the narrower ones keep
+  
+  const lines = options.frameRect && (options.align === "center" || options.align === "right") ? textWarpLines(glyphs) : [];
+  if (lines.length > 1) {
+    const ends = lines.map((line) => [Math.min(...line.map((glyph) => glyph.x)), Math.max(...line.map((glyph) => glyph.x + glyph.advance))]);
+    const [from, to] = ends.reduce((widest, end) => (end[1] - end[0] > widest[1] - widest[0] ? end : widest));
+    if (to - from > source.clientWidth + 1) {
+      const rank = [...new Set(glyphs.map((glyph) => glyph.line))].sort((a, b) => a - b);
+      const moves = ends.map(([start, end]) => (options.align === "right" ? to - end : (from + to - start - end) / 2));
+      glyphs = glyphs.map((glyph) => ({ ...glyph, x: glyph.x + moves[rank.indexOf(glyph.line)] }));
+    }
+  }
   let boxWidth = width - insets.left - insets.right;
   if (options.noWrap && glyphs.length) {
     const lines = textWarpLines(glyphs);
@@ -842,6 +1000,7 @@ function paintTextWarpSurfaceUnturned(canvas: HTMLCanvasElement, options: TextWa
     align: options.align,
     shadow,
     fillGradient: options.fillGradient ?? null,
+    fillsBox: options.frameRect !== undefined,
   });
 }
 
@@ -888,6 +1047,7 @@ export function attachOfficeTextWarp(options: TextWarpSurfaceOptions): () => voi
   const resize = typeof view.ResizeObserver === "function" ? new view.ResizeObserver(schedule) : null;
   resize?.observe(host);
   resize?.observe(source);
+  if (options.frameRect) resize?.observe(shapeBoxOf(source, host));
   const mutation = typeof view.MutationObserver === "function" ? new view.MutationObserver(schedule) : null;
   // Text and child changes only: the source's own `style` is ours to write.
   mutation?.observe(source, { subtree: true, childList: true, characterData: true });

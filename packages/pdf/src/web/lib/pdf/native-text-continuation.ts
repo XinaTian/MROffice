@@ -205,6 +205,9 @@ type ContinuationIntent = {
   workingSessionId: string | null; workingRevision: number | null;
   pageRect: PageRelativeRect | null;
   typed: string;
+  /** Backspace or Delete pressed for a box pressed once (it opens selected
+   * as a block) before it had opened: the block's delete, made when it does. */
+  deleteBlock?: boolean;
   /** Home / End pressed before the box took the keyboard, ahead of `typed`. */
   caretMove: "start" | "end" | null;
   /** The caret's place in the line's words when it asked to open again (a
@@ -578,6 +581,11 @@ export function usePdfNativeTextContinuation({
         // typed just after the box was focused went in before them
         // (「…对齐2b01」 for 「b012」); this key then follows them as typed.
         const target = event.target;
+        if (intent.deleteBlock && !intent.typed && deliverTo(target instanceof Element ? target : null, "frame")) {
+          // (This key follows the delete: it is not the deleted block's.)
+          event.preventDefault();
+          return;
+        }
         if ((intent.typed || intent.caretMove) && !event.isComposing && target instanceof HTMLTextAreaElement &&
           target.getAttribute(INLINE_INPUT) === "true" && !target.readOnly &&
           (rootRef.current?.contains(target) ?? true)) {
@@ -611,8 +619,15 @@ export function usePdfNativeTextContinuation({
           stopTypeAhead(intent.typed ? "abandon" : undefined);
           return;
         }
-        if (event.key === "Backspace") {
+        if (event.key === "Backspace" || (event.key === "Delete" && !intent.typed)) {
           if (intent.typed) { intent.typed = intent.typed.slice(0, -1); event.preventDefault(); }
+          // A box pressed once is selected as a block, and the key deletes
+          // the block (WPS). Pressed before the box had opened -- a line that
+          // waits for room on the working copy opens seconds after its press
+          // -- the key went nowhere; the reader pressed the box again, which
+          
+          
+          else if (!intent.caret && !event.shiftKey && !event.repeat) { intent.deleteBlock = true; event.preventDefault(); }
           return;
         }
         // Home / End before any key typed for the line: the caret goes
@@ -636,6 +651,18 @@ export function usePdfNativeTextContinuation({
       // Safari delivered them 160 ms after the focus, its main thread busy
       
       const deliverTo = (active: Element | null, at: "frame" | "focus") => {
+        // The block's delete kept for it: the key again, to the box now open
+        // (it is the block's whether or not the box takes typing).
+        if (intent.deleteBlock && !intent.typed && active instanceof HTMLTextAreaElement &&
+          active.getAttribute(INLINE_INPUT) === "true" && (rootRef.current?.contains(active) ?? true)) {
+          intent.deleteBlock = false;
+          intent.caretMove = null;
+          intent.caretOffset = null;
+          stopTypeAhead();
+          markPdfTextLatency("open.typeahead-delivered", { at, keys: 0, deleteBlock: true });
+          active.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace", bubbles: true, cancelable: true }));
+          return true;
+        }
         if (!(active instanceof HTMLTextAreaElement) || active.getAttribute(INLINE_INPUT) !== "true" ||
           active.readOnly || !(rootRef.current?.contains(active) ?? true)) return false;
         // The caret where the line's words had it when it asked to be opened

@@ -40,10 +40,32 @@ function writeAll(all: Record<string, PdfPeerLetGoNotice>): void {
 
 export function keepPdfPeerLetGoNotice(pageId: string,
   notice: Readonly<{ words: string | null; retained: boolean }>, now = Date.now()): PdfPeerLetGoNotice {
+  // A notice still standing for the page (not closed yet) keeps its words:
+  // edits let go one after the other -- eight words typed into one line,
+  // each its own edit (rw0994) -- were each said over the one before, and
+  // the bar showed the last edit's words alone.
+  const all = pageId ? readAll() : {};
+  const standing = pageId ? readPdfPeerLetGoNotice(pageId, now) : null;
   const kept: PdfPeerLetGoNotice = Object.freeze({
-    words: notice.words?.trim() ? notice.words.slice(0, MAX_WORDS) : null, retained: notice.retained, at: now });
-  if (pageId) writeAll({ ...readAll(), [pageId]: kept });
+    words: joinPdfLetGoWords(standing?.words ?? null, notice.words?.trim() ? notice.words : null),
+    retained: notice.retained || standing?.retained === true, at: now });
+  if (pageId) writeAll({ ...all, [pageId]: kept });
   return kept;
+}
+
+/** The words of edits let go, each said once (a blank line between two
+ * edits' words): words a later edit holds whole (the same line typed
+ * further) are said as the later edit's; the oldest go first when they
+ * outgrow the bar. */
+export function joinPdfLetGoWords(standing: string | null, next: string | null): string | null {
+  const said = (standing ?? "").split("\n\n").filter((words) => words.trim());
+  const words = next?.trim() ? next.replace(/\n{2,}/g, "\n").slice(0, MAX_WORDS) : null;
+  if (words !== null && !said.some((earlier) => earlier.includes(words))) {
+    for (let index = said.length - 1; index >= 0; index -= 1) if (words.includes(said[index])) said.splice(index, 1);
+    said.push(words);
+  }
+  while (said.length > 1 && said.join("\n\n").length > MAX_WORDS) said.shift();
+  return said.length ? said.join("\n\n") : null;
 }
 
 export function readPdfPeerLetGoNotice(pageId: string, now = Date.now()): PdfPeerLetGoNotice | null {

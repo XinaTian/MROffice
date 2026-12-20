@@ -256,7 +256,10 @@ function copilotPlanEvaluator(
 const COPILOT_VALUES_TOKEN: WorksheetCalculationToken = { pageId: "copilot-plan", loadEpoch: 0, generation: 0, workbookRevision: 0, topologyRevision: 0, targetSheetId: null };
 
 /** The view a workbook's PivotTable reports are laid out in (labels, collapsed items). */
-type CopilotPivotView = { readonly labels: PivotOutputLabels; readonly collapsed: ReadonlySet<string> };
+type CopilotPivotView = { readonly labels: PivotOutputLabels; readonly collapsed: ReadonlySet<string>;
+  /** The page holds reading row 1430 (`pageCountsGdiDigits`): CELL("width")
+   * is answered from column widths read in the digit Windows GDI measured. */
+  readonly gdiDigits?: boolean };
 
 /** Every formula result of a planned workbook, from the server (null: it
  * cannot take it), with its PivotTables' reports laid over the cells the way
@@ -271,7 +274,7 @@ async function fetchSettledWorkbook(source: { sheets: readonly object[]; dateSys
   rules?: readonly CalculationRuleRequest[], request?: WorkbookAnswerRequest): Promise<Awaited<ReturnType<typeof requestSettledWorkbookResults>>> {
   const sheets = source.sheets as unknown as SheetModel[];
   const date1904 = excelDateSystemArg(source.dateSystem);
-  const inputs = sheets.map((candidate) => buildWorkbookSheetInput(candidate, { date1904 }));
+  const inputs = sheets.map((candidate) => buildWorkbookSheetInput(candidate, { date1904, gdiDigits: view.gdiDigits === true }));
   const host = new BackgroundCalculationHost();
   const prepared = host.reset(COPILOT_VALUES_TOKEN, sheets.map((candidate, index) => ({ sheet: candidate, input: inputs[index],
     rawSemanticsKey: calculationRawSemanticsKey(candidate), resolverContext: { options: inputs[index].options, serialized: backgroundInputContexts.get(inputs[index]) ?? {} } })),

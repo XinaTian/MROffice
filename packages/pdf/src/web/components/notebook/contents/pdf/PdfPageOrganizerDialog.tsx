@@ -35,6 +35,7 @@ import { FileOutput } from "lucide-react";
 
 import { OfficeDialogShell } from "@mrnote/core/web/components/office-ribbon/OfficeDialogShell.tsx";
 import { officeContextMenuIcon } from "@mrnote/core/web/components/office-ribbon/officeContextMenuIcons.tsx";
+import { ContinuousZoomDial } from "@mrnote/core/web/components/ui/ContinuousZoomDial.tsx";
 import { PointerContextMenu, type PointerContextMenuEntry } from "@mrnote/core/web/components/ui/PointerContextMenu.tsx";
 import { OfficeTouchMultiSelectBar } from "@mrnote/core/web/components/office-ribbon/OfficeTouchMultiSelectBar.tsx";
 import { latestPointerIsTouchLike } from "@mrnote/core/web/lib/pointer-capability.ts";
@@ -55,6 +56,30 @@ import {
   type PdfPageSelectionPreset,
 } from "../../../../lib/pdf/page-organizer";
 import type { PdfRotation } from "@mrnote/core/web/lib/pdf/page-ops.ts";
+
+/** The grid's card width in px: what the size slider reads and writes. */
+const ORGANIZER_CARD_MIN = 96;
+const ORGANIZER_CARD_MAX = 320;
+const ORGANIZER_CARD_DEFAULT = 144;
+const ORGANIZER_CARD_STEP = 8;
+
+function clampOrganizerCard(value: number): number {
+  if (!Number.isFinite(value)) return ORGANIZER_CARD_DEFAULT;
+  return Math.min(ORGANIZER_CARD_MAX, Math.max(ORGANIZER_CARD_MIN, Math.round(value)));
+}
+function organizerCardPosition(value: number, min: number, max: number): number {
+  return max > min ? (clampOrganizerCard(value) - min) / (max - min) : 0;
+}
+function organizerCardFromPosition(position: number, min: number, max: number): number {
+  return clampOrganizerCard(min + Math.min(1, Math.max(0, position)) * (max - min));
+}
+/** The size as a percentage of the default card, the reading on the thumb. */
+function organizerCardPercent(value: number): number {
+  return Math.round((value / ORGANIZER_CARD_DEFAULT) * 100);
+}
+function organizerCardReading(value: number): string {
+  return `${organizerCardPercent(value)}%`;
+}
 
 export interface PdfPageOrganizerPage {
   page: number;
@@ -497,10 +522,6 @@ function PdfPageOrganizerSurface({
     () => selectedInOrder(draft.order, selected),
     [draft.order, selected],
   );
-  const dragHint = t("pdf.organizer.dragHint", {
-    key: typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent)
-      ? "Command" : "Ctrl",
-  });
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
   useEffect(() => {
@@ -519,7 +540,7 @@ function PdfPageOrganizerSurface({
     });
     if (steps.length > 0) onApply(steps);
   };
-  const [cardSize, setCardSize] = useState(144);
+  const [cardSize, setCardSize] = useState(ORGANIZER_CARD_DEFAULT);
   const operations = useMemo(
     () =>
       buildPdfPageOrganizerOperations({
@@ -1264,21 +1285,9 @@ function PdfPageOrganizerSurface({
           align-items: center;
           display: grid;
           gap: 12px;
-          /* The hint stays centred while the row has room; when the page
-             view is narrowed (a pane open beside it) the count and the size
-             keep their own width and the hint gives way, ending in an
-             ellipsis, never drawn over them. */
-          grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+          grid-template-columns: minmax(0, 1fr);
+          justify-items: end;
           padding: 10px 18px 2px;
-        }
-        .pdf-page-organizer__hint {
-          color: var(--office-dialog-muted, #6b7280);
-          font-size: 12.5px;
-          min-width: 0;
-          overflow: hidden;
-          text-align: center;
-          text-overflow: ellipsis;
-          white-space: nowrap;
         }
         .pdf-page-organizer__hint-tools {
           align-items: center;
@@ -1291,7 +1300,11 @@ function PdfPageOrganizerSurface({
           white-space: nowrap;
         }
         .pdf-page-organizer__hint-tools .pdf-page-organizer__size {
-          width: 112px;
+          /* the product's zoom slider at the height it has on a status bar */
+          --continuous-zoom-width: 168px;
+          --continuous-zoom-height: 26px;
+          display: inline-flex;
+          flex: 0 0 auto;
         }
         [data-live] .pdf-page-organizer__grid {
           gap: 22px 26px;
@@ -1344,8 +1357,7 @@ function PdfPageOrganizerSurface({
           color: var(--office-dialog-accent, #0f766e);
         }
         @media (max-width: 700px) {
-          .pdf-page-organizer__hint-bar { grid-template-columns: minmax(0, 1fr); }
-          .pdf-page-organizer__hint-bar > span:first-child { display: none; }
+          .pdf-page-organizer__hint-bar { justify-items: center; }
           .pdf-page-organizer__hint-tools { justify-content: center; }
         }
       `}</style>
@@ -1353,12 +1365,9 @@ function PdfPageOrganizerSurface({
         // WPS's page view: no second row of the ribbon's commands (rotate,
         // delete, extract and 页面选择 are the Page tab's; cut, copy, paste,
         // a blank page and rotate are each page's own menu; moving is a
-        // drag), only how to pick and move pages, the count and the size.
+        // drag), only the count and the size -- no sentence on how to
+        
         <div className="pdf-page-organizer__hint-bar" data-testid="pdf-page-organizer-hint-bar">
-          <span aria-hidden />
-          <span className="pdf-page-organizer__hint" title={dragHint}>
-            {dragHint}
-          </span>
           <span className="pdf-page-organizer__hint-tools">
           {touchMultiSelect.active ? (
             <OfficeTouchMultiSelectBar
@@ -1377,17 +1386,35 @@ function PdfPageOrganizerSurface({
               total: draft.order.length,
             })}
           </span>
-          <input
-            type="range"
-            min={96}
-            max={320}
-            step={8}
-            value={cardSize}
-            aria-label={t("pdf.organizer.thumbnailSize")}
+          <span
             className="pdf-page-organizer__size"
             data-testid="pdf-page-organizer-thumbnail-size"
-            onChange={(event) => setCardSize(Number(event.target.value))}
-          />
+            data-value={cardSize}
+          >
+            <ContinuousZoomDial
+              value={cardSize}
+              min={ORGANIZER_CARD_MIN}
+              max={ORGANIZER_CARD_MAX}
+              defaultValue={ORGANIZER_CARD_DEFAULT}
+              valueToPosition={organizerCardPosition}
+              positionToValue={organizerCardFromPosition}
+              formatter={organizerCardReading}
+              ariaValueText={organizerCardReading}
+              ariaValueNow={organizerCardPercent}
+              label={t("pdf.organizer.thumbnailSize")}
+              resetLabel={t("pdf.crop.reset")}
+              resetDisabled={cardSize === ORGANIZER_CARD_DEFAULT}
+              testIdPrefix="pdf-page-organizer-thumbnail-size"
+              menuSide="bottom"
+              menuAlign="end"
+              onPreview={setCardSize}
+              onChange={setCardSize}
+              onCommit={setCardSize}
+              keyboardPositionStep={
+                ORGANIZER_CARD_STEP / (ORGANIZER_CARD_MAX - ORGANIZER_CARD_MIN)
+              }
+            />
+          </span>
           </span>
         </div>
       ) : (

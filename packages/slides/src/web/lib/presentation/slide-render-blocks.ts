@@ -55,11 +55,12 @@ export function presentationSlideRenderBlocks(
     { reordered: presentationSlideReordersNativeObjects(slide) },
   );
   // A member wearing its group's gradient, picture or pattern draws its part
-  // of it, over the union of its group's members (`presentation-group-fill`).
+  // of it, over the union of its group's members (`presentation-group-fill`),
+  // and a shape that takes the background's fill the part behind it.
   if (!ordered.some(({ block }) => (block as { fillFromGroup?: unknown }).fillFromGroup === true)) return ordered;
   const drawn = ordered.map(({ block }) => block as unknown as Record<string, unknown>);
   return ordered.map((entry) => ({
     ...entry,
-    block: presentationBlockWithGroupPaint(entry.block as unknown as Record<string, unknown>, drawn) as unknown as PresentationBlock,
+    block: presentationBlockWithGroupPaint(entry.block as unknown as Record<string, unknown>, drawn, { slide, masters }) as unknown as PresentationBlock,
   }));
 }

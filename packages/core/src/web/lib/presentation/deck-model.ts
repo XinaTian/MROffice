@@ -932,7 +932,7 @@ export function normalizePresentationBlock(
     const customPathCombinationValid =
       kind === "custom-geometry"
         ? normalizedCustomPath !== null &&
-          presentationCustomGeometryPathAdmitted(normalizedCustomPath)
+          presentationCustomGeometryPathAdmitted(normalizedCustomPath, record.openPathFilled === true)
         : kind === "ink"
           ? !hasCustomPath ||
             (normalizedCustomPath !== null &&

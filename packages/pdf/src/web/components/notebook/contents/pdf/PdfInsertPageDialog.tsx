@@ -324,7 +324,7 @@ export default function PdfInsertPageDialog({
           <span>{t("pdf.insertPage.insertingStatus")}</span>
         </div>
         <div
-          className={`${parts.group} flex items-start gap-2 leading-relaxed`}
+          className={`${parts.message} flex items-start gap-2 leading-relaxed`}
           style={effectiveError ? undefined : { display: "none" }}
           role="alert"
           hidden={!effectiveError}

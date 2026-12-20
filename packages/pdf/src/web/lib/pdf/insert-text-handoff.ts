@@ -34,6 +34,35 @@ export function insertTextHandoffAnchor(fieldValue: string, written: string): nu
   return at >= 0 ? at : null;
 }
 
+/** How many runs of each text stand somewhere (texts without their blanks). */
+export function insertTextRunCounts(texts: Iterable<string>): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const text of texts) {
+    const bare = text.replace(/\s+/g, "");
+    if (bare) counts.set(bare, (counts.get(bare) ?? 0) + 1);
+  }
+  return counts;
+}
+
+
+
+
+
+
+
+
+
+
+export function insertTextRunRank(runText: string, written: string,
+  standing?: ReadonlyMap<string, number> | null, shown?: ReadonlyMap<string, number> | null): 0 | 1 | 2 | 3 {
+  const run = runText.replace(/\s+/g, "");
+  const wanted = written.replace(/\s+/g, "");
+  if (!wanted || !run.includes(wanted)) return 0;
+  const before = standing?.get(run) ?? 0;
+  if (before > 0 && (shown?.get(run) ?? 1) <= before) return 0;
+  return run === wanted ? 3 : run.startsWith(wanted) ? 2 : 1;
+}
+
 /**
  * The edit that puts `typed` (the stand-in's text, which began as `written`)
  * in place of `written` in the editor, touching nothing else of the line.

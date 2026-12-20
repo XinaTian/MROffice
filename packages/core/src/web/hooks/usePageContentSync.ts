@@ -950,6 +950,11 @@ function useLegacyPageContentSync({
     pendingTextEditsRef.current = [];
     if (coeditTraceOn()) coeditTrace("session", { epoch: migratedEpoch ?? null });
     const session = createCollabSession({ docId: pageId, pageJsonCausalModel: true,
+      // A room not reached at startup is asked for again quietly only while
+      // this window is edited and saved without it: its durable checkpoint
+      // adopted, and no edit held for the room's replay (a held replay is let
+      // go by the room's failure alone, so that one fails at once as before).
+      quietStartupRetry: () => Boolean(durablePageRef.current?.page_causal_checkpoint) && !replayHeldRef.current,
       ...(migratedEpoch ? { pageJsonCausalEpoch: migratedEpoch } : {}),
       ...(textModel ? { pageJsonTextModel: true } : {}) });
     sessionRef.current = session;

@@ -148,6 +148,8 @@ export interface SmartArtLayoutDefinitionFields {
 
 export interface SmartArtNativeConvertRequest extends SmartArtLayoutDefinitionFields {
   layoutIdentity: string;
+  /** The shapes are drawn, never kept (`ConvertNativeSmartArtInput.displayOnly`). */
+  displayOnly?: boolean;
   outline: NativeSmartArtOutlineItem[];
   frameEmu: NativeSmartArtFrame;
   smartArtStyle?: unknown;

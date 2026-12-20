@@ -140,6 +140,9 @@ export interface PdfPageWindowTextEditSessionModel {
   nativeParagraphBlockOffers: readonly PdfNativeParagraphBlockOffer[];
   selectWholeNativeTextParagraph: () => void;
   retainNativeListTextDraft: (text: string) => void;
+  /** Words typed into the line's editor while its commit ran (the editor's onTypedDuringCommit). */
+  keepWordsTypedDuringNativeCommit?: (typed: Readonly<{ committedText: string; value: string; selectionStart: number;
+    selectionEnd: number; left: boolean; pageNumber: number; filePage: number; at: Readonly<{ x: number; y: number }> }>) => void;
   exitReaderContentEditMode: () => void;
   requestReaderHandTool: () => void;
   requestReaderInsertText: () => void;
@@ -243,6 +246,7 @@ export function PdfPageWindowTextEditSession({ session }: { session: PdfPageWind
     nativeParagraphBlockOffers,
     selectWholeNativeTextParagraph,
     retainNativeListTextDraft,
+    keepWordsTypedDuringNativeCommit,
     exitReaderContentEditMode,
     requestReaderHandTool,
     requestReaderInsertText,
@@ -473,6 +477,7 @@ export function PdfPageWindowTextEditSession({ session }: { session: PdfPageWind
       preparationFailed={nativeListTextPreparationFailed}
       initialDraftText={spelling && initialDraftText === spelling.source ? spelling.reader : initialDraftText}
       onRetainUnsavedDraft={retainAsCommitted}
+      onTypedDuringCommit={keepWordsTypedDuringNativeCommit}
       onDetachFinish={detachAsCommitted}
       // A box no one run's proof states (rows of their own, or one line the
       // page draws as several shows): its formats go on each run in the

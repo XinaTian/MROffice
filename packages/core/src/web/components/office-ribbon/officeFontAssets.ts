@@ -88,8 +88,12 @@ function publishFontAssetStatus(doc: Document): void {
 }
 
 // A real network recovery is a new opportunity; a render is not a retry loop.
-if (typeof window !== "undefined")
-  window.addEventListener("online", () => {
+// (Read off globalThis: a build folds `typeof window` in a worker's chunk too,
+// and this module is in the page-causal-derive worker's graph --
+
+const pageWindow = (globalThis as { window?: Window }).window;
+if (pageWindow)
+  pageWindow.addEventListener("online", () => {
     for (const [key, entry] of registrations) {
       const doc = entry.doc.deref();
       if (entry.status !== "missing" || !doc) continue;

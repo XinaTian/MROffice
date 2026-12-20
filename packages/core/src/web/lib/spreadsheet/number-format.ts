@@ -584,6 +584,67 @@ function pickSection(value: number, sections: string[]): SectionPick {
   return { section: pos, autoMinus: true, signed: value };
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function pickNumberSection(value: number, sections: string[]): SectionPick {
+  const last = sections[sections.length - 1];
+  if (sections.length === 0 || sections.length >= 4 || last === undefined || !isTextPlaceholderSection(last)) {
+    return pickSection(value, sections);
+  }
+  const numeric = sections.slice(0, -1);
+  const only = numeric[0];
+  if (only === undefined) return { section: "General", autoMinus: value < 0, signed: value };
+  if (numeric.length === 1) {
+    const cond = extractCondition(only);
+    if (cond !== null && !conditionMatches(cond, value)) {
+      return { section: only, autoMinus: false, signed: value, unmatched: true };
+    }
+  }
+  return pickSection(value, numeric);
+}
+
+
+
+
+
+
+
+
+
+export function numberFormatHasNoSectionFor(value: number, format: string): boolean {
+  if (!Number.isFinite(value)) return false;
+  const f = (format || "").trim();
+  if (!f || f.toLowerCase() === "general") return false;
+  return pickNumberSection(value, splitSections(format)).unmatched === true;
+}
+
+
+
+
+
+
+
+
+
+export function numberFormatTextSectionOutOfPlace(format: string): boolean {
+  if (typeof format !== "string" || !format.includes("@")) return false;
+  const sections = splitSections(format);
+  if (sections.length < 2 || sections.length >= 4) return false;
+  return sections.slice(0, -1).some((section) => isTextPlaceholderSection(section));
+}
+
 /**
  * The characters a number's decimal point and thousands separator are DRAWN
  * with. A format code always spells them "." and "," (the file's and the
@@ -683,7 +744,7 @@ export function numberFormatColor(value: number, format: string): string | null 
   if (!format || !Number.isFinite(value)) return null;
   const sections = splitSections(format);
   if (sections.length === 0) return null;
-  return sectionColor(pickSection(value, sections).section);
+  return sectionColor(pickNumberSection(value, sections).section);
 }
 
 /** Render `abs` (already non-negative) through a numeric section's tokens. */
@@ -2123,7 +2184,7 @@ export function numberFormatDateTimeOutOfRange(
   if (!f || f.toLowerCase() === "general") return false;
   const sections = splitSections(raw);
   if (sections.length > 0 && isAccountingSection((sections[0] ?? "").trim())) return false;
-  const { section, autoMinus } = pickSection(value, sections);
+  const { section, autoMinus } = pickNumberSection(value, sections);
   const sec = section.trim();
   if (sec === "" || sec.toLowerCase() === "general" || isTextPlaceholderSection(sec)) return false;
   if (chineseNumeralKind(sec)) return false;
@@ -2190,6 +2251,9 @@ function renderNumberFormat(
   const raw = format || "";
   const f = raw.trim();
   if (!f || f.toLowerCase() === "general") return drawnGeneralNumber(value);
+  // A code with an @ in a section before the text's place is none Excel reads:
+  
+  if (numberFormatTextSectionOutOfPlace(raw)) return drawnGeneralNumber(value);
 
   const sections = splitSections(raw);
 
@@ -2208,7 +2272,7 @@ function renderNumberFormat(
     return renderAccountingFormat(value, f);
   }
 
-  const { section, autoMinus, unmatched } = pickSection(value, sections);
+  const { section, autoMinus, unmatched } = pickNumberSection(value, sections);
   if (unmatched) return DATE_TIME_OUT_OF_RANGE_DISPLAY;
   const sec = section.trim();
   // The value's own section is an accounting one among sections that are not.
@@ -2274,7 +2338,7 @@ function renderNumberFormat(
 
   // A section that only states a colour or a condition is General, and one
   // that says General among its literals writes the value there (Windows
-  // Excel, xlsx-rounds probe n39-emptysection pf1: 5 under [Red] is "5", -5
+  
   // under 0;[Red] is "5" -- a negative section states its own sign -- and -5
   // under General;[Red]-General is "-5", where the word itself was printed).
   const general = sectionWritingGeneral(section);
@@ -2352,8 +2416,11 @@ export function textSectionReserves(format: string | undefined | null): { before
     current += ch;
   }
   sections.push(current);
-  const text = sections.length >= 4 ? sections[3] : sections.find((section) => section.replace(/"[^"]*"|\\./g, "").includes("@"));
-  if (text === undefined) return undefined;
+  // The text's own section, as applyTextFormat reads it: an `@` section that
+  // is not the last of up to three shapes nothing (`_(@_);0.0` shows text as
+  
+  const text = textSectionAmong(sections);
+  if (text === null) return undefined;
   let before = "";
   let after = "";
   let seen = false;
@@ -2476,16 +2543,26 @@ export function applyTextFormatUnpadded(text: string, format: string): string {
   return applyTextFormatPadded(text, format, "");
 }
 
+
+
+
+
+
+
+
+
+function textSectionAmong(sections: readonly string[]): string | null {
+  if (sections.length >= 4) return sections[3] ?? null;
+  const last = sections[sections.length - 1];
+  return last !== undefined && isTextPlaceholderSection(last) ? last : null;
+}
+
 function applyTextFormatPadded(text: string, format: string, pad: string): string {
   const f = (format || "").trim();
   if (!f || f.toLowerCase() === "general") return text;
   const sections = splitSections(f);
-  const textSection =
-    sections.length >= 4
-      ? sections[3]
-      : sections.length === 1 && isTextPlaceholderSection(sections[0])
-        ? sections[0]
-        : null;
+  if (numberFormatTextSectionOutOfPlace(f)) return text;
+  const textSection = textSectionAmong(sections);
   if (textSection === null) return text;
   return renderTextSection(text, textSection.trim(), pad);
 }
@@ -2500,12 +2577,7 @@ function applyTextFormatPadded(text: string, format: string, pad: string): strin
 export function numberFormatRewritesText(format: unknown): boolean {
   if (typeof format !== "string" || !format.includes("@")) return false;
   const sections = splitSections(format.trim());
-  const textSection =
-    sections.length >= 4
-      ? sections[3]
-      : sections.length === 1 && isTextPlaceholderSection(sections[0])
-        ? sections[0]
-        : null;
+  const textSection = textSectionAmong(sections);
   return textSection !== null && textSection !== undefined && textSection.trim() !== "@";
 }
 
@@ -2815,15 +2887,15 @@ function sectionShownRounder(section: string): ((value: number) => number) | nul
   return (value) => Number(((roundShown((value * up) / down, decimals) * down) / up).toPrecision(15));
 }
 
-/**
- * Set precision as displayed (Excel: File > Options > Advanced; xlsx
- * calcPr@fullPrecision="0"): the number a cell keeps is the one its format
- * shows -- its decimal places, a percent's two more, a thousands scaling
- * comma's three fewer, a scientific mantissa's digits. Null where the format
- * shows the number as it is (General, a date or time, a fraction, text).
- * xlsx-rounds formula truth R172-X05: 19225824182.69/1000000 under #,##0 is
- * kept as 19226.
- */
+
+
+
+
+
+
+
+
+
 export function displayedPrecisionRounder(format: string | undefined): ((value: number) => number) | null {
   const f = (format || "").trim();
   if (!f || f.toLowerCase() === "general") return null;

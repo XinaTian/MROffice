@@ -330,9 +330,13 @@ export function formatPresentationTextRuns(
   // wears the theme's Hyperlink colour again. Without it the canvas kept the
   
   const linkAware = (made: Partial<RunStyle>, style: RunStyle | undefined): Partial<RunStyle> =>
-    statesColor(made) && style?.href
-      ? { ...made, linkColor: made.color ? "text" : undefined }
-      : made;
+    !statesColor(made)
+      ? made
+      : style?.href
+        ? { ...made, linkColor: made.color ? "text" : undefined }
+        : style?.keptLink
+          ? { ...made, keptLink: made.color ? "own" : "theme" }
+          : made;
   const patch =
     typeof requested === "function"
       ? (style: RunStyle | undefined) => linkAware(requested(style), style)

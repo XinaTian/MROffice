@@ -598,6 +598,24 @@ export class TiledSheets {
     return moved;
   }
 
+  
+
+
+
+
+
+
+
+  noteOwnLineEdit(revision: number): void {
+    if (!Number.isInteger(revision)) return;
+    this.ownRevisions.add(revision);
+    if (!this.movedLines) return;
+    const others = this.movedLines.filter((move) => move.revision !== revision);
+    if (others.length === this.movedLines.length) return;
+    this.movedLines = others.length ? others : null;
+    this.emit();
+  }
+
   /**
    * Asks the server which line edits it took since this window's revision,
    * whatever is waiting to be saved (`poll` does not ask while cells wait):
@@ -735,13 +753,13 @@ export class TiledSheets {
     this.touched = [...this.touched.filter((edit) => !replaced.has(`${edit.sheet}\u0000${edit.row}:${edit.col}`)), ...touched];
   }
 
-  /**
-   * Sheets an Undo or Redo brought back, each formula still as the tiles hold
-   * it keeping the value the tiles hold: the step holds what it was calculated
-   * to then. Compared as an edit, every formula the undone cell fed went back to
-   * the server with its old value, 4,719 cells, some of them blank, until the
-   * calculation came round again (xlsx-rounds R133-X02).
-   */
+  
+
+
+
+
+
+
   withResultsRead<S extends SheetLike>(sheets: readonly S[]): S[] {
     const isFormula = (cell: SpreadsheetCell | undefined) => typeof cell?.formula === "string" && cell.formula.trim().startsWith("=");
     return sheets.map((sheet) => {
@@ -2221,7 +2239,7 @@ export class TiledSheets {
     // its revision and its tiles' stay where they were and the next poll
     // reads the others' tiles and these again. Taking the answer's revision
     // passed over the other save for good: the two windows showed different
-    // values in one cell, and neither showed the other's next cell (xlsx-rounds
+    
     // night coedit R421-X12, R421-X59).
     let othersBetween = answer.revision - this.revision > 10_000;
     for (let revision = this.revision + 1; !othersBetween && revision <= answer.revision; revision += 1) {
@@ -2785,6 +2803,12 @@ export interface TiledCalculationTrust {
   ): ReadonlyMap<string, unknown>;
 }
 
+/** `window.__tiledTrustSkipOld = true`: every result's references read, its
+ * sheet found by walking every key for every sheet (import-speed 204 A/B). */
+function trustSkipOld(): boolean {
+  return typeof window !== "undefined" && Boolean((window as { __tiledTrustSkipOld?: unknown }).__tiledTrustSkipOld);
+}
+
 export function trustTiledResults(
   tiled: TiledSheets,
   results: ReadonlyMap<string, unknown>,
@@ -2803,10 +2827,27 @@ export function trustTiledResults(
     return true;
   };
   let out: Map<string, unknown> | null = null;
+  const old = trustSkipOld();
+  // Each result's sheet read off its key once: every sheet walked every key
+  // (60 sheets of R424, ~7,400 formulas), a share of its window's first draw.
+  const keysBySheet = old ? null : new Map<string, string[]>();
+  if (keysBySheet) {
+    for (const key of results.keys()) {
+      const at = key.indexOf("\u0000");
+      if (at < 0) continue;
+      const name = key.slice(0, at);
+      const listed = keysBySheet.get(name);
+      if (listed) listed.push(key);
+      else keysBySheet.set(name, [key]);
+    }
+  }
   for (const binding of bindings) {
     const prefix = `${binding.input.name.toLowerCase()}\u0000`;
-    for (const key of results.keys()) {
+    for (const key of keysBySheet ? keysBySheet.get(prefix.slice(0, -1)) ?? [] : results.keys()) {
       if (!key.startsWith(prefix)) continue;
+      // A result the value Excel calculated reads the same trusted or not:
+      // its formula's references are not read (R424's first draw read all).
+      if (!old && stored.has(key) && Object.is(stored.get(key), results.get(key))) continue;
       const [row, col] = key.slice(prefix.length).split(":").map(Number);
       const raw = binding.input.getRawCell(row, col);
       if (!raw || !raw.trimStart().startsWith("=")) continue;

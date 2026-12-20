@@ -76,6 +76,14 @@ import {
 } from "./headingListNumbers";
 import { restyledParagraphListNumbering } from "./restyledParagraphNumbering";
 import { sourceContinuationListItems } from "./sourceHardBreakTail";
+import { laidOutScaleOf } from "../../../../lib/css-zoom";
+
+
+
+
+function docsListMarkerExactScaleOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsListMarkerExactScaleOff?: boolean }).__docsListMarkerExactScaleOff === true;
+}
 
 export type HeadingListKind = "bullet" | "ordered";
 
@@ -276,7 +284,7 @@ function fitMarkerTabWidthPt(
   let widthPx = markerLabelWidths.get(key);
   if (widthPx === undefined) {
     const box = span.getBoundingClientRect();
-    const scale = span.offsetWidth > 0 && box.width > 0 ? box.width / span.offsetWidth : 1;
+    const scale = docsListMarkerExactScaleOff() ? (span.offsetWidth > 0 && box.width > 0 ? box.width / span.offsetWidth : 1) : laidOutScaleOf(span);
     widthPx = label.getBoundingClientRect().width / scale;
     if (!(widthPx > 0) || !Number.isFinite(widthPx)) return null;
     if (markerLabelWidths.size > 5000) markerLabelWidths.clear();

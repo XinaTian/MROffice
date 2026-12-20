@@ -11,7 +11,7 @@ import { OfficePictureLinePath } from "./OfficePictureLinePath";
 import { officePictureLineCompound } from "../../lib/office-picture-line";
 import { renderPrimitive as renderBevelPrimitive } from "./OfficeShapeEffectsFrame";
 import { officeCameraEyePx } from "../../lib/office-camera-distance";
-import { OFFICE_CAMERA_ROTATIONS } from "../../lib/office-picture-effects";
+import { OFFICE_CAMERA_ROTATIONS, OFFICE_SOFT_EDGE_INSET, OFFICE_SOFT_EDGE_SIGMA } from "../../lib/office-picture-effects";
 import { officeShapeEffectsFilterRegion, officePictureThreeDPaint } from "../../lib/office-shape-effects-paint";
 import {
   nativePictureStyle,
@@ -346,14 +346,15 @@ export function OfficePictureStyleGraphic({
               </feMerge>
             </filter>
           ) : null}
+          {/* PowerPoint's fade, as a picture's own Soft Edges draws it (`OFFICE_SOFT_EDGE_INSET`). */}
           {soft ? (
             <>
               <filter id={`${uid}-soft`}>
-                <feGaussianBlur stdDeviation={px(soft.rad) / 2} />
+                <feGaussianBlur stdDeviation={px(soft.rad) * OFFICE_SOFT_EDGE_SIGMA} />
               </filter>
               <mask id={`${uid}-soft-mask`}>
                 <path
-                  d={insetPath(px(soft.rad) / 2)}
+                  d={insetPath(px(soft.rad) * OFFICE_SOFT_EDGE_INSET)}
                   fill="white"
                   filter={`url(#${uid}-soft)`}
                 />

@@ -13,21 +13,23 @@
  * (structural split, no behaviour change).
  */
 
+import { withUnfilledBoxTextShadow } from "../../../../lib/presentation-office-body-ladder";
 import { readNativeListIndents } from "@mrnote/core/web/lib/native-drawing-geometry.ts";
 import { useMeasuredLeadingVersion } from "@mrnote/core/web/lib/presentation/measured-leading.ts";
 import {
   normalizeOfficeShapeEffectPreset,
   officeShapeEffectInsetLayerReflectionCss,
 } from "@mrnote/core/web/lib/office-shape-effects.ts";
-import { memo, useCallback, useContext, useMemo, type CSSProperties, type HTMLAttributes, type ReactElement, type Ref } from "react";
+import { memo, useCallback, useContext, useMemo, useRef, type CSSProperties, type HTMLAttributes, type ReactElement, type Ref } from "react";
 import { usePowerPointLineFit } from "./usePowerPointLineFit";
 import { PresentationFontAliasesContext } from "./usePresentationFontFaces";
 import { PresentationChartThemeFontContext } from "./PresentationChartCanvas";
 import { normalizeNativeBulletReceipt, paragraphStatesIndent } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
 import { normalizeRuns } from "@mrnote/core/web/lib/presentation-point-runs.ts";
-import { normalizeVerticalAnchor } from "@mrnote/core/web/lib/presentation-vertical-anchor.ts";
+import { normalizeVerticalAnchor, readAnchorCenter } from "@mrnote/core/web/lib/presentation-vertical-anchor.ts";
 import { flippedTextTransform } from "@mrnote/core/web/lib/presentation-shape-text-rect.ts";
-import { textColumnsCss } from "@mrnote/core/web/lib/presentation-text-columns.ts";
+import { blockTextColumnsCss, labelColumnsBodyCss, normalizeColumnCount, textColumnsRowDirection } from "@mrnote/core/web/lib/presentation-text-columns.ts";
+import { fillTextColumns } from "../../../../lib/presentation/text-columns-overflow";
 import {
   normalizeParagraphsWithRuns,
   presentationTextUsesPoints,
@@ -42,12 +44,14 @@ import { asRecord } from "@mrnote/core/web/lib/presentation/deck-model.ts";
 import {
   SHAPE_LABEL_DEFAULT_FONT_PX,
   shapeLabelTextAlignCss,
+  shapeLabelPaintCss,
   shapeTextPaintCss,
   textBlockStyleCss,
   textBlockLineBreakCss,
   autofitRenderForBlock,
   withAutofitFontSize,
   shapeTextFrameLayout,
+  shapeTextAreaHeightEmu,
   shapeTextAreaWidthEmu,
   AUTOFIT_EMU_PER_PX,
   splitParagraphListTextStyle,
@@ -56,6 +60,7 @@ import {
   reducedOfficeLineHeight,
   type PresentationFontSizeUnit,
   presentationTextPaintOwnsShadow,
+  presentationWarpedWordsShadow,
   textBlockTabSizeCss,
   shapeLabelNamesAFace,
 } from "../../../../lib/presentation/text-layout-css";
@@ -66,15 +71,19 @@ import {
   paragraphBuildRows,
 } from "../../../../lib/presentation/block-play";
 import { PresentationParagraphList } from "./PresentationParagraphList";
-import { PresentationEngineOrFallback } from "./PresentationEngineTextBody";
+import { PresentationEngineOrFallback, type PresentationEngineColumns } from "./PresentationEngineTextBody";
 import { PresentationEngineEditOrRows } from "./PresentationEngineEditLayer";
 import { textEngineOn } from "@mrnote/core/web/lib/text-engine/page-adapter.ts";
+import { drawnSpacingBox } from "../../../../lib/presentation-spacing-percent";
 import { planPresentationParagraphRows } from "./presentationParagraphRows";
 import { OFFICE_HIT_TEXT_ATTRIBUTE } from "@mrnote/core/web/components/office-ribbon/OfficeDrawingSelection.tsx";
 import { OfficeTextWarpMarker } from "@mrnote/core/web/components/office-text-warp/OfficeTextWarpMarker.tsx";
+import type { OfficeShapeGradient } from "@mrnote/core/web/lib/office-shape-paint.ts";
+import { OfficeTextReflectionCopyMarker, textPaintsOf } from "@mrnote/core/web/components/office-text-warp/OfficeTextReflectionCopyMarker.tsx";
 import { OfficeTextShadowCopyMarker } from "@mrnote/core/web/components/office-text-warp/OfficeTextShadowCopyMarker.tsx";
 import { officeShapeTextTurn } from "@mrnote/core/web/lib/office-shape-effects-paint.ts";
 import type { TextWarpShadow } from "@mrnote/core/web/lib/office-text-warp-render.ts";
+import { PresentationTextBevelDefs } from "./PresentationTextBevelDefs";
 import { POWERPOINT_DEFAULT_KERNING_PT, PresentationRunKerningContext, presentationTextShapingCss } from "../../../../lib/presentation/presentation-text-shaping";
 import { designPxToPoints } from "@mrnote/core/web/lib/presentation/text-units.ts";
 
@@ -134,12 +143,23 @@ function ShapeTextOverlayDrawing({
   // A label drawn again once the browser's half box of its face is measured (GAP K9f).
   useMeasuredLeadingVersion();
   const editorRef = editor?.ref;
+  const labelInColumns = normalizeColumnCount((block as { columnCount?: unknown }).columnCount) > 1;
+  const stopFillingColumns = useRef<(() => void) | undefined>(undefined);
+  // The element the label's columns stand on, filled as PowerPoint fills them.
+  const rowsRef = useCallback(
+    (element: HTMLElement | null) => {
+      stopFillingColumns.current?.();
+      stopFillingColumns.current = labelInColumns ? fillTextColumns(element) : undefined;
+      assignRef(editorRef, element as HTMLParagraphElement | null);
+    },
+    [editorRef, labelInColumns],
+  );
   const flatRowRef = useCallback(
     (element: HTMLParagraphElement | null) => {
       registerLineFitRow(element);
-      assignRef(editorRef, element);
+      rowsRef(element);
     },
-    [editorRef, registerLineFitRow],
+    [registerLineFitRow, rowsRef],
   );
   if (readZoomTileMarker(block)) return null;
   // A label being typed in keeps its body when it has no words (all deleted,
@@ -183,7 +203,8 @@ function ShapeTextOverlayDrawing({
       (buildParagraphs[0] as { lineSpacingPoints?: unknown }).lineSpacingPoints !== undefined)
       ? buildParagraphs
       : undefined;
-  const style = block.style as PresentationTextStyle | undefined;
+  // An unfilled shape's own shadow falls from its words.
+  const style = withUnfilledBoxTextShadow(block).style as PresentationTextStyle | undefined;
   const fontSizeUnit: PresentationFontSizeUnit = presentationTextUsesPoints(block)
     ? "point"
     : "design-px";
@@ -254,11 +275,6 @@ function ShapeTextOverlayDrawing({
     // (`reducedOfficeLineHeight`, as a text box's rows take it).
     return typeof pitch === "number" ? reducedOfficeLineHeight(pitch, labelFit.lineSpacingMultiplier) : pitch;
   })();
-  // A text box's columns survive Change Shape: the block keeps its
-  // `columnCount`, and a shape's label flows in it as the box's text did
-  // (PPT-B124). The label's own body is the multicol container; the flex
-  // wrapper around it still anchors it vertically.
-  const labelColumnsCss = textColumnsCss((block as { columnCount?: unknown }).columnCount);
   const verticalWords = (() => {
     const mode = asRecord(block.style)?.writingMode;
     return typeof mode === "string" && mode !== "horizontal-tb";
@@ -269,6 +285,10 @@ function ShapeTextOverlayDrawing({
     ...(labelSpaceBefore !== undefined ? { paddingTop: labelSpaceBefore } : {}),
     ...(labelSpaceAfter !== undefined ? { paddingBottom: labelSpaceAfter } : {}),
   };
+  const labelPaint = shapeLabelPaintCss(block, {
+    fontSize: typeof labelStyleCss.fontSize === "number" ? labelStyleCss.fontSize : SHAPE_LABEL_DEFAULT_FONT_PX,
+    fontScale: labelFit.fontScale,
+  });
   const textCss: CSSProperties = {
     // Scale a size the label actually STATES. `withAutofitFontSize` falls back
     // to a 13px base when the style has none, which for a shape would invent a
@@ -315,6 +335,14 @@ function ShapeTextOverlayDrawing({
       });
   const { vAlign, alignItems, nativeInsets, shapeHeight, textRect, frame } =
     shapeTextFrameLayout(block);
+  // A text box's columns survive Change Shape, and an imported label has its
+  // own (readings row 1242): the label's body is the multicol container and
+  // flows as the box's text does, with the file's gap and order, each column
+  // filled before the next (PPT-B124).
+  const labelColumnsCss = labelColumnsBodyCss(blockTextColumnsCss(block), alignItems);
+  // Columns ordered right to left order the columns only: each row says its
+  // own direction, as a text box's rows do.
+  const labelRowDirection = textColumnsRowDirection(labelColumnsCss, (block as { dir?: unknown }).dir);
   // Shape Effects > Reflection reflects the shape WITH its text, and the text
   // is drawn on this layer (PPT-B137).
   const textReflection = (() => {
@@ -377,18 +405,33 @@ function ShapeTextOverlayDrawing({
         suppressFirstSpaceBefore: (style as { spaceFirstLastPara?: unknown } | undefined)?.spaceFirstLastPara === false,
         fontAliases,
         autofitScale: labelFit.fontScale,
+        spacingBox: drawnSpacingBox(block),
       })
     : null;
+  const flatWords = (
+    <PresentationRunsText
+      text={text}
+      runs={runs}
+      fontSizeUnit={fontSizeUnit}
+      colorOverride={colorOverride}
+      slideIds={slideIds}
+      onNavigateToSlide={onNavigateToSlide}
+    />
+  );
   const labelBody: ReactElement = (labelParagraphs ? (
         <div
           key={editor?.key}
-          ref={editor?.ref as Ref<HTMLDivElement> | undefined}
+          ref={rowsRef}
           {...(editor ? editorHostProps : {})}
           {...editor?.props}
           style={{
             ...(verticalWords
               ? { height: "100%", writingMode: textCss.writingMode, textOrientation: textCss.textOrientation }
-              : { width: "100%" }),
+              : shapeTextWraps || textCss.textAlign !== "center"
+                ? { width: "100%" }
+                // Wrap text in shape off: PowerPoint centres a centred label on the shape however wide its lines are,
+                
+                : { width: "max-content", minWidth: "100%", flex: "none" }),
             ...labelColumnsCss,
             ...(editor ? editorHostStyle : {}),
           }}
@@ -412,10 +455,13 @@ function ShapeTextOverlayDrawing({
           <PresentationParagraphList
             engineLineStarts={engineLineStarts}
             paragraphs={labelParagraphs}
+            wrap={shapeTextWraps}
             autofitLineSpacingMultiplier={labelFit.lineSpacingMultiplier}
             // Being typed in: an empty row is a line for the caret, not a
             // space a key would be typed beside.
             emptyRowAsBreak={editor !== undefined}
+            rowDirection={labelRowDirection}
+            inColumns={labelInColumns}
             listIndents={readNativeListIndents(asRecord(block.source)?.nativeListIndents)}
             nativeBullet={normalizeNativeBulletReceipt(
               (block as { nativeBullet?: unknown }).nativeBullet,
@@ -429,7 +475,8 @@ function ShapeTextOverlayDrawing({
             // label's `margin: 0` and a placeholder drawn as a shape lost its
             
             
-            paragraphStyle={{ ...textCss, ...labelRowSpacing }}
+            paragraphStyle={{ ...textCss, ...labelPaint.words, ...labelRowSpacing }}
+            spacingBox={drawnSpacingBox(block)}
             colorOverride={colorOverride}
             slideIds={slideIds}
             onNavigateToSlide={onNavigateToSlide}
@@ -452,6 +499,7 @@ function ShapeTextOverlayDrawing({
           data-paragraph-play={flatRowPlay.state}
           style={{
             ...textCss,
+            ...labelPaint.words,
             // An imported label's lines stand on its runs, as a text box's
             // flat row does (`importedPptxRunLineBoxCss`): a placeholder drawn
             // as a shape stood every line on the box's 18 pt, and a 10 pt
@@ -462,21 +510,18 @@ function ShapeTextOverlayDrawing({
             ...flatLeadingShift,
             ...(flatLeadingFoot === undefined ? {} : { margin: `0 0 ${String(flatLeadingFoot)} 0` }),
             ...labelColumnsCss,
+            // Typed into, the row itself says its direction.
+            ...(editor && labelRowDirection ? { direction: labelRowDirection } : {}),
             ...flatRowPlay.style,
             ...(editor ? editorHostStyle : {}),
           }}
         >
           {text === "" ? (
             <br data-presentation-empty-row="true" />
+          ) : !editor && labelRowDirection ? (
+            <span dir={labelRowDirection} style={{ display: "block" }}>{flatWords}</span>
           ) : (
-            <PresentationRunsText
-              text={text}
-              runs={runs}
-              fontSizeUnit={fontSizeUnit}
-              colorOverride={colorOverride}
-              slideIds={slideIds}
-              onNavigateToSlide={onNavigateToSlide}
-            />
+            flatWords
           )}
           {/* A last line break opens a line the caret stands on. */}
           {editor && text.endsWith("\n") ? <br data-presentation-empty-row="true" /> : null}
@@ -485,6 +530,18 @@ function ShapeTextOverlayDrawing({
   // The text engine's drawing of an imported label at rest, where the
   // surface asks for it (`PresentationEngineTextBody`): its rows read by the
   // same plan the browser-flowed rows are. Anything else is the browser's.
+  // A label in columns: its lines stand in them as PowerPoint fills them (`PresentationTextVisual`).
+  const engineColumns = ((): PresentationEngineColumns | null => {
+    const heightEmu = labelInColumns && shapeTextWraps ? shapeTextAreaHeightEmu(block) : null;
+    if (heightEmu === null || readAnchorCenter(block.style as { anchorCenter?: unknown } | undefined)) return null;
+    return {
+      count: normalizeColumnCount((block as { columnCount?: unknown }).columnCount),
+      gapPx: Number.parseFloat(String(labelColumnsCss.columnGap)) || 0,
+      heightPx: heightEmu / AUTOFIT_EMU_PER_PX,
+      rightToLeft: labelColumnsCss.direction === "rtl",
+      anchor: alignItems === "center" ? 0.5 : alignItems === "flex-end" ? 1 : 0,
+    };
+  })();
   const engineEligible =
     !editor &&
     paragraphPlay === null &&
@@ -492,7 +549,7 @@ function ShapeTextOverlayDrawing({
     !(block as { textWarp?: unknown }).textWarp &&
     !shapeTextPaintCss(block) &&
     fontSizeUnit === "point" &&
-    !(typeof labelColumnsCss.columnCount === "number" && labelColumnsCss.columnCount > 1) &&
+    (engineColumns !== null || !labelInColumns) &&
     // Read under reading row 345 (its kerning receipt): a page stored
     // before keeps the browser's drawing.
     asRecord(block.source)?.nativeKerning !== undefined;
@@ -516,6 +573,7 @@ function ShapeTextOverlayDrawing({
         : false,
       fontAliases,
       autofitScale: labelFit.fontScale,
+      spacingBox: drawnSpacingBox(block),
     });
   })();
   // Format Shape > 3-D Rotation: the words lie on the shape's front and turn
@@ -570,39 +628,49 @@ function ShapeTextOverlayDrawing({
       dir={(block as { dir?: unknown }).dir === "rtl" ? "rtl" : undefined}
       data-align={alignCss.textAlign ?? "center"}
       data-valign={normalizeVerticalAnchor(vAlign ?? "middle")}
-      data-text-paint={shapeTextPaintCss(block) ? "true" : undefined}
+      data-text-paint={(block as { textPaint?: unknown }).textPaint && shapeTextPaintCss(block) ? "true" : undefined}
       data-reflected={textReflection ? "true" : undefined}
       {...(hitText && text.trim() ? { [OFFICE_HIT_TEXT_ATTRIBUTE]: "" } : {})}
       style={{
         // The shared WordArt paint (text fill, outline, effects), as Docs and
         // the worksheet draw it.
-        ...(shapeTextPaintCss(block)
-          ? shapeTextPaintCss(block)
-          : {}),
+        ...labelPaint.frame,
         ...frame,
         display: "flex",
         alignItems,
         justifyContent: "center",
         // The frame mirrors a flipped shape, its text rectangle with it;
-        // PowerPoint never mirrors the words (`flippedTextTransform`).
-        transform: flippedTextTransform(block),
+        // PowerPoint never mirrors the words (`flippedTextTransform`). The
+        // words' own 3-D Rotation turns them within it: it was set over and
+        
+        // outer one, so a mirrored frame turns the way the file says.
+        transform: [labelPaint.frame.transform, flippedTextTransform(block)].filter(Boolean).join(" ") || undefined,
         ...(textReflection ? { WebkitBoxReflect: textReflection } : {}),
         boxSizing: "border-box",
         pointerEvents: "none",
         ...shapingCss,
       }}
     >
+      {/* Text Effects > Bevel and Shadow > Inner: the filter the label's words are drawn through. */}
+      <PresentationTextBevelDefs css={labelPaint.frame} />
       {/* WordArt Transform: the label's words drawn bent (shared painter). */}
       <OfficeTextWarpMarker
         warp={(block as { textWarp?: unknown }).textWarp}
-        shadow={(block as { textPaint?: { shadow?: TextWarpShadow } }).textPaint?.shadow ?? null}
-        noWrap={!shapeTextWraps}
+        shadow={presentationWarpedWordsShadow(block)}
+        fillGradient={(block as { textPaint?: { fillGradient?: OfficeShapeGradient } }).textPaint?.fillGradient ?? null}
+        frameRect={textRect}
         align={alignCss.textAlign === "left" || alignCss.textAlign === "right" || alignCss.textAlign === "justify" ? alignCss.textAlign : "center"}
       />
       {/* Text Effects > Shadow > Perspective on a label's straight words (shared copy). */}
       <OfficeTextShadowCopyMarker
+        eachLine
         warp={(block as { textWarp?: unknown }).textWarp}
         shadow={(block as { textPaint?: { shadow?: TextWarpShadow } }).textPaint?.shadow ?? null}
+      />
+      {/* Text Effects > Reflection, a line at a time. */}
+      <OfficeTextReflectionCopyMarker
+        warp={(block as { textWarp?: unknown }).textWarp}
+        paints={textPaintsOf(block)}
       />
       {engineEligible ? (
         <PresentationEngineOrFallback
@@ -623,6 +691,7 @@ function ShapeTextOverlayDrawing({
           wrap={shapeTextWraps}
           colorOverride={colorOverride}
           naturalLines={Boolean(asRecord(block.source)?.nativeSmartArtView)}
+          columns={engineColumns}
           fallback={labelBody}
         />
       ) : (

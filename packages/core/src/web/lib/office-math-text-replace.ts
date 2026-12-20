@@ -69,6 +69,11 @@ function occurrences(text: string, fragment: string, before = text.length): numb
  * runs read the same), so the replaced characters are found in the LaTeX
  * with any spacing between them. The caller checks the result draws the
  * expected characters.
+ *
+ * `upright`: the replacement is written upright (`\mathrm{...}`), as
+ * PowerPoint's Replace writes it in an equation (an `m:sty p` run; truth
+ * probe rr114-ppt-eq-find): its letters draw as typed, not in the math
+ * italic (or bold, script ...) the characters it replaces drew in.
  */
 export function mathTextReplaced(
   text: string,
@@ -76,7 +81,7 @@ export function mathTextReplaced(
   start: number,
   end: number,
   replacement: string,
-  options: { spacesInsignificant?: boolean } = {},
+  options: { spacesInsignificant?: boolean; upright?: boolean } = {},
 ): { text: string; latex: string } | null {
   const old = text.slice(start, end);
   if (!old || !MATH_TEXT_SAFE.test(old) || !MATH_TEXT_SAFE.test(replacement)) return null;
@@ -87,7 +92,8 @@ export function mathTextReplaced(
   const matchStart = match.index ?? 0;
   const matchEnd = matchStart + match[0].length;
   let spelled = fragmentLatex(replacement);
-  if (spelled.endsWith(" ") && !/^[A-Za-z]/.test(latex.slice(matchEnd, matchEnd + 1))) spelled = spelled.trimEnd();
+  if (options.upright) spelled = `\\mathrm{${spelled.trimEnd()}}`;
+  else if (spelled.endsWith(" ") && !/^[A-Za-z]/.test(latex.slice(matchEnd, matchEnd + 1))) spelled = spelled.trimEnd();
   return {
     text: text.slice(0, start) + replacement + text.slice(end),
     latex: latex.slice(0, matchStart) + spelled + latex.slice(matchEnd),

@@ -28,7 +28,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { SPLIT_CONTINUATION_ATTR, SPLIT_CONTINUES_ATTR } from "./paged/blockSplitting";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { textblockDisplayText } from "./inlineAtomText";
+import { inlineAtomListedText, textblockDisplayText } from "./inlineAtomText";
 import { BOOKMARK_POINT_NODE_NAME } from "./bookmarks";
 import { computeHeadingNumbers } from "./headingNumbering";
 import {
@@ -54,6 +54,16 @@ const HIDDEN_TEXT_MARK_NAME = "hiddenText";
 function headingDisplayText(node: { textContent: string }): string {
   return typeof (node as Partial<ProseMirrorNode>).descendants === "function"
     ? textblockDisplayText(node as ProseMirrorNode, { skipMark: HIDDEN_TEXT_MARK_NAME, lineBreak: " " })
+    : node.textContent;
+}
+
+/** A heading's words as its row lists them: an equation in a line, a
+ * cross-reference's and a phonetic guide's words too, as Word's row holds
+ * them (its footnote marks are left out). The heading's derived anchor keeps
+ * reading {@link headingDisplayText}, which names it already. */
+function headingListedText(node: { textContent: string }): string {
+  return typeof (node as Partial<ProseMirrorNode>).descendants === "function"
+    ? textblockDisplayText(node as ProseMirrorNode, { skipMark: HIDDEN_TEXT_MARK_NAME, lineBreak: " ", listed: true })
     : node.textContent;
 }
 
@@ -254,7 +264,7 @@ function liveHeadingSegments(node: ProseMirrorNode): TocSegment[] {
       return false;
     }
     if (child.isLeaf) {
-      const shown = textblockDisplayText(child);
+      const shown = inlineAtomListedText(child.type.name, child.attrs);
       if (shown) segments.push({ text: shown, italic: false, bold: false, underline: false });
       return false;
     }
@@ -283,6 +293,8 @@ function jsonHeadingSegments(node: JSONContent): TocSegment[] {
       });
       return;
     }
+    const shown = item.type ? inlineAtomListedText(item.type, item.attrs) : null;
+    if (shown) segments.push({ text: shown, italic: false, bold: false, underline: false });
     if (Array.isArray(item.content)) for (const child of item.content) visit(child);
   };
   visit(node);
@@ -753,14 +765,16 @@ export function sanitizeTocAnchorId(value: unknown): string {
 
 /** Concatenate the plain text of a TipTap node's inline content (hidden
  * text left out, as a table of contents leaves it out). */
-function nodeText(node: JSONContent): string {
+function nodeText(node: JSONContent, listed = false): string {
   // Word's entry spells a manual line break as a space.
   if (node.type === "hardBreak") return " ";
   if (typeof node.text === "string") {
     return node.marks?.some((mark) => mark?.type === HIDDEN_TEXT_MARK_NAME) ? "" : node.text;
   }
+  const words = listed && node.type ? inlineAtomListedText(node.type, node.attrs) : null;
+  if (words !== null) return words;
   if (!Array.isArray(node.content)) return "";
-  return node.content.map(nodeText).join("");
+  return node.content.map((child) => nodeText(child, listed)).join("");
 }
 
 /**
@@ -917,13 +931,13 @@ function walkJsonHeadings(
       }
       const level = resolveTocSourceLevel(node.type, attrs, normalizeLevel, styleLevelOf);
       if (level !== null) {
-        const text = sanitizeTocEntryText(nodeText(node));
+        const text = sanitizeTocEntryText(nodeText(node, true));
         const stored = sanitizeAnchorId(
           (node.attrs as { [HEADING_ANCHOR_ID_ATTR]?: unknown } | undefined)?.[
             HEADING_ANCHOR_ID_ATTR
           ],
         );
-        seeds.push({ stored, derived: slugifyHeadingAnchor(text) });
+        seeds.push({ stored, derived: slugifyHeadingAnchor(sanitizeTocEntryText(nodeText(node))) });
         if (emptyAt && text === "" && !jsonHoldsInlineObject(node)) {
           emptyAt.add(headings.length);
         }
@@ -1165,12 +1179,12 @@ function walkDocHeadings(
       // The rest of a heading the page boundary cut: still its text.
       const open = headings[headings.length - 1];
       if (openHeading && open) {
-        open.text = sanitizeTocEntryText(`${openText}${headingDisplayText(node)}`);
+        open.text = sanitizeTocEntryText(`${openText}${headingListedText(node)}`);
         if (emptyAt && (open.text !== "" || docNodeHoldsInlineObject(node))) {
           emptyAt.delete(headings.length - 1);
         }
       }
-      openText += headingDisplayText(node);
+      openText += headingListedText(node);
       openHeading = openHeading && node.attrs?.[SPLIT_CONTINUES_ATTR] === true;
       return true;
     }
@@ -1187,11 +1201,11 @@ function walkDocHeadings(
     if (level === null) return true;
     // A field in the heading (an automatic date) shows its result; the
     
-    openText = headingDisplayText(node);
+    openText = headingListedText(node);
     openHeading = node.attrs?.[SPLIT_CONTINUES_ATTR] === true;
     const text = sanitizeTocEntryText(openText);
     const stored = sanitizeAnchorId(node.attrs?.[HEADING_ANCHOR_ID_ATTR]);
-    seeds.push({ stored, derived: slugifyHeadingAnchor(text) });
+    seeds.push({ stored, derived: slugifyHeadingAnchor(sanitizeTocEntryText(headingDisplayText(node))) });
     if (emptyAt && text === "" && !docNodeHoldsInlineObject(node)) {
       emptyAt.add(headings.length);
     }

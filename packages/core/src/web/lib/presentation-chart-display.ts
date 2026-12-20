@@ -138,7 +138,10 @@ export function presentationBuiltInStyleLook(
   const format = attrs.format as Record<string, unknown> | undefined;
   let look: ChartNativeLook = {};
   if (ink) {
-    const { chartArea: _excelFrame, ...base } = excelBuiltInChartTextLook(format, style ? record : undefined) ?? {};
+    // Excel's frame round an unpainted chart area, and its white under a plot area that states no fill, are not
+    // PowerPoint's: the slide shows through both (Windows, probe c80plotfill). An arrow and its note under such a
+    
+    const { chartArea: _excelFrame, plotArea: _excelPlot, ...base } = excelBuiltInChartTextLook(format, style ? record : undefined) ?? {};
     look = base;
     if (ink !== "#000000") {
       // The built-in look's black is the part's tx1 (a dark slide maps it light).

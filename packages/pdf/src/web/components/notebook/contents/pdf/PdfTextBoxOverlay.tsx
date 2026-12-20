@@ -6569,7 +6569,8 @@ export default function PdfTextBoxOverlay({
       // box is turned to. Resizing does not — the "e" handle means the BOX's
       // right edge, so the pointer travel has to be read in the box's own
       // frame or every handle on a turned box pulls the wrong way.
-      if (drag.mode === "move") return moveBox(drag.startRect, dx, dy);
+      const turned = { angle: dragAngle, pageWidth, pageHeight };
+      if (drag.mode === "move") return moveBox(drag.startRect, dx, dy, turned);
       if (drag.mode === "rotate") return drag.startRect;
       const local =
         dragAngle === 0
@@ -6581,6 +6582,7 @@ export default function PdfTextBoxOverlay({
         local.x,
         local.y,
         contentHeightFor,
+        turned,
       );
     };
     /** The angle a rotate gesture is currently pointing at. */

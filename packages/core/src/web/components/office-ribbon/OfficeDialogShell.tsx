@@ -377,7 +377,7 @@ function OfficeDialogShellFrame({
               </div>
               <DialogDescription
                 skin="none"
-                className={officeDialogParts.description}
+                className={`${officeDialogParts.description} empty:hidden`}
               >
                 {description}
               </DialogDescription>

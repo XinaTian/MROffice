@@ -58,7 +58,7 @@ export function objectsAfterRowSort<O extends DrawingObjectLike>(
     if (x < left - epsilon || x + bounds.width > right + epsilon) return object;
     // One the file places by two markers reaching into the column after the
     // range stays, even ending right on its left edge, as one reaching into
-    // the next row does (Windows Excel 16.0, xlsx-rounds night/n194/x33
+    
     // probe p1-p4, CRITERIA XC-319: lines from C to AG at offset 0 over the
     // sort C5:AF25 stayed, zero height or not; ending 1 px inside AF they went
     // with their row). window.__xlsxSortColumnMarkerOff = true: by the drawn
@@ -92,18 +92,49 @@ export function objectsAfterRowSort<O extends DrawingObjectLike>(
     } else {
       // A Move only object goes by its anchor cell's row too, when its row
       // offset reaches past that row's height: Windows Excel 16.0 sorted
-      // A1:L316 of xlsx-rounds R536-X63 (two shapes from G11/D11 with a
+      
       // 48.8 pt row offset over 17 pt rows) and both went with row 11, their
       // drawn top's row 13 staying behind (night/n145/x63). Reading the row
       // off the drawn top sent them with the wrong row. (One the file places
-      // by two markers keeps the drawn-box rule below.)
+      // by two markers goes by them, below.)
+      const byMarkers =
+        (object.anchor.kind === "oneCell" || object.anchor.kind === "absolute") &&
+        (object.anchor.fileMarkers === true || object.anchor.editAs === object.anchor.kind);
       const fromRow =
         object.anchor.kind === "oneCell" && object.anchor.fileMarkers !== true && object.anchor.editAs !== "oneCell"
           ? object.anchor.from?.row
           : undefined;
+      // One the file places by two markers and the page keeps a near marker
+      // of (Move only: the far marker is not kept, the size is) goes by the
+      // markers as Excel has them: the near marker's row is its row, and the
+      // far marker is the near one, its offset ending at its row's end, plus
+      // the height (officeMarkedDrawingSize; the import measures the height
+      // the same way). Past the row's end, or ending on it: it reaches into a
+      
+      // R596-X74 (night/n312/x74/t1): seven Ink pictures, each a
+      // twoCellAnchor editAs oneCell from row r with a row offset of
+      // 0.69-1.16 M EMU over a 51 pt row and 0.78 pt tall, written by Excel
+      // itself with the far marker in row r+1, stayed where they were; five
+      // with both markers in one row went with it. Their drawn top lies two
+      // rows further down, and read off it they went with that row
+      
+      // it into a position): the drawn box, as before.
+      // window.__xlsxSortRowMarkerOff = true: the drawn top's row, as before.
+      const markerRow =
+        byMarkers && (globalThis as { __xlsxSortRowMarkerOff?: unknown }).__xlsxSortRowMarkerOff !== true
+          ? object.anchor.from?.row
+          : undefined;
+      let drawnBox = true;
       if (typeof fromRow === "number" && Number.isFinite(fromRow)) {
         row = fromRow;
         if (row < span.r1 || row > span.r2) return object;
+      } else if (typeof markerRow === "number" && Number.isFinite(markerRow)) {
+        row = markerRow;
+        if (row < span.r1 || row > span.r2) return object;
+        const offset = Number(object.anchor.from?.rowOffset ?? 0) / EMU_PER_CSS_PIXEL;
+        const near = rowTop(row) + Math.min(Math.max(0, Number.isFinite(offset) ? offset : 0), rowHeight(row));
+        if (near + bounds.height > rowTop(row + 1) - epsilon) return object;
+        drawnBox = false;
       } else {
         while (row <= span.r2 && rowTop(row + 1) <= top + epsilon) row += 1;
         if (row > span.r2 || top < rowTop(row) - epsilon) return object;
@@ -111,17 +142,14 @@ export function objectsAfterRowSort<O extends DrawingObjectLike>(
       // "Move but don't size" (a one-cell anchor) travels with the row its
       // top-left corner sits in, whatever rows it reaches into (Excel for Mac
       
-      // into row 6 went with row 5; xlsx-rounds R311-X12 E9) -- unless the
+      
       // file places it by two cell markers (an `xdr:twoCellAnchor` with
       // editAs oneCell or absolute, as the export writes a placement chosen
       // in Properties): then it goes by them as a Move and size one does,
       // one reaching into a later row, even ending on its top edge, staying
-      // (Windows Excel 16.0, xlsx-rounds probe/n48-sortspan ps1-ps3, CRITERIA
+      
       // XC-212; R462-X01 E9: AutoShape 39 over I104:I108 went with row 104).
-      const byMarkers =
-        (object.anchor.kind === "oneCell" || object.anchor.kind === "absolute") &&
-        (object.anchor.fileMarkers === true || object.anchor.editAs === object.anchor.kind);
-      if (byMarkers && top + bounds.height > rowTop(row + 1) - epsilon) return object;
+      if (drawnBox && byMarkers && top + bounds.height > rowTop(row + 1) - epsilon) return object;
       if (object.anchor.kind !== "oneCell" && top + bounds.height > rowTop(row + 1) + epsilon) return object;
     }
     const destination = destinationOf(row);

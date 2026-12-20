@@ -192,7 +192,7 @@ export class BackgroundCalculationHost {
    * typed value) hands the very same frozen list out again, so the request
    * built from it is not copied and checked whole again per edit. */
   #coordinateLists = new Map<string | null, readonly WorksheetFormulaCoordinate[]>();
-  reset(token: WorksheetCalculationToken, bindings: readonly BackgroundCalculationHostBinding[], workbook?: string | { readonly name?: string; readonly folder?: string }, date1904?: ExcelDateSystemArg,
+  reset(token: WorksheetCalculationToken, bindings: readonly BackgroundCalculationHostBinding[], workbook?: string | { readonly name?: string; readonly folder?: string; readonly nameSpaceParenIntersects?: boolean }, date1904?: ExcelDateSystemArg,
     iteration?: { readonly maxIterations: number; readonly maxChange: number; readonly seeds?: ReadonlyArray<readonly [string, number, number, number]> }):
     { ok: true; snapshot: BackgroundCalculationSnapshot; coordinates: readonly WorksheetFormulaCoordinate[] } | BackgroundCalculationHostFailure {
     const prepared: PreparedBinding[] = [];
@@ -233,7 +233,7 @@ export class BackgroundCalculationHost {
     }
     if (sheets.length === 0) return { ok: false, reason: "invalid-sheet" };
     this.#token = { ...token }; this.#bindings = prepared; this.#formulas = formulas; this.#coordinateLists.clear();
-    return { ok: true, snapshot: { token: { ...token }, sheets, workbookName, ...(workbookName && workbookFolder ? { workbookFolder } : {}), ...(isExcelDate1904(date1904) ? { date1904: true } : excelDateSystemOf(date1904) === "1900-noncompat" ? { dateSystem: "1900-noncompat" as const } : {}), ...(iteration ? { iteration: { maxIterations: iteration.maxIterations, maxChange: iteration.maxChange, ...(iteration.seeds?.length ? { seeds: iteration.seeds.map((seed) => [...seed] as const) } : {}) } } : {}) }, coordinates: this.coordinates() };
+    return { ok: true, snapshot: { token: { ...token }, sheets, workbookName, ...(workbookName && workbookFolder ? { workbookFolder } : {}), ...(typeof workbook === "object" && workbook?.nameSpaceParenIntersects === true ? { nameSpaceParenIntersects: true as const } : {}), ...(isExcelDate1904(date1904) ? { date1904: true } : excelDateSystemOf(date1904) === "1900-noncompat" ? { dateSystem: "1900-noncompat" as const } : {}), ...(iteration ? { iteration: { maxIterations: iteration.maxIterations, maxChange: iteration.maxChange, ...(iteration.seeds?.length ? { seeds: iteration.seeds.map((seed) => [...seed] as const) } : {}) } } : {}) }, coordinates: this.coordinates() };
   }
 
   advance(token: WorksheetCalculationToken, bindings: readonly BackgroundCalculationHostBinding[], journal?: BackgroundCalculationDirtyJournal):

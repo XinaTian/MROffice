@@ -481,7 +481,8 @@ export type TrackedObjectKind =
   | "sectionBreak"
   | "horizontalRule"
   | "noteReference"
-  | "field";
+  | "field"
+  | "coverPage";
 
 /** Node types whose deletion is one object revision (Word's own set). */
 export const OBJECT_DELETION_NODE_KINDS: ReadonlyMap<string, TrackedObjectKind> = new Map([
@@ -521,7 +522,13 @@ export function trackedObjectKind(
 
 /** Word strikes a drawing or an equation; a break or a rule only gets a change bar. */
 export function trackedObjectKindIsStruck(kind: TrackedObjectKind): boolean {
-  return kind !== "pageBreak" && kind !== "columnBreak" && kind !== "sectionBreak" && kind !== "horizontalRule";
+  return (
+    kind !== "pageBreak" &&
+    kind !== "columnBreak" &&
+    kind !== "sectionBreak" &&
+    kind !== "horizontalRule" &&
+    kind !== "coverPage"
+  );
 }
 
 export interface ObjectDeletionRevision {
@@ -606,7 +613,8 @@ const NOTE_STORE_ATTR = "footnotes";
 /** Accepting an object deletion: the object goes (an emptied host with it). */
 function removeTrackedDeletedObject(tr: Transaction, pos: number): boolean {
   const node = tr.doc.nodeAt(pos);
-  if (!node || !trackedObjectKind(node)) return false;
+  // (A cover page is an inserted object only: its rejected insertion goes too.)
+  if (!node || !(trackedObjectKind(node) || OBJECT_INSERTION_NODE_KINDS.has(node.type.name))) return false;
   tr.deleteRange(pos, pos + node.nodeSize);
   if (node.type.name === FOOTNOTE_MARK_NAME) dropNoteLeftWithoutReference(tr, node.attrs.noteId);
   if (node.type.name === "pageBreak" || node.type.name === "columnBreak") rejoinSourceParagraphSegments(tr, pos);
@@ -907,10 +915,19 @@ export function supportsTrackedInsertion(node: ProseMirrorNode): boolean {
  */
 export const OBJECT_INSERTION_REVISION_ATTR = "trackObjectInsertion";
 
-/** Node types whose insertion is one object revision. */
-export const OBJECT_INSERTION_NODE_KINDS: ReadonlyMap<string, TrackedObjectKind> = new Map(
-  [...OBJECT_DELETION_NODE_KINDS].filter(([name]) => !TRACKED_INSERTION_INLINE_ATOM_NAMES.has(name)),
-);
+/**
+ * Node types whose insertion is one object revision. A cover page put in with
+ * Track Changes on is one too (Insert > Cover Page: Word puts every run of the
+ * Cover Pages control in `w:ins` and inserts every paragraph mark, the page
+ * break it ends with included; Reject All takes the whole control out, Accept
+ * All keeps it). The page holds the cover atom and its page break with the
+ * same record (docx reading 591; web protocol 7 is the first to know the
+ * attribute on documentCoverPage). It is not a tracked deletion.
+ */
+export const OBJECT_INSERTION_NODE_KINDS: ReadonlyMap<string, TrackedObjectKind> = new Map([
+  ...[...OBJECT_DELETION_NODE_KINDS].filter(([name]) => !TRACKED_INSERTION_INLINE_ATOM_NAMES.has(name)),
+  ["documentCoverPage", "coverPage"],
+]);
 
 export const OBJECT_INSERTION_NODE_NAMES: readonly string[] = [...OBJECT_INSERTION_NODE_KINDS.keys()];
 

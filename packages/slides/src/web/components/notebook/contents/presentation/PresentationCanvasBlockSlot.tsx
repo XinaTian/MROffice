@@ -1918,6 +1918,7 @@ function PresentationCanvasBlockSlotBody({
             cropPreview,
             fontDisplay,
             activeSlide,
+            masters,
             editSmartArtShapeText,
             handleShapeTextChange,
             nudgeCropHandle,

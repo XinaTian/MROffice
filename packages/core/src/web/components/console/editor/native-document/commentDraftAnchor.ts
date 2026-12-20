@@ -79,8 +79,27 @@ export function mapCommentDraftAnchor(
     }
     return relocate(doc, anchor.text, from);
   }
-  if (to <= from) return null;
+  if (to <= from) return sameBlocksAfter(anchor, transaction);
   return { from, to, text: anchorText(doc, from, to) };
+}
+
+
+
+
+
+
+
+
+
+
+
+function sameBlocksAfter(anchor: CommentDraftAnchor, transaction: Transaction): CommentDraftAnchor | null {
+  const refs = commentDraftAnchorRefs(transaction.before, anchor);
+  if (!refs || anchorText(transaction.before, anchor.from, anchor.to) !== anchor.text) return null;
+  const doc = transaction.doc;
+  const from = positionOfBlockRef(doc, refs.from);
+  const to = positionOfBlockRef(doc, refs.to);
+  return from !== null && to !== null && to > from && anchorText(doc, from, to) === anchor.text ? { from, to, text: anchor.text } : null;
 }
 
 /** Whether `anchor` still names the text it holds in `doc`. */
@@ -90,4 +109,67 @@ export function commentDraftAnchorIntact(doc: ProseMirrorNode, anchor: CommentDr
     anchor.to <= doc.content.size &&
     anchorText(doc, anchor.from, anchor.to) === anchor.text
   );
+}
+
+/** A position named by the block holding it (its `block_id`) and the offset in it. */
+export type CommentDraftBlockRef = Readonly<{ blockId: string; offset: number }>;
+
+/**
+ * A new comment's anchor named by its blocks, not by document positions: what
+ * a draft carries over the page read again in place (a split, a refused save,
+ * an ended session -- NoteEditor's forced `discardLocalAndReload`), after which
+ * the positions of before name other text. `near` is where it was, for finding
+ * `text` again when its blocks are not there.
+ */
+export type CommentDraftAnchorRefs = Readonly<{ from: CommentDraftBlockRef; to: CommentDraftBlockRef; text: string; near: number }>;
+
+function blockRefAt(doc: ProseMirrorNode, pos: number): CommentDraftBlockRef | null {
+  if (pos < 0 || pos > doc.content.size) return null;
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth >= 1; depth -= 1) {
+    const blockId = $pos.node(depth).attrs?.block_id;
+    if (typeof blockId === "string" && blockId) return { blockId, offset: pos - $pos.start(depth) };
+  }
+  return null;
+}
+
+function positionOfBlockRef(doc: ProseMirrorNode, ref: CommentDraftBlockRef): number | null {
+  let found: number | null = null;
+  doc.descendants((node, pos) => {
+    if (found !== null) return false;
+    if (node.attrs?.block_id !== ref.blockId) return true;
+    const at = pos + 1 + ref.offset;
+    found = ref.offset >= 0 && at <= pos + node.nodeSize - 1 ? at : -1;
+    return false;
+  });
+  return found === null || found < 0 ? null : found;
+}
+
+/** `anchor` named by its blocks in `doc`, or null when a block of it has no id. */
+export function commentDraftAnchorRefs(doc: ProseMirrorNode, anchor: CommentDraftAnchor): CommentDraftAnchorRefs | null {
+  const from = blockRefAt(doc, anchor.from);
+  const to = blockRefAt(doc, anchor.to);
+  return from && to ? { from, to, text: anchor.text, near: anchor.from } : null;
+}
+
+/**
+ * The anchor `refs` name in `doc`, only when its very blocks hold its very text
+ * at the same offsets; else null -- never the same words found elsewhere (the
+ * new-comment layer: a view still filling in has not its blocks yet, and is
+ * asked again as it fills).
+ */
+export function commentDraftAnchorFromRefsExact(doc: ProseMirrorNode, refs: CommentDraftAnchorRefs): CommentDraftAnchor | null {
+  const from = positionOfBlockRef(doc, refs.from);
+  const to = positionOfBlockRef(doc, refs.to);
+  return from !== null && to !== null && to > from && anchorText(doc, from, to) === refs.text ? { from, to, text: refs.text } : null;
+}
+
+/** The anchor `refs` name in `doc` (the page read again), when its text is still there; else null. */
+export function commentDraftAnchorFromRefs(doc: ProseMirrorNode, refs: CommentDraftAnchorRefs): CommentDraftAnchor | null {
+  const from = positionOfBlockRef(doc, refs.from);
+  const to = positionOfBlockRef(doc, refs.to);
+  if (from !== null && to !== null && to > from && anchorText(doc, from, to) === refs.text) {
+    return { from, to, text: refs.text };
+  }
+  return relocate(doc, refs.text, from ?? refs.near);
 }

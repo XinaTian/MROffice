@@ -604,3 +604,32 @@ export function buildPdfNativeContentAppendCommand(input: {
     payload: payload as unknown as JsonValue,
   });
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves. It sets page text along the
+// page's own edges and by the file's geometry alone, so a box turned on its
+// page has no axes of its own here (null), and a page shown turned waits.
+
+/** Whether the page is shown turned, so that what the file's geometry places would stand turned. */
+export function pdfNativeContentAppendTurnIsPending(
+  transforms: readonly Readonly<{ page: number; rotation: number }>[],
+  pageNumber: number | null,
+  _geometry: PdfNativeContentAppendPageGeometry,
+): boolean {
+  return pageNumber !== null && transforms.some((transform) => transform.page === pageNumber &&
+    ((Math.round(Number(transform.rotation) / 90) * 90) % 360 + 360) % 360 !== 0);
+}
+
+/** An upright box with the page's own geometry; null for a turned one. */
+export function pdfNativeContentAppendBoxAxes(
+  geometry: PdfNativeContentAppendPageGeometry,
+  box: Readonly<{ x: number; y: number; width: number; height: number; angle?: number | null }>,
+): Readonly<{
+  geometry: PdfNativeContentAppendPageGeometry;
+  rect: Readonly<{ x: number; y: number; width: number; height: number }>;
+  turn: 0 | 90 | 180 | 270;
+}> | null {
+  const angle = Number(box.angle ?? 0);
+  if (!Number.isFinite(angle) || ((angle % 360) + 360) % 360 !== 0) return null;
+  return Object.freeze({ geometry, rect: Object.freeze({ x: box.x, y: box.y, width: box.width, height: box.height }), turn: 0 as const });
+}

@@ -122,6 +122,9 @@ export interface OfficeRailSave {
    */
   failureReason?: string;
   failureTestId?: string;
+  /** The face says the status even while the save can be pressed (an editor
+   * saving by itself: its unsaved edit reads "Saving…", not the action). */
+  faceSaysStatus?: boolean;
   /**
    * What the save is still doing, in the face's tip and its accessible name
    * only (the face keeps its status): a deck's slides still being written into
@@ -460,7 +463,7 @@ function RailSave({ save }: { save: OfficeRailSave }) {
   const actionable = clickable && !saved;
   // It names the action only while it can do it: without authority (a guest,
   // a read-only page) it stays the status it is.
-  const faceLabel = actionable && !problem ? save.actionLabel : save.statusLabel;
+  const faceLabel = actionable && !problem && !save.faceSaysStatus ? save.actionLabel : save.statusLabel;
   const hint = labels ? (autosave ? labels.holdToTurnOff : labels.holdToTurnOn) : undefined;
   const failureReason = problem && save.failureReason ? save.failureReason : null;
   // The hover tip names what the button does, which does not change while

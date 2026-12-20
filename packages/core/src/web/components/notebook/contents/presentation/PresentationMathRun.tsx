@@ -20,11 +20,14 @@
 
 import { useMemo, type CSSProperties, type ReactElement } from "react";
 import "katex/dist/katex.min.css";
+import "../../../office-equation/office-math-faces.css";
 import "../../../office-equation/office-equation-format.css";
 import { renderValidatedKatexMarkup } from "../../../console/editor/extensions/lazyKatex";
 import { officeEquationBlockLatex } from "../../../console/editor/extensions/wordDisplayMath";
 
+import { equationAtomLineCss, presentationZoneLatex } from "../../../../lib/presentation/equation-line-box";
 import { PRESENTATION_MATH_TEXT_ATTRIBUTE } from "../../../../lib/presentation/math-atom";
+import { slideEquationLatex, slideEquationMarkup } from "../../../../lib/presentation/slide-equation-drawing";
 import {
   isPresentationEquationSlotSentinel,
   PRESENTATION_EQUATION_SLOT_ATTRIBUTE,
@@ -40,6 +43,15 @@ import {
   type EquationCharacterFormat,
 } from "../../../../lib/office-equation-format";
 
+/** The families an equation's ordinary words are drawn in (native-page-window.css, `data-equation-words-font`). */
+const EQUATION_WORDS_FONT_VAR = "--presentation-equation-words-font";
+
+/** The equation's KaTeX markup at PowerPoint's spacing; null for a LaTeX KaTeX refuses. */
+function slideEquationHtml(drawn: string, display: boolean): string | null {
+  const markup = renderValidatedKatexMarkup(slideEquationLatex(drawn), display) ?? renderValidatedKatexMarkup(drawn, display);
+  return markup === null ? null : slideEquationMarkup(markup);
+}
+
 export function PresentationMathRun({
   text,
   latex,
@@ -47,6 +59,8 @@ export function PresentationMathRun({
   runIndex,
   style,
   startsLine = false,
+  alone = false,
+  wordsFont,
 }: {
   text: string;
   latex: string;
@@ -58,16 +72,22 @@ export function PresentationMathRun({
    * equation ended: it gets a caret place BEFORE it as well (see below).
    */
   startsLine?: boolean;
+  /** An in-line equation that is all its paragraph holds: PowerPoint sets it as a display one (`equationStandsAlone`). */
+  alone?: boolean;
+  /** The CSS families of the equation's ordinary words (`math.wordsFont`), where they are not drawn in the math face. */
+  wordsFont?: CSSProperties["fontFamily"];
 }): ReactElement {
   // The run's own Bold / Underline / Strikethrough are the equation's: bold
   // math, and a line under (through) every glyph run, as Office formats the
   // math runs of a zone (`lib/office-equation-format`).
   const format = equationFormatFromCss(style);
   const bold = format.bold === true;
-  const markup = useMemo(
-    () => renderValidatedKatexMarkup(equationLatexForFormat(display ? officeEquationBlockLatex(latex) : latex, { bold }), display),
-    [latex, display, bold],
+  const drawn = useMemo(
+    () => equationLatexForFormat(display ? presentationZoneLatex(officeEquationBlockLatex(latex)) : alone ? `\\displaystyle ${latex}` : latex, { bold }),
+    [latex, display, alone, bold],
   );
+  const markup = useMemo(() => slideEquationHtml(drawn, display), [drawn, display]);
+  const line = useMemo(() => (markup === null ? null : equationAtomLineCss(drawn, display)), [markup, drawn, display]);
   const markupHtml = useInnerHtml(markup);
   const decoration = equationDecorationValue(format);
   const atomProps = {
@@ -77,7 +97,15 @@ export function PresentationMathRun({
     "data-run-index": runIndex,
     "data-testid": "presentation-run-math",
     contentEditable: false as const,
-    style: { ...style, display: display ? "block" : "inline-block", whiteSpace: "nowrap" as const },
+    ...(line ? { "data-equation-line-box": "" } : {}),
+    ...(wordsFont ? { "data-equation-words-font": "" } : {}),
+    style: {
+      ...style,
+      ...line,
+      ...(wordsFont ? ({ [EQUATION_WORDS_FONT_VAR]: wordsFont } as CSSProperties) : {}),
+      display: display ? "block" : "inline-block",
+      whiteSpace: "nowrap" as const,
+    },
     title: latex,
   };
   // A caret's place right after the equation: one zero-width character the
@@ -153,7 +181,20 @@ export function createPresentationMathAtomElement(
     display,
     runIndex,
     format,
-  }: { text: string; latex: string; display: boolean; runIndex: number; format?: EquationCharacterFormat },
+    slideLine = false,
+    alone = false,
+    wordsFont,
+  }: {
+    text: string;
+    latex: string;
+    display: boolean;
+    runIndex: number;
+    format?: EquationCharacterFormat;
+    /** A slide's line, as tall as PowerPoint's (`equation-line-box`); a worksheet's shape keeps the browser's. */
+    slideLine?: boolean;
+    alone?: boolean;
+    wordsFont?: string;
+  },
 ): HTMLSpanElement {
   const atom = document.createElement("span");
   if (isPresentationEquationSlotSentinel(latex)) {
@@ -182,8 +223,19 @@ export function createPresentationMathAtomElement(
   atom.style.whiteSpace = "nowrap";
   const decoration = equationDecorationValue(format);
   if (decoration) atom.setAttribute(EQUATION_DECORATION_ATTRIBUTE, decoration);
-  const markup = renderValidatedKatexMarkup(equationLatexForFormat(display ? officeEquationBlockLatex(latex) : latex, format), display);
+  const block = (zone: string) => (slideLine ? presentationZoneLatex(officeEquationBlockLatex(zone)) : officeEquationBlockLatex(zone));
+  const drawn = equationLatexForFormat(display ? block(latex) : alone ? `\\displaystyle ${latex}` : latex, format);
+  const markup = slideEquationHtml(drawn, display);
   if (markup === null) atom.textContent = text;
   else atom.innerHTML = markup;
+  const line = slideLine && markup !== null ? equationAtomLineCss(drawn, display) : null;
+  if (line) {
+    atom.setAttribute("data-equation-line-box", "");
+    Object.assign(atom.style, { lineHeight: "0", marginTop: line.marginTop, marginBottom: line.marginBottom });
+  }
+  if (wordsFont) {
+    atom.setAttribute("data-equation-words-font", "");
+    atom.style.setProperty(EQUATION_WORDS_FONT_VAR, wordsFont);
+  }
   return atom;
 }

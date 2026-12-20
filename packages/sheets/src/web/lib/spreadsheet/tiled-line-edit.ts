@@ -79,11 +79,13 @@ export function tiledLineEditMayRunAgain(error: unknown, sentAt: number, version
   return false;
 }
 
-export async function undoTiledLineEdit(pageId: string, step: TiledLineEditUndoStep): Promise<void> {
-  await apiPost(`/api/v1/pages/${encodeURIComponent(pageId)}/workbook-tiles/line-edit/undo`, {
+/** The tiles' revision the Undo took (null: not said). */
+export async function undoTiledLineEdit(pageId: string, step: TiledLineEditUndoStep): Promise<number | null> {
+  const answer = await apiPost<{ revision?: unknown } | null>(`/api/v1/pages/${encodeURIComponent(pageId)}/workbook-tiles/line-edit/undo`, {
     revision: step.revision,
     base_content_version: step.contentVersion,
   });
+  return typeof answer?.revision === "number" ? answer.revision : null;
 }
 
 export function rememberTiledLineEditUndo(pageId: string, step: TiledLineEditUndoStep): void {

@@ -340,7 +340,8 @@ import { saveCustomTheme } from "@mrnote/core/web/lib/document-custom-themes.ts"
 import { saveCustomStyleSet } from "@mrnote/core/web/lib/document-custom-style-sets.ts";
 import { type WordQuickStyleId } from "@mrnote/core/web/lib/office-word-style-sets.ts";
 import { officeThemeColorGrid } from "@mrnote/core/web/lib/office-theme-color-grid.ts";
-import { OfficeColorPaletteThemeProvider } from "@mrnote/core/web/components/office-ribbon/OfficeColorPalettePanel.tsx";
+import { OfficeColorNamesProvider, OfficeColorPaletteThemeProvider } from "@mrnote/core/web/components/office-ribbon/OfficeColorPalettePanel.tsx";
+import { officeThemeColorNames } from "@mrnote/core/web/components/office-ribbon/officeColorNames.ts";
 import { DocsHomeIcon, type DocsHomeIconName } from "@mrnote/core/web/components/console/editor/DocumentHomeRibbonIcons.tsx";
 import {
   TOC_CONTROL_REQUEST_EVENT,
@@ -1147,8 +1148,10 @@ import {
   wordShortcutLabel,
   type WordShortcutCommand,
   type WordShortcutModifiers,
-} from "./native-document/wordKeyboardShortcuts";
+} from "@mrnote/core/web/components/console/editor/native-document/wordKeyboardShortcuts.ts";
 import { isMacPlatform } from "@mrnote/core/web/lib/mac-platform.ts";
+import { documentIslandWithKeyboard, islandCommandDecision, tellCommandNotRun } from "@mrnote/core/web/lib/editor/document-island-commands.ts";
+import { registerHeldCommandRunner } from "@mrnote/core/web/lib/editor/held-keys.ts";
 import {
   queueFontDialogChanges,
   queueFontFamily,
@@ -2036,6 +2039,14 @@ type OfficeChain = ReturnType<Editor["chain"]> & {
     restart?: NoteRestart,
   ) => OfficeChain;
 };
+
+/** Dispatches a document command's window event (NoteEditor hears it, for its own
+ * window alone) and says whether it ran there: false when no document took it. */
+function heldCommandEventRan(type: string): boolean {
+  const detail: { ran?: boolean } = {};
+  window.dispatchEvent(new CustomEvent(type, { detail }));
+  return detail.ran === true;
+}
 
 type RuntimeEditor = Editor & {
   can?: () => {
@@ -9449,9 +9460,9 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
   const pickedThemeSwatchRef = useRef<{ color: string | null; ref: string | null; at: number } | null>(
     null,
   );
-  const designPaletteTheme = useMemo(() => {
+  const designThemeGrid = useMemo(() => {
     const colors = snapshot.documentThemeColors;
-    const grid = officeThemeColorGrid({
+    return officeThemeColorGrid({
       bg1: colors.background1,
       tx1: colors.text1,
       bg2: colors.background2,
@@ -9463,6 +9474,16 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
       accent5: colors.accent5,
       accent6: colors.accent6,
     });
+  }, [snapshot.documentThemeColors]);
+  // Word's swatch tooltips ("Dark Red"; "Blue, Accent 1, Lighter 80%"), as the
+  // deck's and the worksheet's palettes name theirs: a swatch named only by its
+  // hex could not be told apart by name.
+  const documentColorNames = useMemo(
+    () => officeThemeColorNames(designThemeGrid, (key, values) => t(key as never, values as never)),
+    [designThemeGrid, t],
+  );
+  const designPaletteTheme = useMemo(() => {
+    const grid = designThemeGrid;
     return {
       columns: grid.columns,
       onEntry: (color: string | null, entry: { kind: string; occurrenceId?: string }) => {
@@ -9478,7 +9499,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
         };
       },
     };
-  }, [snapshot.documentThemeColors]);
+  }, [designThemeGrid]);
   // Word's Styles gallery draws each Quick Style as the document defines it:
   // once the document has a design, the previews follow its style set and
   // theme (the fixed previews stand for Word's Normal template).
@@ -12691,14 +12712,41 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
   // a TipTap default (a code block on ⌘⌥C, a line break on ⌘↩) and not the
   // browser's (⌘R reloads the page, ⌘L focuses the address bar).
   const wordShortcutRunnerRef = useRef<((command: WordShortcutCommand) => boolean) | null>(null);
+  const islandWithKeyboard = useCallback((): HTMLElement | null => {
+    if (documentEditor.isDestroyed || typeof document === "undefined") return null;
+    let dom: Element;
+    try {
+      dom = documentEditor.view.dom;
+    } catch {
+      return null;
+    }
+    // The page's surface: a note's body is drawn beside the editor, on its page.
+    const surface = dom.closest('[data-testid="note-editor-page-surface"]') ?? dom;
+    return documentIslandWithKeyboard(document.activeElement, surface);
+  }, [documentEditor]);
   useEffect(() => {
     const mac = isMacPlatform();
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       const runtime = editor as RuntimeEditor;
-      if (runtime.isDestroyed || !runtime.isFocused) return;
+      if (runtime.isDestroyed) return;
+      // The keyboard in an island of this document (a contents entry, a cover
+      // field, a note's body: lib/editor/document-island-commands): its
+      // commands act as Word's do there, never nothing and nothing said.
+      const island = runtime.isFocused ? null : islandWithKeyboard();
+      if (!runtime.isFocused && !island) return;
       const command = wordShortcutCommand(event, mac);
       if (!command) return;
+      if (island) {
+        const decision = islandCommandDecision(command, island);
+        if (decision === "island") return;
+        if (decision === "notRun" || (WORD_SHORTCUT_EDITS.has(command) && !editor.isEditable)) {
+          event.preventDefault();
+          event.stopPropagation();
+          tellCommandNotRun(island, t("pages.commandNotRun"));
+          return;
+        }
+      }
       // An embed selected whole: Ctrl/Cmd+Enter opens its original (the document's own keys, MrEmbedKeys).
       if (wordShortcutYieldsToSelectedEmbed(command, runtime.state?.selection)) return;
       const run = wordShortcutRunnerRef.current;
@@ -12711,7 +12759,30 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [editor]);
+  }, [editor, islandWithKeyboard, t]);
+
+  // The same commands pressed while the page took no input (it opened, or
+  // paused mid-edit): held with the keys typed around them and run here, in
+  // their place, as the page takes those keys (lib/editor/held-keys
+  // typeHeldKeys). False -- not run -- keeps what was typed after one out of
+  
+  useEffect(() => {
+    let dom: Element | null = null;
+    try {
+      dom = documentEditor.isDestroyed ? null : documentEditor.view.dom;
+    } catch {
+      dom = null;
+    }
+    if (!dom) return undefined;
+    return registerHeldCommandRunner(dom, (name) => {
+      const run = wordShortcutRunnerRef.current;
+      const runtime = editor as RuntimeEditor;
+      if (!run || runtime.isDestroyed) return false;
+      const command = name as WordShortcutCommand;
+      if (WORD_SHORTCUT_EDITS.has(command) && !editor.isEditable) return false;
+      return run(command) === true;
+    });
+  }, [documentEditor, editor]);
 
   // A handwriting document's page never holds the keyboard (no caret: it is
   // ink only), so after Add Page, Paper or a picture the focus is on the
@@ -21181,7 +21252,10 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
         applyBuiltinStyle("normal");
         return true;
       case "trackChanges":
-        if (!reviewCommandDecisions["review.trackChanges"].enabled) return false;
+        // Asked of the editor now, not of the last render: a ⇧⌘E held while
+        // the page took no input runs the moment it takes input again, before
+        
+        if (!reviewCommandRegistry.resolve("review.trackChanges", liveDocumentCommandContext(), reviewCommandRuntime).enabled) return false;
         executeReviewFeature("review.trackChanges");
         return true;
       case "copyFormatting": {
@@ -21201,11 +21275,9 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
         openFindReplace("replace");
         return true;
       case "footnote":
-        window.dispatchEvent(new CustomEvent(INSERT_FOOTNOTE_EVENT));
-        return true;
+        return heldCommandEventRan(INSERT_FOOTNOTE_EVENT);
       case "endnote":
-        window.dispatchEvent(new CustomEvent(INSERT_ENDNOTE_EVENT));
-        return true;
+        return heldCommandEventRan(INSERT_ENDNOTE_EVENT);
       case "goTo":
         setAccessibilityOpen(false);
         setFindReplaceOpen(false);
@@ -21214,8 +21286,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
         return true;
       case "comment":
         if (!canWriteEditor() || !commentTargetAvailable) return false;
-        window.dispatchEvent(new CustomEvent(ADD_COMMENT_EVENT));
-        return true;
+        return heldCommandEventRan(ADD_COMMENT_EVENT);
       case "subscript":
         toggleVerticalScript("subscript");
         return true;
@@ -23388,6 +23459,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
   return (
     <OfficeScreenTipProvider scope="document">
     <OfficeColorPaletteThemeProvider value={designPaletteTheme}>
+    <OfficeColorNamesProvider value={documentColorNames}>
     <OfficeFormatPreviewProvider adapter={documentFormatPreview}>
     <OfficeRibbonCommandGateProvider gate={selectionCommandGate}>
     <div className="note-editor-toolbar-stack" ref={setToolbarStack}>
@@ -32526,6 +32598,7 @@ function DocumentToolbar({ editor: documentEditor, footerPortalTarget, liveInkAw
     </div>
     </OfficeRibbonCommandGateProvider>
     </OfficeFormatPreviewProvider>
+    </OfficeColorNamesProvider>
     </OfficeColorPaletteThemeProvider>
     </OfficeScreenTipProvider>
   );

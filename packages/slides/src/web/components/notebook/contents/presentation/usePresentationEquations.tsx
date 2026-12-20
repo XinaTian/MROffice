@@ -1174,7 +1174,9 @@ export function usePresentationEquations<Slide extends SlideLike>(host: Presenta
           presentationEquationLiveLook(current.slideCanvasRef.current, blockId)?.fontSizePx ?? done.fontSizePx;
         const frame = resizes
           ? equationBoxFrame(
-              measurePresentationEquation(current.slideCanvasRef.current, answer.equation.latex, drawnSizePx),
+              measurePresentationEquation(
+                current.slideCanvasRef.current, answer.equation.latex, drawnSizePx, presentationEquationBoxSpan(record)?.wordsFont,
+              ),
               {
                 left: typeof record.left === "number" ? record.left : done.frame.left,
                 top: typeof record.top === "number" ? record.top : done.frame.top,

@@ -13,6 +13,7 @@ import { useMemo, useState, type RefObject } from "react";
 import { OfficeDialogShell } from "@mrnote/core/web/components/office-ribbon/OfficeDialogShell.tsx";
 import { officeDialogParts as parts } from "@mrnote/core/web/components/office-ribbon/officeDialogChrome.tsx";
 import { MAX_SPLIT_PAGES, pagesToLabel } from "../../../../lib/pdf/range-spec";
+import { PdfDialogProgressBar } from "./PdfDialogProgressBar";
 
 
 // service in mainland China, with what it states; no links to its pages.
@@ -581,11 +582,15 @@ export default function PdfOcrPrivacyPreflight({
               })}
             </span>
           </div>
-          <progress
-            className="mt-2 h-2 w-full"
-            max={progress.pageNumbers.length}
-            value={progress.completedCount}
-            aria-label={t("pdf.ocrPreflight.progressLabel")}
+          <PdfDialogProgressBar
+            className="mt-2"
+            percent={
+              progress.pageNumbers.length > 0
+                ? (progress.completedCount / progress.pageNumbers.length) * 100
+                : 0
+            }
+            label={t("pdf.ocrPreflight.progressLabel")}
+            testId="pdf-ocr-queue-progress-bar"
           />
           {progress.status === "failed" ? (
             <p className={`${parts.hint} mt-2`}>

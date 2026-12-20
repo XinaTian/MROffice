@@ -14,6 +14,7 @@
  */
 
 import { withCommandStatedKeys } from "./presentation-command-stated-keys";
+import { PRESENTATION_LEVEL_STYLE_KEYS } from "./presentation-runs";
 import { presentationTextUsesPoints } from "./presentation/text-units-block";
 import {
   CSS_PX_PER_POINT,
@@ -125,12 +126,14 @@ import {
 } from "./presentation-paragraphs";
 import { rowsWithLayoutHiddenMarkers } from "./presentation-smartart-markers";
 import { fontScriptClusters } from "../components/office-ribbon/officeFontScriptSlots";
+import { textStatesEastAsianFace } from "./presentation-run-script-faces";
 // A cycle (that module formats runs through this one); both are only called, never read at load.
 import {
   presentationBlockWithCanonicalTextPaint,
   presentationBlockWithRunTextPaints,
 } from "./presentation-run-text-paint";
 import { presentationBlockWithSpacingOnRuns } from "./presentation-run-spacing";
+import { blockVerticalAnchor } from "./presentation-vertical-anchor";
 import {
   applyFontBoxRunFormat,
   fontBoxFaceSkipsEastAsian,
@@ -1145,12 +1148,22 @@ export function formatTextBlockRunSelection(
       EMPTY_BOX_CHARACTER_KEYS.filter((key) => style[key] !== undefined).map((key) => [key, style[key]]),
     ) as RunStyle;
     const resolved = (typeof patch === "function" ? patch(current) : patch) as Record<string, unknown>;
-    const next = { ...style };
+    let next = { ...style };
     for (const key of EMPTY_BOX_CHARACTER_KEYS) {
       if (!Object.hasOwn(resolved, key)) continue;
       const value = resolved[key];
       if (value === undefined || value === null || value === "") delete next[key];
       else next[key] = value;
+    }
+    const frame = textBlock as { placeholder?: unknown; placeholderType?: unknown };
+    if (frame.placeholder || frame.placeholderType) {
+      // An empty placeholder's box format is its layout's until a person gives it one; with no word to hold a format, the keys
+      
+      const given = PRESENTATION_LEVEL_STYLE_KEYS.filter((key) => Object.hasOwn(resolved, key));
+      next = withCommandStatedKeys(next, {
+        add: given.filter((key) => next[key] !== undefined),
+        remove: given.filter((key) => next[key] === undefined),
+      });
     }
     return JSON.stringify(next) === JSON.stringify(style)
       ? null
@@ -1312,8 +1325,9 @@ export function materializeBlockFontInheritance(
 
 export function textBlockWithStyle(
   block: PresentationTextBlock,
-  patch: Partial<PresentationTextStyle>,
+  asked: Partial<PresentationTextStyle>,
 ): PresentationTextBlock | null {
+  const patch = "verticalAlign" in asked ? { ...asked, verticalAlign: blockVerticalAnchor(asked.verticalAlign, block) } : asked;
   const nextStyle = { ...(block.style || {}), ...patch };
   for (const [key, value] of Object.entries(patch)) {
     if (
@@ -1727,7 +1741,7 @@ export function textBlockWithFormattingCleared(
 }
 
 /** What an equation's characters draw in whatever the text around them does. */
-const EQUATION_FACE_KEYS = ["fontFamily", "italic", "themeFontRole", "scriptFaces"] as const;
+const EQUATION_FACE_KEYS = ["fontFamily", "italic", "themeFontRole", "scriptFaces", "scriptFaceRoles"] as const;
 
 
 
@@ -2296,7 +2310,9 @@ function homeObjectTextBlockWithPatch(
   const face = patch.fontFamily;
   if (
     patch.themeFontRole || !fontBoxFaceSkipsEastAsian(patch, face)
-    || !fontScriptClusters(presentationEditableText(block)).some((cluster) => cluster.slot === "eastAsia")
+    || (!fontScriptClusters(presentationEditableText(block)).some((cluster) => cluster.slot === "eastAsia")
+      // (A plus-minus or degree sign whose East Asian face a run states keeps it too.)
+      && !textStatesEastAsianFace(block))
   ) {
     return PRESENTATION_SMARTART_LABEL_TEXT_ADAPTER.write(block, patch) as PresentationTextBlock;
   }

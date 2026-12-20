@@ -41,6 +41,7 @@ import {
   type OfficeChartQuickLayoutWords,
 } from "./office-charts/quick-layout";
 import { officeChartWithType } from "./office-charts/chart-type";
+import { chartWithSubtypeOfItsMarkers } from "./office-charts/series-marker";
 import { officeChartWithRowsAndColumnsSwitched } from "./office-charts/chart-filters";
 /** Quick Layout: the one catalogue Docs and the worksheet apply too. */
 export const PPT_DESKTOP_CHART_LAYOUTS = OFFICE_CHART_QUICK_LAYOUT_IDS;
@@ -241,6 +242,11 @@ export function setPresentationChartAreaStyle(
     if (key === "seriesStyles" && normalized) {
       const points = chartPointsWithSeriesPaint(format.sliceStyles, Number(index), existing, normalized);
       if (points) format.sliceStyles = points;
+    }
+    if (key === "seriesStyles") {
+      // Marker ▸ None on the last series that showed one makes a Line, a
+      // marker on a Line makes a Line with Markers (`chartWithSubtypeOfItsMarkers`).
+      return readPresentationChartV2(chartWithSubtypeOfItsMarkers({ ...attrs, format }));
     }
   } else {
     if (style !== null && !normalized) return null;

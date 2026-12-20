@@ -284,6 +284,7 @@ import { InkLossWatch } from "./inkLossWatch";
 import { CrossSheetEditing } from "@mrnote/core/web/components/console/editor/native-document/paged/crossSheetEditing.ts";
 import { ColumnFlowDecorations } from "@mrnote/core/web/components/console/editor/native-document/paged/columnFlowDecorations.ts";
 import { PageLedger } from "./paged/ledger/pageLedgerExtension";
+import { isImportFirstPages } from "@mrnote/core/web/components/console/editor/native-document/paged/coldFirstLayout.ts";
 import { PageSpanExtension } from "@mrnote/core/web/components/console/editor/native-document/paged/pageSpanExtension.ts";
 import { AtomRowSlices } from "./paged/atomRowSliceExtension";
 import { NoteSliceIntegrity } from "@mrnote/core/web/components/console/editor/native-document/paged/noteSliceIntegrity.ts";
@@ -2808,7 +2809,7 @@ export function createNativeDocumentPluginRegistry({ lowlight, pageId, placehold
         ColumnFlowDecorations,
         // The page ledger: deterministic single-pass pagination over
         // page-independent atom costs (paged/ledger).
-        PageLedger.configure({ waitForSourceFontPlan: !guestMode, eagerBackground: printSurface }),
+        PageLedger.configure({ waitForSourceFontPlan: !guestMode, eagerBackground: printSurface, importFirstPages: isImportFirstPages(pageId) }),
         // Span decorations: sheets stretched by one page-tall block advance the
         // page counter by their real printed-page count (data-page-span).
         PageSpanExtension,

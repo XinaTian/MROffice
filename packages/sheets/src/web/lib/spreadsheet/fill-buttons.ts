@@ -856,11 +856,30 @@ export function edgeFillRequest(
     rows: fill.grid.map((line) => line.map((entry) => entry.value)),
     clipboardCells: cells,
     // Fill Down from a merged cell wrote its text into the cells the merge
-    // covers (xlsx-rounds WALK2 R293-X15: B4:B6 merged, Fill Down over B4:B8
+    
     // put the heading in B5 and B6, which never show and did not save).
     // A merged cell the fill's range cuts refuses it, as Excel does
-    // (`refuseMergesCutIn`, R423-X56 WALK1).
-    options: { fillContentAndFormats: true, fillLinksFrom: direction, refuseValuesUnderMerges: true, refuseMergesCutIn: { ...sel } },
+    // (`refuseMergesCutIn`, R423-X56 WALK1). So does one that lies across
+    
+    // named too, unless `__sheetFillAcrossMergeOff` is set.
+    options: {
+      fillContentAndFormats: true,
+      fillLinksFrom: direction,
+      refuseValuesUnderMerges: true,
+      refuseMergesCutIn:
+        (globalThis as { __sheetFillAcrossMergeOff?: boolean }).__sheetFillAcrossMergeOff === true
+          ? { ...sel }
+          : [
+              { ...sel },
+              direction === "down"
+                ? { ...sel, r2: sel.r1 }
+                : direction === "up"
+                  ? { ...sel, r1: sel.r2 }
+                  : direction === "right"
+                    ? { ...sel, c2: sel.c1 }
+                    : { ...sel, c1: sel.c2 },
+            ],
+    },
   };
 }
 

@@ -111,15 +111,22 @@ if (typeof document !== "undefined") {
 
 /** View-only measurements: never write browser/font-dependent heights to a workbook. */
 /** The content key of `measurements`, its parsed copy in `into` when the key
- * changed (a stable identity for equal measurements). */
+ * changed (a stable identity for equal measurements). The same array as last
+ * time is the same content: it is not serialized again. Every render of the
+ * window came here, and a large sheet's measurements are megabytes of text
+ * (import speed 226: a serialization and a hash of them in each render, the
+ * mount's two included). */
 function readMeasurements(
   measurements: readonly AutoRowMeasurement[],
-  into: { current: { key: string; list: AutoRowMeasurement[] } | null },
+  into: { current: { key: string; list: AutoRowMeasurement[]; source: readonly AutoRowMeasurement[] } | null },
 ): string {
+  if (into.current?.source === measurements) return into.current.key;
   const text = JSON.stringify(measurements);
   const measurementKey = contentKey(text);
   if (into.current?.key !== measurementKey) {
-    into.current = { key: measurementKey, list: withRowBaselineFonts(JSON.parse(text) as AutoRowMeasurement[]) };
+    into.current = { key: measurementKey, list: withRowBaselineFonts(JSON.parse(text) as AutoRowMeasurement[]), source: measurements };
+  } else {
+    into.current.source = measurements;
   }
   return measurementKey;
 }
@@ -681,6 +688,9 @@ export function useSpreadsheetAutoRowHeights(
    * an edit, its last heights stay in effect instead of dropping to the
    * defaults for a frame; another sheet never inherits them. */
   scope?: string,
+  /** The window has not yet worked out what to measure: busy, so a print
+   * does not take the rows at their unmeasured heights. */
+  pending = false,
 ) {
   // Evaluator callbacks can be recreated without any text/geometry change.
   // Stabilize the semantic input so measurement itself cannot trigger a loop.
@@ -690,7 +700,7 @@ export function useSpreadsheetAutoRowHeights(
   // Heights measured while the text engine's faces loaded are measured again
   // once they have (the same rows in every browser).
   const engineEpoch = useSpreadsheetTextEngineEpoch();
-  const measuredRef = useRef<{ key: string; list: AutoRowMeasurement[] } | null>(null);
+  const measuredRef = useRef<{ key: string; list: AutoRowMeasurement[]; source: readonly AutoRowMeasurement[] } | null>(null);
   const measurementKey = readMeasurements(measurements, measuredRef);
   const key = `${defaultHeight}:${measurementKey}`;
   const stableMeasurements = measuredRef.current!.list;
@@ -701,6 +711,14 @@ export function useSpreadsheetAutoRowHeights(
     /** The rows measured so far of a sheet's first measurement (X-229). */
     partial?: true;
   } | null>(null);
+
+  useEffect(() => {
+    const parent = root.current;
+    if (!pending || !parent) return;
+    const { probe } = createAutoRowProbe(parent);
+    probe.setAttribute("aria-busy", "true");
+    return () => probe.remove();
+  }, [root, pending]);
 
   useEffect(() => {
     const parent = root.current;

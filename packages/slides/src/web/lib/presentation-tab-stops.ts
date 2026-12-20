@@ -43,6 +43,15 @@ export function normalizePresentationTabStops(value: unknown): PresentationTabSt
   return stops.sort((a, b) => a.pos - b.pos);
 }
 
+/**
+ * A paragraph's own tab stops (`SlideParagraph.tabStops`, API readings row
+ * 1260), or undefined where it has none of its own and takes the box's; an
+ * empty list is none at all: the default stops alone.
+ */
+export function ownPresentationTabStops(value: unknown): PresentationTabStop[] | undefined {
+  return Array.isArray(value) ? normalizePresentationTabStops(value) : undefined;
+}
+
 /** The stops as the shared tab layout (`document-tabstops`) takes them. */
 export function presentationTabStopsForLayout(stops: readonly PresentationTabStop[]): TabStop[] {
   return stops.map((stop) => ({ pos: pxToTwips(stop.pos), align: stop.align, leader: "none" }));
@@ -86,6 +95,8 @@ export function layoutPresentationTabs(
   stops: readonly PresentationTabStop[],
   /** The default interval (`@defTabSz`), design px; unstated, PowerPoint's inch. */
   defaultTabPx?: number,
+  /** Each paragraph's own stops, by its index; `stops` where it has none. */
+  rowStops?: readonly (readonly PresentationTabStop[] | undefined)[],
 ): void {
   const spans = Array.from(host.querySelectorAll<HTMLElement>(`[${PRESENTATION_TAB_ATTRIBUTE}]`));
   if (!spans.length) return;
@@ -119,7 +130,6 @@ export function layoutPresentationTabs(
     const column = Math.max(0, Math.min(columns - 1, Math.floor((pen + 0.5) / columnPitchPx)));
     return pen - column * columnPitchPx;
   };
-  const layoutStops = presentationTabStopsForLayout(stops);
   const rowOf = (span: HTMLElement): HTMLElement =>
     (span.closest("[data-presentation-paragraph-index], [data-testid='presentation-text-row']") as HTMLElement | null) ?? host;
   // A centred or right-aligned row with tabs is laid out as PowerPoint lays
@@ -141,6 +151,8 @@ export function layoutPresentationTabs(
   for (let index = 0; index < spans.length; index += 1) {
     const span = spans[index];
     const row = rowOf(span);
+    const ownStops = rowStops?.[Number(row.getAttribute("data-presentation-paragraph-index") ?? -1)] ?? stops;
+    const layoutStops = presentationTabStopsForLayout(ownStops);
     const nextSpan = spans[index + 1];
     const range = host.ownerDocument.createRange();
     range.setStartAfter(span);
@@ -187,7 +199,7 @@ export function layoutPresentationTabs(
     // A hanging first line (negative indent, no bullet): its left margin.
     const hangPx = hangingMarginOf(row, span);
     const advanceFrom = (penPx: number) => {
-      const hang = hangingMarginTabTarget(penPx, nextCustomStopPx(penPx, stops), hangPx);
+      const hang = hangingMarginTabTarget(penPx, nextCustomStopPx(penPx, ownStops), hangPx);
       return hang !== null ? hang - penPx : layoutAdvance(penPx);
     };
     const layoutAdvance = (penPx: number) =>

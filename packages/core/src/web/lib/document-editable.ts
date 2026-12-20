@@ -6,15 +6,20 @@
 import { onPdfOpeningPaintEnd } from "./pdf/first-page-paint";
 import { PRESENTATION_FIRST_SLIDE_PAINTED_EVENT } from "./presentation/first-slide-painted";
 
-const listeners = new Set<() => void>();
+const listeners = new Set<(pageId?: string) => void>();
 let lastEditableAt = 0;
 
-/** An editor's opened document takes input now. Cheap; safe to call more than once. */
-export function noteDocumentEditable(): void {
+/**
+ * An editor's opened document takes input now. Cheap; safe to call more than
+ * once. `pageId` is the page whose document it is, when the editor has it (a
+ * listener waiting for one page's editor ignores another window's signal);
+ * the presentation's and PDF's window events carry none.
+ */
+export function noteDocumentEditable(pageId?: string): void {
   lastEditableAt = Date.now();
   for (const listener of [...listeners]) {
     try {
-      listener();
+      listener(pageId);
     } catch {
       // a listener's failure is its own
     }
@@ -26,8 +31,8 @@ export function lastDocumentEditableAt(): number {
   return lastEditableAt;
 }
 
-/** Told each time a document of this tab becomes editable. Returns the unsubscribe. */
-export function onDocumentEditable(listener: () => void): () => void {
+/** Told each time a document of this tab becomes editable, with its page id when the editor gave one. Returns the unsubscribe. */
+export function onDocumentEditable(listener: (pageId?: string) => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

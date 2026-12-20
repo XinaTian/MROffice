@@ -191,7 +191,7 @@ export function listSourceFormula(rule: { sourceRange?: string }): string | null
 // String literals joined with "&" ("a,b"&"c,d"): a formula whose answer is one
 // text. Excel takes a list's formula Source for the reference it yields, and
 // a text is none: the rule lists nothing and accepts no value -- not the
-// items, not the joined text (truth n256/bl075; xlsx-rounds BL-075).
+
 const JOINED_LITERALS_SOURCE = /^"(?:[^"]|"")*"(?:\s*&\s*"(?:[^"]|"")*")+$/;
 
 /** Whether a list's Source is a formula of string literals only, joined with
@@ -218,19 +218,19 @@ function plausibleListSourceFormula(text: string): boolean {
   return depth === 0 && !quoted;
 }
 
-/** What the calculation answers for a formula Source, per cell: the cells of
- * the reference it yields, non-blank, joined by U+001F (answered with the
- * sheet's other rule formulas, keyed by this text and the rule's anchor).
- *
- * A Source whose answer is one value and no reference (=$G$1&$G$2, a text)
- * lists nothing: Excel takes a list's formula Source for the reference it
- * yields and accepts no value under one that yields a text -- not the text,
- * not its comma-separated parts (truth n256/bl075, the =$G$1&$G$2 row;
- * xlsx-rounds BL-092). Its answer is the empty text, which is an answer (the
- * rule rejects by its own error style), not a pending one. An answer of
- * several values that is no reference is listed as before (not measured).
- * globalThis.__sheetListScalarSourceListedOff = true: the one text is the one
- * item, as before. */
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function listSourceOptionsFormula(source: string): string {
   const listed = `TEXTJOIN(CHAR(31),TRUE,${source})`;
   if ((globalThis as { __sheetListScalarSourceListedOff?: boolean }).__sheetListScalarSourceListedOff === true) {
@@ -644,11 +644,11 @@ export const MAX_LIST_VALUES = 1_000;
 /** A list rule's source is checked in full on entry: a value past the
  *  dropdown's first thousand options is still in the list (live audit B290). */
 export const MAX_LIST_MEMBERSHIP_SCAN = MAX_GRID_ROWS;
-/** Maximum number of rules a sheet may carry (DoS bound). A rule is one
- *  rectangle (the import splits a rule's sqref): Excel sets no count, and one
- *  "IME off" rule of a Japanese workbook spans 1,024 of them (xlsx-rounds
- *  R422-X46), so the bound is 10,000; `ruleForCell` finds a cell's rule by a
- *  row index, not by walking them all. */
+
+
+
+
+
 export const MAX_VALIDATION_RULES = 10_000;
 /** Most rectangles a sheet's rules cover together, a rule over several areas
  *  counting each (Excel sets no limit; a bound on the page's size). */
@@ -695,7 +695,7 @@ function normalizeMessageText(raw: unknown, max: number): string | undefined {
   // Kept as written: Excel stores a title or message as typed, and a file's
   // prompt often leads with an ideographic space ("　○…その他テナントあり");
   // trimming it made every rule a paste normalizes differ from the file's
-  // (xlsx-rounds R484-X05 E13/E14/WALK1 export.inventory).
+  
   return raw.slice(0, max);
 }
 
@@ -1453,13 +1453,13 @@ export function normalizeRules(raw: unknown): ValidationRule[] {
   return out;
 }
 
-/**
- * `next` (rules worked on in their tidied form, `normalizeRules`) with each
- * rule a command did not change given back as the sheet stored it: the tidying
- * is for reading and comparing, and a stored rule it would rewrite (a list's
- * blank or spaced items, "○, 　," as Excel keeps it) stays word for word
- * (xlsx-rounds R224-X04 E25: adding a rule elsewhere stored that list as "○").
- */
+
+
+
+
+
+
+
 export function withUntouchedRulesAsStored(stored: unknown, next: readonly ValidationRule[]): unknown[] {
   if (!Array.isArray(stored) || stored.length === 0) return [...next];
   const byTidied = new Map<string, unknown[]>();
@@ -1475,7 +1475,7 @@ export function withUntouchedRulesAsStored(stored: unknown, next: readonly Valid
   // rest of its cells under it, Excel's Data Validation): the stored rule's own
   // spelling at the piece's range, as the file still holds that rule. Tidied,
   // a list's values lose their spaces (" justice"), and the save no longer
-  // knew the pieces for the file's rule: xlsx-rounds R571-X98 WALK1, Clear All
+  
   // on F759:H759 left H759 under H2:H1618 in the file, the 296-character list
   // kept as the file spells it. Only a rule over one range whose settings are
   // the stored one's in full (a relative formula moved to another corner is

@@ -150,6 +150,44 @@ export function screenScaleOf(element: HTMLElement): number {
   return own > 0 && drawn > 0 ? drawn / own : 1;
 }
 
+/**
+ * An element's border-box width as the page lays it out, CSS px, fractions
+ * kept: its used width from the computed style (as the Docs text engine reads
+ * a paragraph's, docs-lines' unscale), the padding and border added for a
+ * content box. Null where the style gives no width in px (an inline box, an
+ * element not laid out). offsetWidth is this width rounded to a whole pixel.
+ */
+export function laidOutWidthOf(element: Element, style?: CSSStyleDeclaration | null): number | null {
+  const view = element.ownerDocument?.defaultView;
+  const computed = style ?? (view ? view.getComputedStyle(element) : null);
+  if (!computed || !computed.width.endsWith("px")) return null;
+  const width = Number.parseFloat(computed.width);
+  if (!(width > 0)) return null;
+  if (computed.boxSizing === "border-box") return width;
+  const px = (value: string) => Number.parseFloat(value) || 0;
+  return width + px(computed.paddingLeft) + px(computed.paddingRight) + px(computed.borderLeftWidth) + px(computed.borderRightWidth);
+}
+
+/**
+ * Screen pixels per CSS pixel of the layout `element` is drawn in (a zoom
+ * transform on it or an ancestor): its drawn width over its laid-out width,
+ * fractions kept -- or, for a box whose style gives no width (an inline
+ * box, which a transform does not apply to), the nearest ancestor's. Read
+ * against offsetWidth (screenScaleOf) the scale is off by the width's
+ * rounding: an A4 sheet 793.73 px wide read 794, 0.03 % long, and the same
+ * error in any distance measured on it (Docs layout 85: tabs, list labels,
+ * float wraps, table cells).
+ */
+export function laidOutScaleOf(element: Element): number {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const width = laidOutWidthOf(node);
+    if (width === null) continue;
+    const drawn = node.getBoundingClientRect().width;
+    return drawn > 0 ? drawn / width : 1;
+  }
+  return element instanceof HTMLElement ? screenScaleOf(element) : 1;
+}
+
 /** The scale the CSS transforms of `element` and its ancestors draw it at: the
  * notebook desk's zoom, a window's opening scale. */
 export function transformScaleOf(element: Element | null | undefined): number {
@@ -220,13 +258,19 @@ function ownTransformScale(node: Element, transform?: string, own?: string): num
 const TRANSFORM_WALK_MS = 1000;
 const nodeScales = new WeakMap<Element, StyleAnswer>();
 let transformEpoch = 0;
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+// (The page's window read off globalThis: a build folds `typeof window` to
+// "object" in every browser chunk, a worker's too, and this module is in the
+// page-causal-derive worker's graph -- it threw "window is not defined" as
+
+// tests/unit/worker-graph-typeof-window.)
+const pageWindow = (globalThis as { window?: Window }).window;
+if (pageWindow && typeof pageWindow.addEventListener === "function") {
   const walkAgain = () => {
     transformEpoch += 1;
   };
-  window.addEventListener("mrai:desk-zoom-settled", walkAgain);
-  window.addEventListener("mrai:live-zoom-settled", walkAgain);
-  window.addEventListener("resize", walkAgain);
+  pageWindow.addEventListener("mrai:desk-zoom-settled", walkAgain);
+  pageWindow.addEventListener("mrai:live-zoom-settled", walkAgain);
+  pageWindow.addEventListener("resize", walkAgain);
 }
 
 /** A transform put on or taken off an ancestor by a gesture (a live zoom's

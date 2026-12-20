@@ -34,7 +34,28 @@ export type KeptArrayInput = Readonly<{
   area: readonly [number, number, number, number];
   crc: number;
   count: number;
+  /** [rows, columns] the area has moved, whole, since the file was read (a row
+   *  or column inserted or deleted before it: structural.ts
+   *  keptArrayMovedWithLines). The digest names each value by its place in the
+   *  file, so it is taken over the places less this. Absent: not moved. */
+  shift?: readonly [number, number];
 }>;
+
+
+
+
+
+
+
+export function keptArrayInputSpent(area: readonly [number, number, number, number]): { crc: number; count: number } {
+  return { crc: 0, count: (area[2] - area[0] + 1) * (area[3] - area[1] + 1) + 1 };
+}
+
+/** Whether an input's digest is spent (`keptArrayInputSpent`). */
+export function keptArrayInputIsSpent(input: Pick<KeptArrayInput, "area" | "count">): boolean {
+  const [top, left, bottom, right] = input.area;
+  return input.count > (bottom - top + 1) * (right - left + 1);
+}
 
 /** An array anchor's `keptArray`: the file's values over the range of the
  *  legacy array formula it names ("row:col" from the anchor; a cell the file
@@ -50,12 +71,12 @@ export type KeptArrayResult = Readonly<{
   inputs: readonly KeptArrayInput[];
 }>;
 
-/** The most cells a held array's range spans (the importer's MAX_ARRAY_CELLS).
- *  A range past it is held too when the file's own values of it, from the
- *  anchor to the last row and column holding one, span no more: only those
- *  are laid (`keptArrayResultValue`). A Google Sheets export's
- *  {=SORT('Pivot'!1:1999,2,FALSE)} over A1:DK1999, 229,885 cells, stores
- *  values in A1:B1999 (xlsx-rounds R591-X03). */
+
+
+
+
+
+
 export const MAX_KEPT_ARRAY_CELLS = 200_000;
 const MAX_KEPT_ARRAY_ROWS = 1_048_576;
 const MAX_KEPT_ARRAY_COLUMNS = 16_384;
@@ -102,7 +123,7 @@ export function formulaHoldsCachedResult(formula: string): boolean {
   // after another's "(" -- Google Sheets' IFERROR(__xludf.DUMMYFUNCTION(..),
   // 67.28) -- needs it as its own boundary. Consumed, the unknown function
   // was never seen, the engine calculated IFERROR's fallback and a save
-  // wrote it over the file's value (xlsx-rounds R525-X04, Geocoding F19).
+  
   for (const match of code.matchAll(/(^|[^\w.!$'\]])([A-Za-z_][\w.]*)(?=\s*\()/g)) {
     const name = match[2]!.replace(/^(?:_xlfn\.|_xlws\.)+/i, "").toUpperCase();
     if (name === "IMAGE") return false;
@@ -214,21 +235,25 @@ export function readKeptArrayResult(raw: unknown): KeptArrayResult | null {
   if (!Array.isArray(inputs) || inputs.length > MAX_KEPT_INPUT_AREAS) return null;
   for (const entry of inputs) {
     if (typeof entry !== "object" || entry === null) return null;
-    const { sheet, area, crc, count } = entry as Record<string, unknown>;
+    const { sheet, area, crc, count, shift } = entry as Record<string, unknown>;
     if (typeof sheet !== "string" || !sheet || !Array.isArray(area) || area.length !== 4) return null;
     if (!area.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) return null;
     if ((area[0] as number) > (area[2] as number) || (area[1] as number) > (area[3] as number)) return null;
+    if (shift !== undefined) {
+      if (!Array.isArray(shift) || shift.length !== 2 || !shift.every((n) => Number.isSafeInteger(n))) return null;
+      if ((shift[0] as number) > (area[0] as number) || (shift[1] as number) > (area[1] as number)) return null;
+    }
     if (!Number.isSafeInteger(crc) || (crc as number) < 0 || !Number.isSafeInteger(count) || (count as number) < 0) return null;
   }
   return raw as KeptArrayResult;
 }
 
-/** The array a held array formula answers: the file's values from its anchor
- *  to the last row and column the file stores one in, a cell it stores
- *  nothing for blank. The rest of the range is blank too and is not laid: a
- *  Google Sheets export's array over A1:Z1946 holds values in A1:B836, and
- *  its whole range is past what one array may lay on the grid (50,000 cells),
- *  which read #SPILL! at the anchor (xlsx-rounds R588-X04). */
+
+
+
+
+
+
 export function keptArrayResultValue(kept: KeptArrayResult): { __array: true; grid: CellValue[][] } {
   const places: Array<readonly [number, number, CellValue]> = [];
   let rows = 1;
@@ -363,17 +388,17 @@ function stampedFormulaResult(
   return ["text", display];
 }
 
-/**
- * The entries a sheet's cells carry, for the background calculation's context.
- *
- * `pending`: the workbook's sheets still placeholders (`sheetPending`,
- * lib/spreadsheet/deferred-sheets; lowercased names) and every cell of this
- * sheet. A formula that names one of them would read an empty sheet (0, "")
- * until the page open fills it in, and a save made meanwhile would stamp that
- * and write it to the file as the formula's value (xlsx-rounds R283-X12): it
- * answers the file's last value, which its import stamped, until the sheet is
- * in. Then `pending` is empty and the formula is calculated.
- */
+
+
+
+
+
+
+
+
+
+
+
 export function keptFormulaResultEntries(
   cells: Readonly<Record<string, { value?: unknown; keptResult?: unknown; keptArray?: unknown; arrayRef?: unknown } | undefined>>,
   covered: ReadonlySet<string>,

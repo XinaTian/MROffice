@@ -1112,6 +1112,13 @@ export interface ChartBlockFormat {
   errorBarsX?: ChartErrorBars;
   /** Native line paint for the X error bars. */
   errorBarXStyle?: PresentationChartAreaStyle;
+  
+
+
+
+
+
+  seriesErrorBarsX?: readonly ChartSeriesErrorBars[];
   /** Native up/down bars comparing the first and last line series. */
   upDownBars?: boolean;
   /** Native paint for categories where the last series is above the first. */
@@ -2329,6 +2336,7 @@ export function chartDataLabelPointPositions(
 
 
 
+
 export function chartLabelOverridesForType(
   overrides: readonly ChartDataLabelOverride[] | undefined,
   family: ChartFamily,
@@ -2344,6 +2352,8 @@ export function chartLabelOverridesForType(
     }
     if (label.dataLabelPercentage === true && family !== "pie") delete label.dataLabelPercentage;
     if (label.dataLabelBubbleSize === true && !bubble) delete label.dataLabelBubbleSize;
+    // A dragged label's line off a type that draws none (a 3-D chart): the label keeps its place.
+    if (label.leaderLine !== undefined && !chartSupportsDraggedLabelLeaderLines(family, subtype)) delete label.leaderLine;
     return Object.keys(label).some((key) => key !== "seriesIndex" && key !== "pointIndex") ? [label] : [];
   });
   return kept.length ? kept : undefined;
@@ -4292,6 +4302,24 @@ export function chartFormatFollowingDataEdit(
     if (moved.length) next.seriesErrorBars = moved;
     else delete next.seriesErrorBars;
   }
+  if (format.seriesErrorBarsX) {
+    const moved = format.seriesErrorBarsX
+      .flatMap((entry) => {
+        const to = seriesTo.get(entry.seriesIndex);
+        return to === undefined ? [] : [{ ...entry, seriesIndex: to }];
+      })
+      .sort((left, right) => left.seriesIndex - right.seriesIndex);
+    if (moved[0]?.seriesIndex === 0) {
+      const [first] = moved.splice(0, 1);
+      if (!next.errorBarsX) {
+        next.errorBarsX = first.errorBars;
+        if (first.style) next.errorBarXStyle = first.style;
+        else delete next.errorBarXStyle;
+      }
+    }
+    if (moved.length) next.seriesErrorBarsX = moved;
+    else delete next.seriesErrorBarsX;
+  }
   if (format.sliceStyles) {
     const styles = format.sliceStyles.flatMap((style) => {
       const to = category(style.pointIndex);
@@ -5670,6 +5698,26 @@ export function validateChartBlockAttrsV2(
           );
         }
       }
+      if (value.format.seriesErrorBarsX !== undefined) {
+        const entries = normalizeChartSeriesErrorBars(value.format.seriesErrorBarsX);
+        const listed =
+          isRecord(value.data) && Array.isArray(value.data.series) ? value.data.series.length : 0;
+        if (
+          !entries ||
+          !Array.isArray(value.format.seriesErrorBarsX) ||
+          entries.length !== value.format.seriesErrorBarsX.length ||
+          value.chartType !== "xy" ||
+          !chartSupportsErrorBars(value.chartType, value.chartSubtype) ||
+          entries.some((entry) => entry.seriesIndex >= listed)
+        ) {
+          issue(
+            issues,
+            "format.seriesErrorBarsX",
+            "format.seriesErrorBarsX",
+            "requires Office error amounts on existing series of an X Y chart after the first, listed series by series",
+          );
+        }
+      }
       if (value.format.errorBarsX !== undefined) {
         if (
           !normalizeChartErrorBars(value.format.errorBarsX) ||
@@ -6037,6 +6085,21 @@ function legacyToData(
   return data;
 }
 
+
+
+
+
+
+function chartCategoriesAreTheirPlaces(data: ChartData): boolean {
+  return data.kind !== "category" || data.categories.every((name, index) => String(name) === String(index + 1));
+}
+
+function stillBlankSeriesNames(data: ChartData, blank: number[]): { legendBlankNames?: number[] } {
+  const names = data.kind === "category" ? data.series.map((series) => series.name) : [];
+  const kept = blank.filter((index) => names[index] === undefined || /^Series \d+$/.test(String(names[index])));
+  return kept.length > 0 ? { legendBlankNames: kept } : {};
+}
+
 function safeV2Attrs(record: Record<string, unknown>): ChartBlockAttrsV2 {
   const family = isChartFamily(record.chartType) ? record.chartType : "column";
   const requestedSubtype = isChartSubtype(record.chartSubtype)
@@ -6206,7 +6269,7 @@ function safeV2Attrs(record: Record<string, unknown>): ChartBlockAttrsV2 {
         record.format.hiddenSeries.every((index) => Number.isInteger(index))
           ? { hiddenSeries: [...(record.format.hiddenSeries as number[])] }
           : {}),
-        ...(record.format.categoryNamesBlank === true ? { categoryNamesBlank: true } : {}),
+        ...(record.format.categoryNamesBlank === true && chartCategoriesAreTheirPlaces(data) ? { categoryNamesBlank: true } : {}),
         ...(typeof record.format.blankTitleSizePt === "number" && record.format.blankTitleSizePt > 0
           ? { blankTitleSizePt: record.format.blankTitleSizePt } : {}),
         ...(typeof record.format.blankTitleY === "number" && record.format.blankTitleY >= 0 && record.format.blankTitleY < 1
@@ -6226,7 +6289,7 @@ function safeV2Attrs(record: Record<string, unknown>): ChartBlockAttrsV2 {
           : {}),
         ...(Array.isArray(record.format.legendBlankNames) &&
         record.format.legendBlankNames.every((index) => Number.isInteger(index))
-          ? { legendBlankNames: [...(record.format.legendBlankNames as number[])] }
+          ? stillBlankSeriesNames(data, record.format.legendBlankNames as number[])
           : {}),
         ...(Array.isArray(record.format.hiddenCategories) &&
         record.format.hiddenCategories.every((index) => Number.isInteger(index))
@@ -6392,6 +6455,9 @@ function safeV2Attrs(record: Record<string, unknown>): ChartBlockAttrsV2 {
           : {}),
         ...(normalizeChartSeriesErrorBars(record.format.seriesErrorBars)
           ? { seriesErrorBars: normalizeChartSeriesErrorBars(record.format.seriesErrorBars) }
+          : {}),
+        ...(normalizeChartSeriesErrorBars(record.format.seriesErrorBarsX)
+          ? { seriesErrorBarsX: normalizeChartSeriesErrorBars(record.format.seriesErrorBarsX) }
           : {}),
         ...(normalizeChartErrorBars(record.format.errorBarsX)
           ? { errorBarsX: normalizeChartErrorBars(record.format.errorBarsX) }

@@ -34,6 +34,55 @@ const rowsOf = (block: Rec): Rec[] => {
   return rows && rows.length > 0 && rows.every((row) => row !== null) ? (rows as Rec[]) : [block];
 };
 
+
+
+
+
+
+
+
+
+
+export interface DrawnSpacingBox {
+  /** `source.nativeSpacingPercents`, when the import names them. */
+  readonly percents: readonly number[];
+  /** The box's own size, points. */
+  readonly fontSize?: number;
+  /** `a:normAutofit@fontScale`, of 1. */
+  readonly fontScale?: number;
+}
+
+/** The box's side of {@link powerPointDrawnSpacing}. */
+export function drawnSpacingBox(block: unknown): DrawnSpacingBox {
+  const value = record(block);
+  const source = record(value?.source);
+  const stated = source?.nativeSpacingPercents;
+  const scale = record(source?.nativeAutofitReceipt)?.fontScale;
+  const size = record(value?.style)?.fontSize ?? value?.fontSize;
+  return {
+    percents: Array.isArray(stated) ? stated.filter(finite) : [],
+    ...(finite(size) && size > 0 ? { fontSize: size } : {}),
+    ...(finite(scale) && scale > 0 && scale < 100_000 ? { fontScale: scale / 100_000 } : {}),
+  };
+}
+
+/** The points PowerPoint draws a paragraph's spacing of `points` at, its text of `sizes` points (none known: as stated). */
+export function powerPointDrawnSpacing(points: number, sizes: readonly number[], box: DrawnSpacingBox): number {
+  if (!(points > 0) || Math.abs(points - Math.round(points)) < 0.004) return points;
+  const stated = sizes.length > 0 ? sizes : box.fontSize !== undefined ? [box.fontSize] : [];
+  if (stated.length === 0) return points;
+  const largest = Math.max(...stated);
+  const scaled = box.fontScale !== undefined ? largest * box.fontScale : largest;
+  // A share of the type as read: its size, or the shrunk one, rounded to a whole point or not.
+  const bases = [...new Set([largest, scaled, Math.floor(scaled + 0.5)])];
+  const isShare = (percent: number) => bases.some((size) => Math.abs(drawnAt(percent, size) - points) < 0.006);
+  // A page read before the import named its percentages: a multiple of 5 % is one.
+  const shares = box.percents.length > 0
+    ? box.percents
+    : bases.map((size) => Math.round((points / (size * PERCENT_SPACING_LINE)) * 20) * 5).filter((percent) => percent > 0);
+  return shares.some(isShare) ? points : Math.floor(points + 0.5 + 1e-6);
+}
+
 /** `block` with the percentage spacing of the rows whose size changed since `previous` recomputed; `block` itself when none did. */
 export function blockWithSpacingPercentsFollowed<B>(block: B, previous: unknown): B {
   const now = record(block);

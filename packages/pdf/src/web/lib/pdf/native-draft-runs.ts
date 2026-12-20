@@ -7,7 +7,9 @@ import type {
   PdfNativeDeviceColor,
   PdfNativeTextFontOption,
   PdfNativeTextPropertyDraft,
+  PdfNativeTextPropertyProof,
 } from "./engine/native/list-text-fidelity";
+import { pdfNativeTextMatrixIsSlanted } from "./native-synthetic-style";
 import type { PdfTextStyleRun } from "@mrnote/core/web/lib/pdf/text-style-runs.ts";
 
 function hexOf(color: PdfNativeDeviceColor | undefined): string | undefined {
@@ -59,4 +61,70 @@ export function pdfNativeDraftTextRuns(input: {
   }
   if (at < input.text.length) runs.push(plain(input.text.slice(at)));
   return runs;
+}
+
+/** What a line's box is given of the box it becomes (its layout draft). */
+export interface PdfNativeHandedOverBoxFields {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly angle: number;
+  readonly fontSize: number;
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly color: string;
+  readonly align: "left" | "center" | "right";
+  readonly underline?: boolean;
+  readonly strikethrough?: boolean;
+}
+
+
+
+
+
+
+
+
+
+
+export function pdfNativeHandedOverBoxLayout<T extends PdfNativeHandedOverBoxFields>(input: {
+  readonly layout: T;
+  readonly text: string;
+  readonly draft: PdfNativeTextPropertyDraft | null;
+  readonly proof: Pick<PdfNativeTextPropertyProof, "original" | "fonts"> | null;
+  readonly shown: Readonly<{ x: number; y: number; width: number; height: number; angle: number }> | null;
+}): T {
+  const { layout, draft, proof, shown, text } = input;
+  const framed: T = shown && shown.width > 0 && shown.height > 0
+    ? { ...layout, x: shown.x, y: shown.y, width: shown.width, height: shown.height, angle: shown.angle }
+    : layout;
+  if (!draft) return framed;
+  const original = proof?.original ?? null;
+  const face = proof?.fonts.find((font) => font.resourceName === draft.fontResourceName);
+  const size = original && original.fontSize > 0 && draft.fontSize > 0 ? draft.fontSize / original.fontSize : 1;
+  const color = original && hexOf(draft.color) !== hexOf(original.color) ? hexOf(draft.color) : undefined;
+  return {
+    ...framed,
+    fontSize: framed.fontSize * size,
+    bold: draft.syntheticBold ?? (framed.bold || Boolean(face?.bold)),
+    italic: framed.italic || Boolean(face?.italic) ||
+      Boolean(draft.textMatrixLinear && pdfNativeTextMatrixIsSlanted(draft.textMatrixLinear)),
+    ...(color ? { color } : {}),
+    align: draft.alignment === "center" || draft.alignment === "right" ? draft.alignment : framed.align,
+    ...pdfNativeDraftBoxRules(draft, text),
+  };
+}
+
+/** The rules a line's draft gives the whole of its text, as a box's own. (On
+ * part of it a rule is the line's writer's: these runs carry none.) A box
+ * resized before it was left has a layout draft of its own, which states no
+ * rule: the underline pressed on the words went with the resize. */
+export function pdfNativeDraftBoxRules(draft: PdfNativeTextPropertyDraft | null, text: string):
+  { underline?: true; strikethrough?: true } {
+  const ruled = (style: "underline" | "strikethrough") =>
+    Boolean(draft?.addTextRules?.includes(style) || draft?.textRuleParts?.some((part) =>
+      part.style === style && part.on && part.start <= 0 && part.end >= text.trimEnd().length));
+  return { ...(ruled("underline") ? { underline: true as const } : {}),
+    ...(ruled("strikethrough") ? { strikethrough: true as const } : {}) };
 }

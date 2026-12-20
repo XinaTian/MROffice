@@ -180,6 +180,8 @@ export interface PresentationInsertRibbonTabCtl {
   executeVideoFileFromTrigger: (trigger: HTMLElement | null) => void;
   ribbonRunLinkSelection: boolean;
   ribbonObjectLinkBlockId: string | null;
+  /** The words in edit keep a link the save cannot rewrite (an imported run link, a table kept whole). */
+  ribbonLinkNativeUnavailable: boolean;
   insertCapacityReached: boolean;
   narrationRecorderSupported: boolean;
   narrationRecorderBusy: boolean;
@@ -260,6 +262,7 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
     executeVideoFileFromTrigger,
     ribbonRunLinkSelection,
     ribbonObjectLinkBlockId,
+    ribbonLinkNativeUnavailable,
     insertCapacityReached,
     narrationRecorderSupported,
     narrationRecorderBusy,
@@ -832,7 +835,7 @@ export function PresentationInsertRibbonTab({ ctl }: { ctl: PresentationInsertRi
                           icon={<OfficeSemanticIcon semanticId="link.insert" size={24} />}
                           label={t("presentation.link")}
                           disabled={!ribbonRunLinkSelection && !ribbonObjectLinkBlockId}
-                          disabledReason={!ribbonRunLinkSelection && !ribbonObjectLinkBlockId ? t(ribbonTextBlock?.source?.nativeRunLinkPreserveOnly === true ? "presentation.linkDialog.nativeUnavailable" : "presentation.linkDialog.selectText") : undefined}
+                          disabledReason={!ribbonRunLinkSelection && !ribbonObjectLinkBlockId ? t(ribbonLinkNativeUnavailable ? "presentation.linkDialog.nativeUnavailable" : "presentation.linkDialog.selectText") : undefined}
                           onClick={() => {
                             if (ribbonRunLinkSelection) openSelectedTextLink();
                             else if (ribbonObjectLinkBlockId) openObjectLinkDialog(ribbonObjectLinkBlockId, "link");

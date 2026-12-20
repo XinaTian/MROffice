@@ -131,7 +131,8 @@
   padding: 4px 6px;
 }
 
-.card:has(> [data-smartart-menu-preview]) > span:not(.preview) {
+ 
+.card > .preview[data-smartart-menu-preview] ~ span {
   font-size: 12px;
   line-height: 16px;
   text-align: center;

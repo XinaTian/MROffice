@@ -140,8 +140,9 @@ function keptResultFollowingRewrite(
 ): unknown {
   if ((globalThis as { __sheetKeptResultRenameOff?: boolean }).__sheetKeptResultRenameOff) return kept;
   if (!isRecord(kept) || kept.formula !== formula) return kept;
-  if (!Array.isArray(kept.inputs) || !keptInputSheet) return { ...kept, formula: next };
+  if (!Array.isArray(kept.inputs) || !keptInputSheet) return next === formula ? kept : { ...kept, formula: next };
   const inputs: unknown[] = [];
+  let renamed = false;
   for (const input of kept.inputs) {
     if (!isRecord(input) || typeof input.sheet !== "string") {
       inputs.push(input);
@@ -149,9 +150,10 @@ function keptResultFollowingRewrite(
     }
     const sheet = keptInputSheet(input.sheet);
     if (sheet === null) return undefined;
+    if (sheet !== input.sheet) renamed = true;
     inputs.push(sheet === input.sheet ? input : { ...input, sheet });
   }
-  return { ...kept, formula: next, inputs };
+  return next === formula && !renamed ? kept : { ...kept, formula: next, inputs };
 }
 
 function rewriteCells(
@@ -181,13 +183,22 @@ function rewriteCells(
       }
       const formula = cell.formula;
       const rewrittenFormula = (nextCell as JsonRecord).formula;
-      if (
-        nextCell !== cell && cell.keptResult !== undefined &&
-        typeof formula === "string" && typeof rewrittenFormula === "string" && rewrittenFormula !== formula
-      ) {
-        const kept = keptResultFollowingRewrite(cell.keptResult, formula, rewrittenFormula, keptInputSheet);
-        if (kept === undefined) delete (nextCell as JsonRecord).keptResult;
-        else (nextCell as JsonRecord).keptResult = kept;
+      // A held result follows its formula; a legacy array's kept values
+      // (keptArray) likewise: the same record shape, its digests naming places
+      
+      // name it, so a renamed or copied sheet's own cells keep their text while
+      
+      
+      const unnamed = !(globalThis as { __sheetKeptOwnSheetRenameOff?: boolean }).__sheetKeptOwnSheetRenameOff && Boolean(keptInputSheet);
+      for (const field of ["keptResult", "keptArray"] as const) {
+        const held = cell[field];
+        if (held === undefined || typeof formula !== "string" || typeof rewrittenFormula !== "string") continue;
+        if (rewrittenFormula === formula ? !unnamed : nextCell === cell) continue;
+        const kept = keptResultFollowingRewrite(held, formula, rewrittenFormula, keptInputSheet);
+        if (kept === held) continue;
+        if (nextCell === cell) nextCell = { ...cell };
+        if (kept === undefined) delete (nextCell as JsonRecord)[field];
+        else (nextCell as JsonRecord)[field] = kept;
       }
     }
     if (nextCell !== cell) changed = true;
@@ -458,7 +469,7 @@ export function invalidateDeletedSheetReferences<T extends object>(
     // A held result that read the deleted sheet is of inputs that are gone.
     keptInputSheet: (name) => (name.toUpperCase() === deletedName.toUpperCase() ? null : name),
     // A chart's series reference to the deleted sheet is the bare #REF!
-    // Excel writes (`<c:f>#REF!</c:f>`, Excel 16 Mac, evidence/xprobe-misc7;
+    
     
     seriesRewrite: (formula) => {
       const broken = invalidate(formula);
@@ -469,7 +480,7 @@ export function invalidateDeletedSheetReferences<T extends object>(
     },
     // A name's formula is stored bare (`Table6[]`, no `=`): a reference to a
     // table that goes with the sheet breaks there too, as Excel's does
-    // (xlsx-rounds R450-X51 E18: `Table8.3` read Table6[] after the delete).
+    
     nameRewrite: (formula) => {
       if (formula.startsWith("=")) return invalidate(formula);
       const broken = invalidate(`=${formula}`);

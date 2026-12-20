@@ -379,6 +379,7 @@ const PIVOT_CHART_REFRESH_LOSSES = [
   "errorBarsX",
   "errorBarXStyle",
   "seriesErrorBars",
+  "seriesErrorBarsX",
 ] as const;
 
 /**

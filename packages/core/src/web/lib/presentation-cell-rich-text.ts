@@ -350,6 +350,80 @@ export function mapCellTextRange(
   ]);
 }
 
+/**
+ * Insert > Link on a cell's words (PowerPoint's Insert Hyperlink, Ctrl+K): the
+ * link a run carries (`href`, the address or `slide://` / `slide-action://`
+ * jump, and its ScreenTip `linkTooltip`) is not a character format -- Clear
+ * All Formatting keeps it, as a text box's does -- so it is not among
+ * `CELL_CHARACTER_FIELDS` and has its own writer. `link` null takes the link
+ * (and its ScreenTip) off the range.
+ */
+export interface CellTextLink {
+  readonly href: string;
+  readonly linkTooltip?: string;
+}
+
+/**
+ * Whether a table's cells take a new or removed link: not a table the import
+ * keeps whole in the file (`tableDisposition` "preserve-only"), whose cells
+ * the save does not rewrite -- a link given there would be declined.
+ */
+export function tableCellLinksWritable(block: { readonly source?: unknown }): boolean {
+  const source = block.source as { tableDisposition?: unknown } | undefined;
+  return source?.tableDisposition !== "preserve-only";
+}
+
+function cellStyleWithLink(style: RunStyle | undefined, link: CellTextLink | null): RunStyle | undefined {
+  const next: RunStyle = { ...style };
+  delete next.href;
+  delete next.linkTooltip;
+  if (link) {
+    next.href = link.href;
+    if (link.linkTooltip) next.linkTooltip = link.linkTooltip;
+  }
+  return normalizeCellCharacterStyle(next);
+}
+
+/** The runs with the link on (or off) every character of `range`; an empty or invalid range changes nothing. */
+export function linkCellTextRange(
+  runs: readonly TextRun[],
+  range: CellTextRange,
+  link: CellTextLink | null,
+): TextRun[] {
+  const text = runs.map((run) => run.text).join("");
+  if (!validCellTextRange(text, range) || range.start === range.end) return [...runs];
+  return mergeCellTextRuns([
+    ...sliceRuns(runs, 0, range.start),
+    ...sliceRuns(runs, range.start, range.end).map((run) => ({ ...run, style: cellStyleWithLink(run.style, link) })),
+    ...sliceRuns(runs, range.end, text.length),
+  ]);
+}
+
+/**
+ * The runs that take the place of `range` when the Link dialog's OK writes
+ * `displayText` linked there: the range's own runs linked when the text is
+ * unchanged, else the new text in one run of the format of its first
+ * character (a caret: the character before it), as a text box's Text to
+ * Display does. Null when `displayText` is empty or holds a line break.
+ */
+export function cellRunsLinkedOverRange(
+  runs: readonly TextRun[],
+  range: CellTextRange,
+  displayText: string,
+  link: CellTextLink,
+): TextRun[] | null {
+  const text = runs.map((run) => run.text).join("");
+  if (!validCellTextRange(text, range) || !displayText || /[\r\n\u0000-\u001f]/.test(displayText)) return null;
+  if (displayText === text.slice(range.start, range.end)) {
+    return mergeCellTextRuns(sliceRuns(runs, range.start, range.end).map((run) => ({ ...run, style: cellStyleWithLink(run.style, link) })));
+  }
+  const style = cellStyleWithLink(
+    range.start === range.end ? cellCharacterStyleAt(runs, range.start) : cellCharacterStyleAt(runs, range.start + 1),
+    link,
+  );
+  return [style ? { text: displayText, style } : { text: displayText }];
+}
+
 export function cellCharacterStyleAt(
   runs: readonly TextRun[],
   offset: number,
@@ -450,12 +524,12 @@ export function insertCellEquation(
   equation: CellEquation,
   style?: RunStyle,
 ): TextRun[] | null {
+  const replaced = cellEquationInRange(runs, range);
   const math = normalizeRunMath(
-    { latex: equation.latex, display: equation.display === true },
+    { latex: equation.latex, display: equation.display === true, wordsFont: replaced?.run.math?.wordsFont },
     equation.text,
   );
   if (!equation.text || !math) return null;
-  const replaced = cellEquationInRange(runs, range);
   const runStyle =
     style ??
     replaced?.run.style ??

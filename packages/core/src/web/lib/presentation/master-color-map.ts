@@ -14,6 +14,8 @@ import type {
 export interface PresentationMasterColorMapRecord {
   colorMap?: DeckThemeColorMap;
   mappedColors?: Readonly<Record<(typeof DECK_THEME_MAPPED_COLORS)[number], string>>;
+  /** The scheme of the theme the master is bound to (readings row 1056). */
+  colorSlots?: Partial<Record<string, string>>;
 }
 
 type MappedName = (typeof DECK_THEME_MAPPED_COLORS)[number];

@@ -99,6 +99,9 @@ const IMPORT_LOSS_MESSAGE_KEY: Readonly<Record<string, string>> = {
   
   // export keep the original.
   pptx_picture_src_refused: "pptxPictureSrcRefused",
+  // A picture of a SmartArt graphic the page cannot name by its part: its
+  // frame stands empty where it is.
+  pptx_diagram_picture_not_drawn: "pptxPictureSrcRefused",
   
   // TRIAGE 25): the slide stands empty here; saving and every download keep
   // its shapes as they are in the file (reading 820).
@@ -125,6 +128,9 @@ const IMPORT_LOSS_MESSAGE_KEY: Readonly<Record<string, string>> = {
   xlsx_drawing_shape_picture_fill_not_drawn: "xlsxDrawingShapePictureFill",
   xlsx_drawing_shape_3d_not_drawn: "xlsxDrawingShape3d",
   xlsx_drawing_shape_text_layout_not_drawn: "xlsxDrawingShapeTextLayout",
+  // A visible outer shadow whose sx/sy/kx/ky the page cannot state (a theme
+  
+  xlsx_drawing_shape_shadow_scale_not_drawn: "xlsxDrawingShapeShadowScale",
   // Docs. The projection has recorded these as named receipts all along; what
   // they never had was a surface a reader sees
   // (docs/office-graphics/SHAPE-IMPORT-AUDIT.md §39).

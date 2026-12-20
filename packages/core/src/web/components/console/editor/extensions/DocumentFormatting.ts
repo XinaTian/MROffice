@@ -1585,14 +1585,14 @@ function applyDocumentFormattingDecorations(
   return added.length ? next.add(tr.doc, added) : next;
 }
 
-/**
- * Word measures a first-line indent in characters (`w:firstLineChars`, the
- * editor's `textIndent` em) in the size of the paragraph's text, not of the
- * paragraph style: firstLineChars="200" before 20pt text indents 40pt
- * (Word 16, probe-indent: the 20pt paragraph starts 41.2pt in, glyph
- * bearing included; the 11pt one 22pt). CSS `em` is the paragraph
- * element's size, so the paragraph is told its first run's size.
- */
+
+
+
+
+
+
+
+
 function firstLineCharsUnitDecorations(
   doc: PmNode,
   from = 0,

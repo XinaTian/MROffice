@@ -50,6 +50,11 @@ export function blockWithLink<T extends PresentationBlock>(
   if (next.href !== undefined || currentTooltip !== undefined) {
     delete next.href;
     delete next.linkTooltip;
+    // Action Settings' "Highlight click" belongs to a click target: with the
+    // link gone and no click action left it highlights nothing, and the page
+    
+    // with Highlight click, then Remove Link -- 400 invalid_page_content).
+    if (!("clickAction" in next)) delete (next as { clickHighlight?: unknown }).clickHighlight;
     return next;
   }
   return null;

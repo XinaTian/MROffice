@@ -1499,7 +1499,7 @@ export function CroppedImageContent(props: Parameters<typeof CroppedImageDrawing
   // Crop to Shape (PPT-A132) inside, Picture Effects (Glow, Reflection, Soft
   // Edges, Bevel, 3-D Rotation) framing the picture's whole drawing (PPT-A127).
   return (
-    <PresentationPictureEffectsFrame block={props.block} fillParent={props.fillParent}>
+    <PresentationPictureEffectsFrame block={props.block} fillParent={props.fillParent} castByDrawing>
       <PresentationClipShapeFrame
         clipShape={clipShape}
         adjustments={(props.block as { clipShapeAdjustments?: unknown }).clipShapeAdjustments}

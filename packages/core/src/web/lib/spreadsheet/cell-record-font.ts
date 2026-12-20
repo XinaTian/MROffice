@@ -48,7 +48,7 @@ export function dropRecordFontOverridden(
   previous?: Record<string, unknown>,
 ): void {
   // Another face: the class the record stated of its old one (`fontRecord`, by
-  // which Windows draws a face it lacks) is not the new face's (xlsx-rounds
+  
   // R426-X90 WALK1: Times New Roman over a charset-1 record read back without it).
   if ("fontFamily" in patch && !("fontRecord" in patch) && patch.fontFamily !== previous?.fontFamily) {
     delete style.fontRecord;
@@ -56,7 +56,7 @@ export function dropRecordFontOverridden(
   // A colour of the cell's own: the record's ink is that colour, no longer
   // automatic (`fontInkAutomatic`, reading rows 1188/1189/1192 mark only a
   // record with no colour). The file it is saved to reads back unmarked
-  // (xlsx-rounds R529-X91 WALK1: Font Color #ffc000 over marked cells).
+  
   if (typeof patch.color === "string" && patch.color !== "") delete style.fontInkAutomatic;
   if ("bold" in patch) delete style.cellFontBold;
   if ("italic" in patch) delete style.cellFontItalic;
@@ -67,11 +67,11 @@ export function dropRecordFontOverridden(
   }
 }
 
-/** The cell with its record's font drawn once no run is left to say
- * otherwise (recordFontDrawn): a write that takes a rich cell's runs away --
- * Clear Contents, a fill over it -- leaves the record's bold the cell's, as the
- * file it is saved to and Excel read it (xlsx-rounds R325-X07 WALK1: a page
- * still saying cellFontBold over an emptied cell read back bold). */
+
+
+
+
+
 export function withRecordFontIfPlain<T extends { runs?: unknown; style?: unknown }>(cell: T): T {
   if (Array.isArray(cell.runs) && cell.runs.length > 0) return cell;
   if (!cell.style || typeof cell.style !== "object") return cell;

@@ -72,6 +72,11 @@ const OBJECT_DELETION_NODE_TYPES = new Set([
   // A field deleted with Track Changes on (reading generation 404).
   "documentField",
 ]);
+/**
+ * Node types whose insertion is one object revision (OBJECT_INSERTION_NODE_KINDS): those, and a cover page put in
+ * with Track Changes on (docx reading 591), which carries its insertion but is never a tracked deletion.
+ */
+const OBJECT_INSERTION_NODE_TYPES = new Set([...OBJECT_DELETION_NODE_TYPES, "documentCoverPage"]);
 // Persisted editor documents use the same depth ceiling. Keep this boundary
 // independent so legacy/corrupt rows cannot reach recursive browser exporters.
 export const MAX_EXPORT_TREE_DEPTH = MAX_DOCUMENT_DEPTH;
@@ -136,7 +141,7 @@ function projectNode(
   // as a plain object.
   const objectInserted =
     typeof node.type === "string" &&
-    OBJECT_DELETION_NODE_TYPES.has(node.type) &&
+    OBJECT_INSERTION_NODE_TYPES.has(node.type) &&
     attrs !== null &&
     attrs[OBJECT_INSERTION_ATTR] != null;
   if (policy === "reject" && objectInserted) return null;

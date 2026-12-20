@@ -639,9 +639,13 @@ export function SpreadsheetShapeView({
           // The preview's view box bleeds past the geometry; the `<svg>` is
           // sized out by that bleed so the shape itself fills the anchored
           // box, the way Excel draws it (a custom outline has no bleed).
+          // The bleed is no part of the shape: it takes no press (6 % of a
+          // wide text box on each side, half a callout's width, stood over
+          // the cells beside it -- R604-X10); what is drawn there does.
           <span
             aria-hidden="true"
             data-spreadsheet-shape-geometry=""
+            className="pointer-events-none"
             style={
               shape.customPath || isSpreadsheetCustomShapeStyle(shape)
                 ? { display: "block", position: "absolute", inset: 0 }
@@ -715,7 +719,7 @@ export function SpreadsheetShapeView({
             // paint, so it replaces the alignment with it: the style states a
             // centred pen and nothing inherits the package's inset one.
             strokeAlign={smartArtOutline ? undefined : shape.strokeAlign}
-            className="h-full w-full"
+            className="h-full w-full [&>*]:pointer-events-auto"
           />
           </span>
         ))}

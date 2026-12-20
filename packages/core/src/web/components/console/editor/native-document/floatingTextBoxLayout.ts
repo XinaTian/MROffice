@@ -2223,6 +2223,40 @@ export function floatStandsAfterHost(host: Element, wrapper: Element): boolean {
   return Boolean(host.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
+/**
+ * A side-wrapped shape laid out in its table cell (`layoutInCell`) whose
+ * paragraph is above it in the cell: the shadow is measured in the cell (the
+ * frame its geometry is in), not on the sheet. Word draws such a shape from its
+ * paragraph's top and wraps that paragraph's lines (R535-D12's lesson tables:
+ * an icon at the top of "Learning Outcome" and "Preparation", the heading set
+ * beside it; drawn as a float after the heading, the icon stood a line low and
+ * every lesson's table was a line taller, 48 lessons). `window.__docsCellShadowOff
+ * = true`: no shadow in a cell, the float drops to its place in the flow, as before.
+ */
+export function cellShadowOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsCellShadowOff?: boolean }).__docsCellShadowOff === true;
+}
+
+/** Whether `frame` is the cell `wrapper` is laid out in, and shadows are on there. */
+function shadowInOwnCell(wrapper: HTMLElement, frame: HTMLElement): boolean {
+  return !cellShadowOff() && frame.matches("td, th") && wrapper.closest("td, th") === frame;
+}
+
+/** The box an absolutely placed element's `left`/`top` are taken from: its
+ * nearest positioned ancestor (`fallback` when there is none). */
+export function positionedAncestor(element: HTMLElement, fallback: HTMLElement): HTMLElement {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const position = getComputedStyle(node).position;
+    if (position && position !== "static") return node;
+  }
+  return fallback;
+}
+
+/** What the host paragraph and the shadow's frame are matched by: the cell, or the sheet. */
+export function shadowFrameSelector(wrapper: HTMLElement, frame: HTMLElement): string {
+  return shadowInOwnCell(wrapper, frame) ? "td, th" : "article[data-page-sheet]";
+}
+
 function aboveFlowShadow(
   view: EditorView,
   wrapper: HTMLElement,
@@ -2249,7 +2283,7 @@ function aboveFlowShadow(
   // 102, 123 px in one opening; one line or two at random, Word two).
   if (!firstLineShadowOff()) {
     const host = wrapper.dataset.floatHostAnchor ? hosts.get(wrapper.dataset.floatHostAnchor) : null;
-    if (host && host.closest("article[data-page-sheet]") === sheet && (host.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
+    if (host && host.closest(shadowFrameSelector(wrapper, sheet)) === sheet && (host.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
       const firstLinePx = firstLineHeightPx(host, scale.y || 1);
       if (firstLinePx > 0 && placement.topPx - distTopPx < flowTopPx + firstLinePx - 0.5) {
         return pictureShadowSpec(view, wrapper, anchor, geometry, sheet, hosts, flowTopPx, scale);
@@ -2293,7 +2327,7 @@ function pictureShadowSpec(
   flowTopPx: number,
   scale: { x: number; y: number },
 ): FloatShadowSpec | null {
-  if (floatFlowMode(anchor) !== "float" || wrapper.closest("td, th")) return null;
+  if (floatFlowMode(anchor) !== "float" || (wrapper.closest("td, th") && !shadowInOwnCell(wrapper, sheet))) return null;
   // A chart is anchored in a paragraph of its own more often than not (Word's
   // Insert > Chart, and every chart this product writes), which the page
   // holds as the chart's block: its place in the flow is that paragraph's.
@@ -2305,7 +2339,7 @@ function pictureShadowSpec(
       : null;
   const host =
     (wrapper.dataset.floatHostAnchor ? hosts.get(wrapper.dataset.floatHostAnchor) : null) ?? ownBlock;
-  if (!host || host.closest("article[data-page-sheet]") !== sheet) return null;
+  if (!host || host.closest(shadowFrameSelector(wrapper, sheet)) !== sheet) return null;
   if (Number.parseInt(getComputedStyle(sheet).columnCount, 10) > 1) return null;
   const placement = placeFloatOnPage(anchor, { ...geometry, flowTopPx });
   const distances = floatWrapDistancesPx(anchor);
@@ -3552,7 +3586,9 @@ function applyShapePlacement(
     wrapper.style.margin = "0";
     wrapper.style.shapeOutside = "";
     wrapper.style.position = "absolute";
-    const parent = wrapper.offsetParent instanceof HTMLElement ? wrapper.offsetParent : sheet;
+    // (In a cell, the box it is placed against: a cell is the offset parent
+    // of what it holds whether or not it is positioned itself.)
+    const parent = sheet.matches("td, th") ? positionedAncestor(wrapper, sheet) : wrapper.offsetParent instanceof HTMLElement ? wrapper.offsetParent : sheet;
     const scale = paginationLayoutScale(wrapper);
     const parentRect = parent.getBoundingClientRect();
     const sheetRect = sheet.getBoundingClientRect();
@@ -4930,8 +4966,10 @@ function layoutShapes(
     // paragraph origin from there and walked down the page by its offset on
     // every pass (0.5" below its paragraph, drawn 228pt low).
     const outOfFlow = (ink && outOfFlowInk(wrapper)) || (!overlay && wrapper.style.position === "absolute");
+    // (In its cell too, once a shadow drew it out of the flow there.)
+    const cellShadow = cell !== null && !cellShadowOff();
     const fallbackTopPx =
-      outOfFlow && !cell
+      outOfFlow && (!cell || cellShadow)
         ? (inFlowTopOf(wrapper, scale.y || 1) - containerRect.top) / (scale.y || 1)
         : originPx.topPx;
     const flowTopPx = flowTopIn(wrapper, container, hosts, fallbackTopPx, scale.y, rectOf);
@@ -4976,12 +5014,13 @@ function layoutShapes(
       continue;
     }
     overlayPlacements.delete(wrapper);
-    const outOfFlowOrigin = outOfFlow && !cell ? fallbackTopPx : originPx.topPx;
+    const outOfFlowOrigin = outOfFlow && (!cell || cellShadow) ? fallbackTopPx : originPx.topPx;
     const shadow = cell
-      ? null
+      ? (cellShadow ? aboveFlowShadow(view, wrapper, anchor, geometry, cell, hosts, flowTopPx, outOfFlowOrigin, scale) : null)
       : (aboveFlowShadow(view, wrapper, anchor, geometry, sheet, hosts, flowTopPx, outOfFlowOrigin, scale) ??
         droppedPastTableShadow(view, wrapper, anchor, geometry, sheet, hosts, flowTopPx, scale));
-    applyShapePlacement(wrapper, stage, anchor, geometry, sheet, flowTopPx, { ...originPx, topPx: outOfFlowOrigin }, shadow);
+    // A shadowed shape in its cell is drawn at its point in the cell.
+    applyShapePlacement(wrapper, stage, anchor, geometry, cell && shadow ? cell : sheet, flowTopPx, { ...originPx, topPx: outOfFlowOrigin }, shadow);
   }
   for (const { stage, at } of overlayMoves) placeOverlayStage(stage, at);
   // What the stages read back as is what the next pass compares with.

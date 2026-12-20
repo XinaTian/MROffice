@@ -17,7 +17,9 @@
 import { useTranslations } from "@mrnote/core/host/next-intl.tsx";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
+import { OfficeColorPalettePopover } from "@mrnote/core/web/components/office-ribbon/OfficeColorPalettePopover.tsx";
 import { OfficeDialogShell } from "@mrnote/core/web/components/office-ribbon/OfficeDialogShell.tsx";
+import { OfficeDraftNumberInput } from "@mrnote/core/web/components/office-ribbon/OfficeDraftNumberInput.tsx";
 import { officeDialogParts as parts } from "@mrnote/core/web/components/office-ribbon/officeDialogChrome.tsx";
 
 import type { PageBackgroundFit } from "@/lib/pdf/page-background";
@@ -50,7 +52,7 @@ export interface PdfBackgroundDialogProps {
   container?: HTMLElement | null;
 }
 
-/** A small palette; the free control next to it takes anything. */
+/** A small palette; the button next to it opens the shared one. */
 const PRESETS = [
   "#ffffff",
   "#f7f3e8",
@@ -82,6 +84,8 @@ export default function PdfBackgroundDialog({
   const [scope, setScope] = useState<PdfBackgroundScope>("all");
   const [rangeSpec, setRangeSpec] = useState("");
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const customColorRef = useRef<HTMLButtonElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -110,6 +114,7 @@ export default function PdfBackgroundDialog({
     scope === "range" ? validateRangeSpec(rangeSpec, totalPages).pages : [];
   const rangeInvalid = scope === "range" && rangePages.length === 0;
   const nothingChosen = !useColor && !image;
+  const customColorChosen = !PRESETS.some((preset) => preset === color);
 
   const submit = () => {
     if (busy || rangeInvalid || nothingChosen) return;
@@ -127,7 +132,8 @@ export default function PdfBackgroundDialog({
     <OfficeDialogShell
       open={open}
       title={t("pdfViewer.background")}
-      description={t("pdfViewer.backgroundHint")}
+      
+      description={null}
       defaultActionLabel={
         <span data-testid="pdf-background-apply">
           {t("pdfViewer.backgroundApply")}
@@ -156,7 +162,7 @@ export default function PdfBackgroundDialog({
       <div className={styles.layout}>
         <div className={styles.form}>
           <fieldset className={styles.sourceFieldset}>
-            <legend>{t("pdfViewer.backgroundColor")}</legend>
+            <legend style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{t("pdfViewer.backgroundColor")}</legend>
             <label className={styles.checkboxField}>
               <input
                 ref={firstFieldRef}
@@ -167,10 +173,14 @@ export default function PdfBackgroundDialog({
               />
               <span>{t("pdfViewer.backgroundColor")}</span>
             </label>
+            {
+
+}
             <div
               className={styles.sourceChoices}
               role="radiogroup"
               aria-label={t("pdfViewer.backgroundColor")}
+              style={{ flexWrap: "wrap", gap: 0 }}
             >
               {PRESETS.map((preset) => (
                 <button
@@ -211,30 +221,69 @@ export default function PdfBackgroundDialog({
                   />
                 </button>
               ))}
-              <span className="relative size-11 shrink-0">
-                <input
-                  type="color"
-                  value={color}
-                  onChange={(event) => {
-                    setColor(event.target.value);
-                    setUseColor(true);
-                  }}
-                  aria-label={t("pdfViewer.backgroundCustomColor")}
-                  data-testid="pdf-background-custom-color"
-                  className={`${parts.markInput} absolute inset-0 size-11 cursor-pointer`}
-                />
+              {/* Any other colour: the shared palette (theme and standard
+                  colours, recent ones, More Colors), under its own button. */}
+              <button
+                ref={customColorRef}
+                type="button"
+                aria-label={t("pdfViewer.backgroundCustomColor")}
+                aria-haspopup="dialog"
+                aria-expanded={paletteOpen}
+                title={t("pdfViewer.backgroundCustomColor")}
+                data-testid="pdf-background-custom-color"
+                onClick={() => setPaletteOpen((value) => !value)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 44,
+                  height: 44,
+                  border: 0,
+                  background: "transparent",
+                  padding: 0,
+                  cursor: "pointer",
+                }}
+              >
                 <span
                   aria-hidden
-                  className={`${parts.mark} pointer-events-none absolute left-1/2 top-1/2 size-[26px] -translate-x-1/2 -translate-y-1/2`}
                   data-chrome-preview
-                  style={{ background: color }}
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 5,
+                    background: color,
+                    border: customColorChosen
+                      ? "2px solid var(--office-dialog-accent)"
+                      : "1px solid var(--office-dialog-control-border)",
+                  }}
                 />
-              </span>
+              </button>
+              {paletteOpen ? (
+                <OfficeColorPalettePopover
+                  anchorRef={customColorRef}
+                  value={color}
+                  labels={{
+                    themeColors: t("pdf.decoration.themeColors"),
+                    standardColors: t("pdf.decoration.standardColors"),
+                    recentColors: t("pdf.decoration.recentColors"),
+                    moreColors: t("pdf.decoration.moreColors"),
+                  }}
+                  onPick={(value) => {
+                    if (value) {
+                      setColor(value.toLowerCase());
+                      setUseColor(true);
+                    }
+                    setPaletteOpen(false);
+                  }}
+                  onDismiss={() => setPaletteOpen(false)}
+                  testIdPrefix="pdf-background-custom-color"
+                />
+              ) : null}
             </div>
           </fieldset>
 
           <fieldset className={styles.sourceFieldset}>
-            <legend>{t("pdfViewer.backgroundPickImage")}</legend>
+            <legend style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}>{t("pdfViewer.backgroundPickImage")}</legend>
             {/* A long file name is cut short with an ellipsis (its whole
                 name in the tooltip); Clear keeps its own width beside it. */}
             <div className={`${styles.imageSource} ${styles.imageSourceChosen}`}>
@@ -302,17 +351,26 @@ export default function PdfBackgroundDialog({
 
           <label className={styles.field}>
             <span>{t("pdfViewer.backgroundOpacity")}</span>
-            <input
-              type="range"
-              min={0.1}
-              max={1}
-              step={0.05}
-              value={opacity}
-              onChange={(event) => setOpacity(Number(event.target.value))}
-              data-testid="pdf-background-opacity"
-              style={{ minHeight: 44 }}
-            />
-            <span>{Math.round(opacity * 100)}%</span>
+            <span className={`${parts.measure} max-w-[8rem]`}>
+              <OfficeDraftNumberInput
+                flagOutOfRange
+                min={10}
+                max={100}
+                step={5}
+                value={Math.round(opacity * 100)}
+                format={(percent) => String(percent)}
+                parse={(text) => {
+                  const percent = Number.parseFloat(text);
+                  return Number.isFinite(percent) ? percent : null;
+                }}
+                onCommit={(percent) => {
+                  if (percent === null) return;
+                  setOpacity(Math.round(Math.min(100, Math.max(10, percent))) / 100);
+                }}
+                testId="pdf-background-opacity"
+              />
+              <span aria-hidden>%</span>
+            </span>
           </label>
 
           <fieldset className={styles.geometryFieldset}>

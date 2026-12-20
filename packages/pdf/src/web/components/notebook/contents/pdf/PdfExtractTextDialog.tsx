@@ -11,7 +11,7 @@ import {
   ScanText,
 } from "@mrnote/core/web/components/office-ribbon/icons/houseIcons.tsx";
 import { useTranslations } from "@mrnote/core/host/next-intl.tsx";
-import { useMemo, useRef, useState, type RefObject } from "react";
+import { Fragment, useMemo, useRef, useState, type RefObject } from "react";
 
 import { OfficeDialogShell } from "@mrnote/core/web/components/office-ribbon/OfficeDialogShell.tsx";
 import { officeDialogParts as parts } from "@mrnote/core/web/components/office-ribbon/officeDialogChrome.tsx";
@@ -109,10 +109,9 @@ export default function PdfExtractTextDialog({
   );
   const fullPreview = formattedText
     .replace(/^\uFEFF/, "")
-    .replace(/\n$/, "")
-    .replaceAll("\f", "␌");
+    .replace(/\n$/, "");
   const characterCount = fullPreview.length;
-  const preview = fullPreview.slice(0, TEXT_PREVIEW_LIMIT);
+  const previewParts = fullPreview.slice(0, TEXT_PREVIEW_LIMIT).split("\f");
   const previewTruncated = fullPreview.length > TEXT_PREVIEW_LIMIT;
   const rangeInvalid = scope === "range" && selectedOrdinals.length === 0;
   const canConfirm = selectedPages.length > 0 && selectedText.trim().length > 0;
@@ -121,7 +120,7 @@ export default function PdfExtractTextDialog({
     <OfficeDialogShell
       open={open}
       title={t("pdf.extractText.title")}
-      description={t("pdf.extractText.description")}
+      description={t("pdf.extractText.localOnly")}
       defaultActionLabel={t("pdf.extractText.download")}
       cancelActionLabel={t("common.cancel")}
       onDefaultAction={() =>
@@ -138,7 +137,7 @@ export default function PdfExtractTextDialog({
       testIdPrefix="pdf-extract-text"
     >
       <div
-        className={`${parts.group} flex items-start gap-2 leading-relaxed`}
+        className={`${parts.message} flex items-start gap-2 leading-relaxed`}
         role="note"
         data-testid="pdf-extract-text-source"
       >
@@ -278,11 +277,6 @@ export default function PdfExtractTextDialog({
             {t("pdf.extractText.utf8Bom")}
           </label>
         </div>
-        {pageSeparator === "form-feed" ? (
-          <p className={`${parts.hint} m-0`} role="note">
-            {t("pdf.extractText.formFeedHint")}
-          </p>
-        ) : null}
       </fieldset>
 
       <div className={`${parts.hint} flex items-center justify-between gap-3`}>
@@ -303,7 +297,23 @@ export default function PdfExtractTextDialog({
           className="m-0 max-h-56 overflow-auto whitespace-pre-wrap break-words p-3 font-sans text-xs leading-relaxed"
           data-testid="pdf-extract-text-preview"
         >
-          {preview || t("pdf.extractText.empty")}
+          {fullPreview
+            ? previewParts.map((part, index) => (
+                <Fragment key={index}>
+                  {index > 0 ? (
+                    <span
+                      role="img"
+                      title={t("pdf.extractText.separator.formFeed")}
+                      aria-label={t("pdf.extractText.separator.formFeed")}
+                      data-testid="pdf-extract-text-form-feed"
+                    >
+                      ␌
+                    </span>
+                  ) : null}
+                  {part}
+                </Fragment>
+              ))
+            : t("pdf.extractText.empty")}
         </pre>
         {previewTruncated ? (
           <p

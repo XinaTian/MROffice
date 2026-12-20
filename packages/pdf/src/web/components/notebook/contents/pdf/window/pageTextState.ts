@@ -9,6 +9,7 @@ import type {
 } from "../PdfNativeListTextEditDialog";
 import type { PdfTextBoxCommandTarget } from "../PdfTextEditor";
 import type { PdfTextBoxEdit } from "../PdfTextBoxOverlay";
+import { boxQuarterTurn, fitTurnedBoxOnPage } from "@mrnote/core/web/lib/pdf/rotated-box.ts";
 
 export const EMPTY_PDF_NATIVE_TEXT_RUN_TARGETS: readonly PdfNativeTextRunTarget[] =
   Object.freeze([]);
@@ -77,14 +78,22 @@ export function pdfNativeTextLayoutDraftToEdit(input: {
     ? layout.runs.map((run) => ({ ...run, text: letters(dropsGlyphs ? visible(run.text) : run.text) }))
       .filter((run) => run.text.length > 0)
     : layout.runs;
+  // A box that stays a text box (one set again: `existing`) and is turned a
+  // quarter stands where its record keeps it (fitTurnedBoxOnPage): its frame
+  // is kept upright and clipped to the page by every reader of it, and a
+  // turned line's frame set larger crossed the page's edge there. A line
+  // that becomes a box now is given as it was set: it is page text along
+  // itself where it can be, and fitted by its writer where it cannot.
+  const turn = input.existing ? boxQuarterTurn(layout.angle) : null;
+  const frame = turn ? fitTurnedBoxOnPage(layout, turn, layout.pageWidthPx, layout.pageHeightPx) : layout;
   return {
     ...(input.existing ?? {}),
     id: layout.id,
     page: layout.page,
-    x: layout.x,
-    y: layout.y,
-    width: layout.width,
-    height: layout.height,
+    x: frame.x,
+    y: frame.y,
+    width: frame.width,
+    height: frame.height,
     angle: layout.angle,
     text: replacementText,
     fontSize: layout.fontSize,

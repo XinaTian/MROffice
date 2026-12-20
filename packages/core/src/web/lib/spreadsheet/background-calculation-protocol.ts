@@ -4,6 +4,7 @@
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
 import type { KeptFormulaResultEntry } from "./kept-formula-results";
+import type { EdgeMergeSpan } from "./merge-cells";
 import type { BackgroundCalculationPlanRequest, BackgroundCalculationPlan } from "./background-calculation-plans";
 import type { WorksheetCalculationToken, WorksheetFormulaCoordinate } from "./calculation-mode";
 import type { ColumnWidthReading, EngineValue, TableDefinition, WorkbookFormulaResultSeed } from "./formula-engine";
@@ -42,6 +43,15 @@ export interface BackgroundCalculationSheetContext {
    * grid's overlay refuses them; omitted when the sheet has no merges.
    */
   readonly coveredCells?: readonly string[];
+  /**
+   * The merges the file runs to the sheet's last row or column
+   * (merge-cells `edgeMergeSpans`): past the cut the page holds, the cells
+   * inside them are covered too, and no listing names those. The worker makes
+   * its covered set from both (`coveredCellsOfListing`), as the main thread's
+   * answers. Omitted when the sheet has no such merge; a context without it
+   * reads as the listing alone.
+   */
+  readonly edgeMerges?: readonly EdgeMergeSpan[];
   /**
    * The literal cells holding a picture placed in the cell, as "row:col" key
    * and alternative text, so the worker reads each one as the picture value
@@ -94,6 +104,9 @@ export interface BackgroundCalculationSnapshot {
   readonly workbookName?: string;
   /** The folder of the workbook's location, for CELL("filename") (X-194). */
   readonly workbookFolder?: string;
+  /** The page holds reading row 1431 (`pageReadsNameSpaceParenIntersects`):
+   * a name, white space and ( read as an intersection. A page's, fixed for it. */
+  readonly nameSpaceParenIntersects?: true;
   /** The workbook reads serials in the 1904 date system. A change of system
    * is a topology change: the host resets with a new snapshot. */
   readonly date1904?: boolean;

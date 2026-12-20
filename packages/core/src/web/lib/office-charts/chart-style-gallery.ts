@@ -37,6 +37,7 @@ import {
 import type {
   PresentationChartAreaStyle,
   PresentationChartAxisStyle,
+  PresentationChartAxisTitleStyle,
   PresentationChartSeriesStyle,
   PresentationChartSliceStyle,
 } from "../presentation-chart-area-style";
@@ -458,6 +459,13 @@ function textOf(
   };
 }
 
+/** A title's text as its style states it: its colour is its `textFill` (what the canvas reads first). */
+function titleTextOf(recipe: TextRecipe | undefined, colours: ChartStyleColours, own: string): { textFill?: string; text?: OfficeChartText } {
+  const { text, color } = textOf(recipe, colours, own);
+  const rest = Object.fromEntries(Object.entries(text ?? {}).filter(([key]) => key !== "color"));
+  return { ...(color ? { textFill: color } : {}), ...(Object.keys(rest).length ? { text: rest } : {}) };
+}
+
 const LABEL_POSITIONS: Readonly<Record<string, ChartDataLabelPosition>> = {
   outEnd: "outsideEnd",
   inEnd: "insideEnd",
@@ -476,6 +484,21 @@ const LEGEND_POSITIONS: Readonly<Record<string, NonNullable<ChartBlockFormat["le
   l: "left",
   tr: "right",
 };
+
+
+
+
+function seriesLineShape(attrs: ChartBlockAttrsV2, seriesIndex: number): OfficeChartShapePaint | undefined {
+  const worn = attrs.format?.seriesStyles?.find((style) => style.seriesIndex === seriesIndex);
+  if (attrs.chartSubtype === "markers" || worn?.outline === "none") return undefined;
+  const own = worn?.shapePaint;
+  const kept = Object.fromEntries(
+    (["outlineWidthPt", "lineDash", "lineCompound", "lineCap", "lineJoin"] as const).flatMap((key) =>
+      own?.[key] === undefined ? [] : [[key, own[key]]],
+    ),
+  );
+  return Object.keys(kept).length ? (kept as OfficeChartShapePaint) : undefined;
+}
 
 /** Every format key a Chart Style owns: applying one restates them all. */
 export const CHART_STYLE_OWNED_FORMAT_KEYS = [
@@ -580,12 +603,7 @@ export function chartStyleFormat(
     if (recipe.roundedCorners) format.roundedCorners = true;
     if (attrs.title && recipe.title) {
       const box = areaPaint(recipe.title, colours, first) ?? {};
-      const { text, color } = textOf(recipe.title.text, colours, first);
-      const title: Record<string, unknown> = { ...box };
-      if (color) title.textFill = color;
-      // The title's colour is its `textFill` (what the canvas reads first).
-      const rest = text ? Object.fromEntries(Object.entries(text).filter(([key]) => key !== "color")) : {};
-      if (Object.keys(rest).length) title.text = rest;
+      const title = { ...box, ...titleTextOf(recipe.title.text, colours, first) };
       if (Object.keys(title).length) format.chartTitleStyle = title;
     }
   }
@@ -604,17 +622,33 @@ export function chartStyleFormat(
   const axes = Object.entries(recipe.axes ?? {}).flatMap(([kind, list]) => list.map((axis) => ({ kind, axis })));
   const xy = attrs.chartType === "xy";
   const axisStyles: PresentationChartAxisStyle[] = [];
+  const axisTitleStyles: PresentationChartAxisTitleStyle[] = [];
   let gridlineStyle: Record<string, unknown> | undefined;
   for (const { kind, axis } of axes) {
     if (kind === "serAx") continue;
-    const along = horizontal(axis) ? "X" : "Y";
     const model: "category" | "value" = kind === "valAx" && !(xy && horizontal(axis)) ? "value" : "category";
+    // Where the axis stands on this chart, not on the one measured: the stacked styles are a column chart's, and on a stacked bar
+    // chart they put the value axis's gridlines on the categories.
+    const along = (xy ? horizontal(axis) : (model === "category") === (attrs.chartType !== "bar")) ? "X" : "Y";
     if (axis.majorGridlines !== undefined) {
       format[`gridlines${along}`] = true;
       gridlineStyle ??= areaPaint(axis.majorGridlines, colours, first, { fill: false });
     } else format[`gridlines${along}`] = false;
     if (axis.minorGridlines !== undefined) format[`minorGridlines${along}`] = true;
     format[`axis${along}`] = !axis.deleted;
+    // The look the style gives the axis's title, where the chart has one, said in full: left out, it read as a title the edit had not
+    
+    if (elements && axis.title && attrs[`axisTitle${along}`] && !axisTitleStyles.some((item) => item.axis === model)) {
+      const box = areaPaint(axis.title, colours, first);
+      const words = titleTextOf(axis.title.text, colours, first);
+      axisTitleStyles.push({
+        axis: model,
+        ...(box?.fill ? { fill: box.fill } : {}),
+        ...(box?.outline ? { outline: box.outline } : {}),
+        ...words,
+        text: { bold: false, ...words.text },
+      } as PresentationChartAxisTitleStyle);
+    }
     if (elements && !axis.deleted) {
       const line = areaPaint(axis, colours, first, { fill: false });
       const { text } = textOf(axis.text, colours, first);
@@ -628,6 +662,7 @@ export function chartStyleFormat(
     }
   }
   if (elements && axisStyles.length) format.axisStyles = axisStyles;
+  if (axisTitleStyles.length) format.axisTitleStyles = axisTitleStyles;
   if (elements && gridlineStyle) format.gridlineStyle = gridlineStyle;
   // Series: each in its own colour under the style's paint; a pie's points.
   const group = recipe.groups?.[0];
@@ -661,7 +696,8 @@ export function chartStyleFormat(
           line: !unlined,
           defaultCap: officeChartDefaultLineCap(`series:${index}`, attrs.chartType),
         }) ?? {};
-      const entry: Record<string, unknown> = { seriesIndex: index, ...paint };
+      const kept = unlined ? seriesLineShape(attrs, index) : undefined;
+      const entry: Record<string, unknown> = { seriesIndex: index, ...paint, ...(kept ? { shapePaint: { ...kept, ...paint.shapePaint } } : {}) };
       if (series.marker && series.marker.symbol && series.marker.symbol !== "auto") {
         const symbol = series.marker.symbol;
         entry.marker = symbol === "none" ? { symbol: "none" } : { symbol, ...(series.marker.size ? { size: series.marker.size } : {}) };

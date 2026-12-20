@@ -52,6 +52,7 @@ export default function RecoveredCopiesNotice({
   copies,
   testIdPrefix,
   actions,
+  title,
   description,
   listTestId,
   undoableDiscard,
@@ -61,6 +62,8 @@ export default function RecoveredCopiesNotice({
   testIdPrefix: string;
   /** In the order shown; the first is the recommended one. */
   actions: readonly RecoveredCopyAction[];
+  /** The notice's title, when the copies are not an earlier opening's. */
+  title?: string;
   /** The notice's body, when the editor's choices differ from Restore / Delete. */
   description?: string;
   /** The list's own test id (the Docs window's tests name it). */
@@ -121,8 +124,8 @@ export default function RecoveredCopiesNotice({
   const words = asking?.action.confirm?.(asking.copy, recoveredCopyTime(asking.copy)) ?? null;
   return (
     <WindowNotice
-      title={t("pages.recoveredCopy.title")}
-      label={t("pages.recoveredCopy.title")}
+      title={title ?? t("pages.recoveredCopy.title")}
+      label={title ?? t("pages.recoveredCopy.title")}
       description={description ?? t("pages.recoveredCopy.body")}
       scopeKey={`${pageId}:recovered-copy:${shownCopies.map((copy) => copy.slot).join(",")}`}
       autoOpen

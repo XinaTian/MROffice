@@ -40,7 +40,7 @@ import {
   tableRowHeight,
 } from "./tableStructure";
 import { normalizeTableRowHeight, normalizeTableRowHeightRule } from "./tableRowStyle";
-import { tableCellSpacingFrameCss } from "./tableBorders";
+import { tableCellSpacingFrameCss, tableCellSpacingUnframedEdgesCss } from "./tableBorders";
 import {
   normalizeTableCellSpacingPx,
   normalizeTableCellSpacingTwips,
@@ -97,6 +97,14 @@ import {
   detachTableFragmentJson,
   type TableJsonNode,
 } from "./paged/tablePagination";
+import { laidOutScaleOf } from "../../../../lib/css-zoom";
+
+
+
+
+function docsTableCellExactScaleOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsTableCellExactScaleOff?: boolean }).__docsTableCellExactScaleOff === true;
+}
 
 /**
  * Word/WPS table-structure COMMANDS — SPLIT TABLE, DISTRIBUTE COLUMNS, DISTRIBUTE
@@ -1304,8 +1312,9 @@ function selectedRowsNeedMaterializedHeight(
 function layoutWidth(cell: HTMLElement): number {
   const tableElement = cell.closest("table");
   const drawn = cell.getBoundingClientRect().width;
-  const scale =
-    tableElement && tableElement.offsetWidth > 0
+  const scale = !docsTableCellExactScaleOff()
+    ? (tableElement ? laidOutScaleOf(tableElement) : 0)
+    : tableElement && tableElement.offsetWidth > 0
       ? tableElement.getBoundingClientRect().width / tableElement.offsetWidth
       : 0;
   return Number.isFinite(scale) && scale > 0 && drawn > 0
@@ -2120,6 +2129,8 @@ const TableStructure = Extension.create({
                       `border-spacing: ${Math.max(1, Math.round(spacing * 2))}px`,
                       // Word frames a spaced table with its outer borders.
                       ...tableCellSpacingFrameCss(attrs.tableBorders),
+                      // ...and no frame where it has no table border.
+                      ...tableCellSpacingUnframedEdgesCss(attrs.tableBorders, attrs.borderless),
                     ].join("; "),
                   };
             },

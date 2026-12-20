@@ -129,6 +129,9 @@ export interface OfficeShapeContextMenuHost {
    * or the object's), drawn just above the link row. Reading, so it stays
    * available on a read-only page. Its label is the host's. */
   openLink?: OfficeShapeContextMenuCommand;
+  /** Remove Link: given when the object carries a link, drawn below the
+   * link row. Its label is the host's. */
+  removeLink?: OfficeShapeContextMenuCommand;
   saveAsPicture?: OfficeShapeContextMenuCommand;
   /** Excel only (XLS-A081): attach a macro a click on the shape runs. */
   assignMacro?: OfficeShapeContextMenuCommand;
@@ -360,6 +363,7 @@ export function officeShapeContextMenuEntries({
     compact([
       action("open-link", host.openLink?.label ?? "Open Hyperlink", host.openLink),
       action("link", labels.link, host.link),
+      action("remove-link", host.removeLink?.label ?? "Remove Link", host.removeLink),
       action("save-as-picture", labels.saveAsPicture, host.saveAsPicture),
       action("assign-macro", labels.assignMacro ?? "Assign Macro…", host.assignMacro),
       action("set-as-default", labels.setAsDefault, host.setAsDefault),
@@ -454,6 +458,7 @@ export function officeShapeContextMenuEntries({
       compact([
         action("open-link", host.openLink?.label ?? "Open Hyperlink", host.openLink),
         action("link", labels.link, host.link),
+        action("remove-link", host.removeLink?.label ?? "Remove Link", host.removeLink),
       ]),
       compact([action("save-as-picture", labels.saveAsPicture, host.saveAsPicture)]),
       compact([

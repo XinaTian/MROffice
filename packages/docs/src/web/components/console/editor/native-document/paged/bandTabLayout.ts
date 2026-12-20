@@ -1400,3 +1400,8 @@ export const BandTabLayout = Extension.create({
 export function tabBreakRecheckOff(): boolean {
   return true;
 }
+
+/** The stops a paragraph's tabs go to before this layout has sized them: none, the browser's tab (the frozen engine). */
+export function unsizedTabStopsFor(_view: EditorView, _node: PmNode, _pos: number): undefined {
+  return undefined;
+}

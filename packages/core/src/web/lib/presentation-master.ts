@@ -825,7 +825,7 @@ export function masterGraphicsInheritedByLayout(
 }
 
 /** The master / layout record a slide names (`masterId` / `layoutId`: part paths of an import). */
-function nativeSlideLayoutRecords(
+export function nativeSlideLayoutRecords(
   masters: readonly SlideMaster[] | undefined,
   masterId: unknown,
   layoutId: unknown,
@@ -1274,6 +1274,37 @@ export interface ResolvedSlideContext {
   titleStyle: ResolvedBlockTextStyle;
 }
 
+const SLIDE_BACKGROUND_FIELDS = ["backgroundColor", "backgroundGradient", "backgroundImage", "backgroundPattern"] as const;
+
+
+
+
+
+
+
+
+
+
+
+
+export function slideWithMasterCardBackground<S extends object | null | undefined>(
+  slide: S,
+  masters: readonly SlideMaster[] | null | undefined,
+  theme: DeckTheme | null | undefined,
+): S {
+  if (!slide) return slide;
+  const record = slide as Record<string, unknown>;
+  if (SLIDE_BACKGROUND_FIELDS.some((field) => record[field] !== undefined)) return slide;
+  const master = resolveSlideMaster(slide as { masterId?: unknown }, masters);
+  const card = master?.background;
+  if (!master || !card || !SLIDE_BACKGROUND_FIELDS.some((field) => card[field] !== undefined)) return slide;
+  const kind = (theme as unknown as { identity?: { selectionKind?: unknown } } | null | undefined)?.identity?.selectionKind;
+  if (!(kind === undefined || kind === "native")) return slide;
+  const ownTheme = master.theme as Record<string, unknown> | undefined;
+  if (ownTheme && MASTER_BACKGROUND_FIELDS.some((field) => ownTheme[field] !== undefined)) return slide;
+  return { ...slide, ...(JSON.parse(JSON.stringify(card)) as object) } as S;
+}
+
 /**
  * Resolve the full slide-level context under master inheritance in one call:
  * the effective (theme+master) theme, the resolved layout id, the slide
@@ -1300,7 +1331,7 @@ export function resolveSlideContext(
   const effectiveTheme = mergeMasterTheme(theme, master);
   const context: ResolvedSlideContext = {
     layoutId: resolveSlideLayoutId(slide, masters),
-    background: resolveSlideBackground(slide, effectiveTheme),
+    background: resolveSlideBackground(slideWithMasterCardBackground(slide, masters, theme), effectiveTheme),
     titleStyle: resolveTitleTextStyle(effectiveTheme),
   };
   if (master) context.master = master;

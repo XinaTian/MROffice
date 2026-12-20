@@ -5,6 +5,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { viewTypedBehind } from "@mrnote/core/web/lib/editor/held-keys.ts";
 import { Extension } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import {
@@ -248,6 +249,7 @@ export const DocumentWholeSelection = Extension.create({
             return true;
           },
           handleScrollToSelection: (view) => {
+            if (viewTypedBehind(view)) return true;
             if (isWholeDocumentSelection(view.state)) return true;
             if (!isCaretInEmptyDocument(view.state)) return false;
             const dom = view.dom as HTMLElement;

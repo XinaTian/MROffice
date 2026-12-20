@@ -30,6 +30,102 @@ export function previewBodyBlocks(doc: JSONContent | null | undefined): JSONCont
   return out;
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function previewCaretBlock(
+  doc: ProseMirrorNode,
+  pos: number,
+  edits?: readonly PreviewEdit[] | null,
+  /** The first pages as read (the plan's blocks), to place a caret in a block the author did not change. */
+  initial?: readonly JSONContent[] | null,
+): { at: number; offset: number } | null {
+  const body: { node: ProseMirrorNode; at: number }[] = [];
+  const take = (node: ProseMirrorNode, at: number) => {
+    if (node.type.name !== "footnoteList") body.push({ node, at });
+  };
+  doc.forEach((node, offset) => {
+    if (node.type.name === PAGE_BLOCK_NODE) node.forEach((child, childOffset) => take(child, offset + 1 + childOffset));
+    else take(node, offset);
+  });
+  const continues = (node: ProseMirrorNode) => node.attrs?.pageSplitContinues === true;
+  const continuation = (node: ProseMirrorNode) => node.attrs?.pageSplitContinuation === true;
+  const holder = body.findIndex((entry) => pos > entry.at && pos < entry.at + entry.node.nodeSize);
+  if (holder < 0) return null;
+  const cutBefore = body.findIndex((entry) => Boolean(entry.node.attrs?.pageSplitContinues || entry.node.attrs?.pageSplitContinuation));
+  // Counted as they stand only while the first pages as read have the caret's
+  // block at that count -- the block the author changed there, or one reading
+  // the same. The first pages' editor can hold a block more or less than was
+  // read (one it cut or joined by itself, which is never planned): the count
+  // is then one off, and the caret is placed by its block's words as after a
+  
+  // stood where 55 were read, the caret counted as block 24 was the author's
+  // block 23, and the 76 keys typed on after the hand-over went into the next
+  // paragraph at the right offset).
+  const uncut = cutBefore < 0 || cutBefore > holder;
+  if (uncut && !edits?.length && !initial) return { at: holder, offset: pos - body[holder]!.at };
+  // The caret's block: itself, or the pieces of the cut block it is one of.
+  let first = holder;
+  let last = holder;
+  const own = body[holder]!.node;
+  if (continues(own) || continuation(own)) {
+    while (first > 0 && continuation(body[first]!.node) && continues(body[first - 1]!.node) && body[first - 1]!.node.type === own.type) first -= 1;
+    while (last < body.length - 1 && continues(body[last]!.node) && continuation(body[last + 1]!.node) && body[last + 1]!.node.type === own.type) last += 1;
+  }
+  const pieces = body.slice(first, last + 1);
+  const words = pieces.map((entry) => textOfJson(entry.node.toJSON() as JSONContent)).join("");
+  const size = pieces.reduce((sum, entry) => sum + entry.node.content.size, 0);
+  // The plan's block it is: read as the pieces together read, and as long as
+  // they are (a cut that took a separator, or joined two rows in one, is not
+  // counted through).
+  const same = (node: JSONContent | undefined): boolean => {
+    if (!node || node.type !== own.type.name || textOfJson(node) !== words) return false;
+    if (pieces.length === 1) return true;
+    try {
+      return doc.type.schema.nodeFromJSON(node).content.size === size;
+    } catch {
+      return false;
+    }
+  };
+  let offset = pos - body[holder]!.at;
+  for (let index = first; index < holder; index += 1) offset += body[index]!.node.content.size;
+  if (uncut) {
+    const here = (edits ?? []).filter((edit) => edit.kind !== "insert" && edit.at === holder);
+    const stands = here.length
+      ? here.length === 1 && here[0]!.kind === "change" && same(here[0]!.node)
+      : initial
+        ? same(initial[holder])
+        : !(edits ?? []).some((edit) => edit.kind === "change" && same(edit.node));
+    if (stands) return { at: holder, offset };
+  }
+  // One of the blocks the author changed -- the one their caret is in, however
+  // many they changed (the caret follows their last change).
+  const changed = (edits ?? []).filter((edit) => edit.kind === "change" && same(edit.node));
+  if (changed.length === 1) return { at: (changed[0] as { at: number }).at, offset };
+  if (changed.length > 1 || !initial) return null;
+  // A block they did not change: the only one of the first pages as read with these words.
+  const read: number[] = [];
+  initial.forEach((node, at) => {
+    if (same(node)) read.push(at);
+  });
+  if (read.length !== 1) return null;
+  const at = read[0]!;
+  if ((edits ?? []).some((edit) => edit.kind !== "insert" && edit.at === at)) return null;
+  return { at, offset };
+}
+
 /** A block as the author sees it: its ids are the editor's, not something they edit. */
 function keyOf(node: JSONContent): string {
   return JSON.stringify(node, (key, value) => (IDENTITY_ATTRS.has(key) ? undefined : value));
@@ -59,7 +155,10 @@ export function touchedBlockKeys(doc: ProseMirrorNode, ranges: readonly (readonl
     doc.nodesBetween(from, to, (node, _pos, parent) => {
       if (parent === doc && node.type.name === PAGE_BLOCK_NODE) return true;
       if (parent === doc || parent?.type.name === PAGE_BLOCK_NODE) {
-        keys.add(touchKey(node.type.name, node.textContent));
+        // Read as the plan reads its blocks (textOfJson): a leaf whose schema
+        // gives it words of its own (leafText) read otherwise here, and the
+        // block the author typed in was not known as theirs.
+        keys.add(touchKey(node.type.name, textOfJson(node.toJSON() as JSONContent)));
         return false;
       }
       return false;
@@ -68,12 +167,34 @@ export function touchedBlockKeys(doc: ProseMirrorNode, ranges: readonly (readonl
   return keys;
 }
 
-/**
- * `edits` kept to what the author made: a changed or added block their
- * transactions touched (`touched`, by `touchedBlockKeys`), a removed one only
- * when they removed a block. None kept (nothing recorded, or a block a split
- * cut joined again, which has another key): all of `edits`, as before.
- */
+
+
+
+
+
+
+export function touchedWordsNotIn(initial: readonly JSONContent[], touched: ReadonlySet<string>): string {
+  if (touched.size === 0) return "";
+  const before = new Set(initial.map((node) => touchKey(node.type, textOfJson(node))));
+  const lines: string[] = [];
+  for (const key of touched) {
+    if (before.has(key)) continue;
+    const text = key.slice(key.indexOf("|") + 1);
+    if (text.trim()) lines.push(text);
+  }
+  return lines.join("\n\n");
+}
+
+
+
+
+
+
+
+
+
+
+
 export function authorsEdits(edits: readonly PreviewEdit[], touched: ReadonlySet<string>, removedBlocks: boolean): PreviewEdit[] {
   const kept: PreviewEdit[] = [];
   for (const edit of edits) {
@@ -86,7 +207,48 @@ export function authorsEdits(edits: readonly PreviewEdit[], touched: ReadonlySet
       kept.push(edit);
     }
   }
-  return kept.length ? kept : [...edits];
+  return kept;
+}
+
+
+
+
+
+
+
+
+
+
+export function authorsBlocksAlone(
+  edits: readonly PreviewEdit[],
+  touched: ReadonlySet<string>,
+  initial: readonly JSONContent[],
+): PreviewEdit[] {
+  const pick = (theirs: (node: JSONContent) => boolean): PreviewEdit[] => {
+    const kept: PreviewEdit[] = [];
+    for (const edit of edits) {
+      if (edit.kind === "change") {
+        if (theirs(edit.node)) kept.push(edit);
+      } else if (edit.kind === "insert") {
+        const nodes = edit.nodes.filter(theirs);
+        if (nodes.length) kept.push({ ...edit, nodes });
+      }
+    }
+    return kept;
+  };
+  const whole = pick((node) => touched.has(touchKey(node.type, textOfJson(node))));
+  if (whole.length) return whole;
+  // A touched block that reads as it did is no piece of their typing.
+  const before = new Set(initial.map((node) => touchKey(node.type, textOfJson(node))));
+  const pieces = Array.from(touched)
+    .filter((key) => !before.has(key))
+    .map((key) => ({ type: key.slice(0, key.indexOf("|")), text: key.slice(key.indexOf("|") + 1) }))
+    .filter((piece) => piece.text.trim().length >= 3);
+  if (!pieces.length) return [];
+  return pick((node) => {
+    const text = textOfJson(node);
+    return pieces.some((piece) => piece.type === (node.type ?? "") && text.includes(piece.text));
+  });
 }
 
 function textOfJson(node: JSONContent): string {
@@ -291,6 +453,54 @@ export function previewHandOverPending(pageId: string | null | undefined): boole
 }
 
 /**
+ * Pages whose hand-over ended with the author typing in the first pages and
+ * no place found for their caret in the page (the caret's block cut by a page
+ * break and not read back, its words not the page's: `previewCaretBlock`,
+ * `pageCaretForUnplaced` gave none). The page's own caret is then nobody's
+ * choice -- the document's start, or the end of the last block made -- and the
+ * keys the window held typed there stood before the title, stored (import-speed
+ * 144, R548-D43). While it stands the page's type-ahead types none of them
+ * (NoteEditor: they wait in its hold, then are kept to insert or copy). It
+ * ends with the author's own press in the page (the caret is theirs from
+ * then on), a new hand-over, or a minute.
+ * ``window.__docsPreviewCaretUnplacedKeepOff``: as before, typed at the page's caret.
+ */
+export const PREVIEW_CARET_UNPLACED_MS = 60_000;
+const caretsUnplaced = new Map<string, { at: number; forget: () => void }>();
+
+export function notePreviewCaretUnplaced(pageId: string | null | undefined, page: HTMLElement | null): void {
+  if (!pageId) return;
+  caretsUnplaced.get(pageId)?.forget();
+  caretsUnplaced.delete(pageId);
+  if (!page) return;
+  const pressed = () => {
+    if (caretsUnplaced.get(pageId) === mark) caretsUnplaced.delete(pageId);
+    mark.forget();
+  };
+  const mark = {
+    at: Date.now(),
+    forget: () => page.removeEventListener("pointerdown", pressed, true),
+  };
+  page.addEventListener("pointerdown", pressed, true);
+  caretsUnplaced.set(pageId, mark);
+}
+
+export function previewCaretUnplaced(pageId: string | null | undefined): boolean {
+  const mark = pageId ? caretsUnplaced.get(pageId) : undefined;
+  if (!pageId || !mark) return false;
+  if (Date.now() - mark.at > PREVIEW_CARET_UNPLACED_MS) {
+    mark.forget();
+    caretsUnplaced.delete(pageId);
+    return false;
+  }
+  try {
+    return (window as Window & { __docsPreviewCaretUnplacedKeepOff?: boolean }).__docsPreviewCaretUnplacedKeepOff !== true;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Makes `edits` (of the preview's first pages `initial`) in the page's
  * `editor`, in one transaction from the last block back, or nothing at all.
  */
@@ -303,6 +513,8 @@ export function applyPreviewEdits(
   /** The author's caret in the preview: the body block it is in (by its order
    * among the preview's blocks) and its place inside that block. */
   caret?: { at: number; offset: number } | null,
+  /** Only tried: "applied" says the page would take them, and nothing is made. */
+  dry = false,
 ): PreviewEditsOutcome {
   if (edits.length === 0) return "applied";
   const pageBlocks = pageBodyBlocks(editor);
@@ -438,6 +650,7 @@ export function applyPreviewEdits(
     if (out) out.reason = `not made: ${String(error).slice(0, 120)}`;
     return "refused";
   }
+  if (dry) return "applied";
   tr.setMeta(PREVIEW_EDITS_META, true);
   if (out) {
     const last = edits.reduce((a, b) => (anchorOf(b) > anchorOf(a) ? b : a));
@@ -447,12 +660,30 @@ export function applyPreviewEdits(
     // before the block, and the next keys went before the words typed in the
     
     if (block) out.focusAt = Math.max(0, tr.mapping.map(block.end, 1) - 1);
-    // One block changed, the caret in it: the caret goes where it was in it.
-    const only = edits.length === 1 && edits[0]!.kind === "change" ? edits[0]! : null;
-    if (only && caret && caret.at === (only as { at: number }).at && block) {
-      const start = tr.mapping.map(block.pos, -1);
-      const made = tr.doc.nodeAt(start);
-      if (made && caret.offset > 0 && caret.offset < made.nodeSize) out.focusAt = start + caret.offset;
+    // The caret's own block, changed or not, among however many edits: the
+    
+    // than one block changed it went to the end of the last, and the keys
+    // typed on after the hand-over stood there, apart from those before it).
+    const target = caret ? blocks[caret.at] : undefined;
+    if (caret && target && caret.offset > 0 && !edits.some((edit) => edit.kind === "delete" && edit.at === caret.at)) {
+      const change = edits.find((edit) => edit.kind === "change" && edit.at === caret.at);
+      const want = change && change.kind === "change" ? textOfJson(change.node) : target.text;
+      let placed = false;
+      for (const side of [-1, 1]) {
+        const start = tr.mapping.map(target.pos, side);
+        const made = tr.doc.nodeAt(start);
+        if (made && sameText(made.textContent, want) && caret.offset < made.nodeSize) {
+          out.focusAt = start + caret.offset;
+          placed = true;
+          break;
+        }
+      }
+      // One block changed, read otherwise by the page (its own marks in it): as before.
+      if (!placed && change && edits.length === 1) {
+        const start = tr.mapping.map(target.pos, -1);
+        const made = tr.doc.nodeAt(start);
+        if (made && caret.offset < made.nodeSize) out.focusAt = start + caret.offset;
+      }
     }
   }
   // The caret goes there in this very transaction, so that what the page
@@ -468,6 +699,262 @@ export function applyPreviewEdits(
   editor.view.dispatch(tr);
   if (out?.focusAt !== undefined) out.focusAt = editor.state.selection.head;
   return "applied";
+}
+
+/** How `pageCaretForUnplaced` found its place (for the trace). */
+export type PageCaretFound = {
+  /** The block of the first pages as read the caret was counted in. */
+  at?: number;
+  /** The caret's place in that block (1: its start). */
+  offset?: number;
+  how?: "words" | "empty-beside" | "nearest-before-end" | "nearest-after-start" | "none";
+};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function caretThroughChange(
+  before: ProseMirrorNode,
+  after: ProseMirrorNode,
+  map: (pos: number, assoc: number) => number,
+  pos: number,
+): number | null {
+  try {
+    const $from = before.resolve(Math.max(0, Math.min(pos, before.content.size)));
+    if (!$from.parent.isTextblock) return null;
+    const mapped = map($from.pos, 1);
+    const $to = after.resolve(Math.max(0, Math.min(mapped, after.content.size)));
+    const words = $from.parent.textContent;
+    if ($to.parent.isTextblock && $to.parent.type === $from.parent.type && $to.parentOffset === $from.parentOffset && $to.parent.textContent === words) {
+      return $to.pos;
+    }
+    // The change put the block anew (taken out and set again): the one block
+    // with its words, as long, at the same place in them.
+    if (words === "") return null;
+    const found: number[] = [];
+    after.descendants((node, at) => {
+      if (!node.isTextblock) return true;
+      if (node.type === $from.parent.type && node.textContent === words && node.content.size === $from.parent.content.size) found.push(at);
+      return false;
+    });
+    return found.length === 1 ? found[0]! + 1 + $from.parentOffset : null;
+  } catch {
+    return null;
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+export function pageCaretForUnplaced(
+  editor: Editor,
+  initial: readonly JSONContent[],
+  live: ProseMirrorNode,
+  pos: number,
+  /** Filled for the trace: the block read the caret was counted in, its place in it, and how the page's place was found. */
+  out?: PageCaretFound,
+): number | null {
+  const all = planPreviewEdits(initial, previewBodyBlocks(live.toJSON() as JSONContent));
+  const place = previewCaretBlock(live, pos, all, initial);
+  const read = place ? initial[place.at] : undefined;
+  if (out) {
+    out.at = place?.at;
+    out.offset = place?.offset;
+    out.how = "none";
+  }
+  if (!place || !read) return null;
+  const pageBlocks = pageBodyBlocks(editor);
+  const pairs = alignToPage(initial, pageBlocks);
+  const to = pairs.get(place.at);
+  const page = to === undefined ? undefined : pageBlocks[to];
+  const before = textOfJson(read);
+  // An empty block reads as every other empty block: the page's is the one
+  // read only when a block beside it reads, word for word, as the block
+  // beside the one read does. Else the caret goes by the nearest block with
+  // words, read and in the page alike: after it when it stands before the
+  
+  // R507-D23 S6a: pressed in "Copyright Statement", the 80 keys typed on
+  // stood whole in the empty paragraph before it, stored block 22 for 23).
+  if (before === "") {
+    const wordsBeside = (readAt: number, pageAt: number): boolean => {
+      const beside = initial[readAt];
+      const there = pageBlocks[pageAt];
+      if (!beside || !there || there.node.type.name !== beside.type) return false;
+      const words = textOfJson(beside);
+      return words !== "" && there.text === words;
+    };
+    const besideSame = Boolean(page) && to !== undefined && (wordsBeside(place.at - 1, to - 1) || wordsBeside(place.at + 1, to + 1));
+    if (page && besideSame && page.node.type.name === read.type && page.node.isTextblock && page.node.content.size === 0) {
+      if (out) out.how = "empty-beside";
+      return page.pos + 1;
+    }
+    for (let far = 1; far < initial.length; far += 1) {
+      for (const at of [place.at - far, place.at + far]) {
+        const near = initial[at];
+        if (!near) continue;
+        const words = textOfJson(near);
+        if (words === "") continue;
+        const nearTo = pairs.get(at);
+        const there = nearTo === undefined ? undefined : pageBlocks[nearTo];
+        // The nearest with words is not in the page as read: no place (a farther one says less).
+        if (!there || there.node.type.name !== near.type || !there.node.isTextblock) return null;
+        if (there.node.textContent !== words || there.node.content.size !== words.length) return null;
+        if (out) out.how = at < place.at ? "nearest-before-end" : "nearest-after-start";
+        return at < place.at ? there.pos + 1 + words.length : there.pos + 1;
+      }
+    }
+    return null;
+  }
+  if (!page || page.node.type.name !== read.type || !page.node.isTextblock) return null;
+  if (page.node.textContent !== before || page.node.content.size !== before.length) return null;
+  if (out) out.how = "words";
+  let offset = place.offset - 1;
+  const change = all.find((edit) => edit.kind === "change" && edit.at === place.at);
+  if (change && change.kind === "change") {
+    const after = textOfJson(change.node);
+    try {
+      if (editor.schema.nodeFromJSON(freshJson(change.node)).content.size !== after.length) return null;
+    } catch {
+      return null;
+    }
+    let start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
+    let endBefore = before.length;
+    let endAfter = after.length;
+    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+      endBefore -= 1;
+      endAfter -= 1;
+    }
+    // Before what they typed: as it is. After it: as far from the end. In it: where it began.
+    if (offset >= endAfter) offset = endBefore + (offset - endAfter);
+    else if (offset > start) offset = start;
+  }
+  if (offset < 0 || offset > before.length) return null;
+  return page.pos + 1 + offset;
+}
+
+/**
+ * A refused hand-over's second try: the author's changed and added blocks
+ * alone (no removal), together, and where the page still refuses them, block
+ * by block -- what the page takes is made, in one edit of the page. The edits that stand on one block of the first pages (it changed, and
+ * blocks added after it) go together or not at all: an added block made
+ * without the block it followed would stand in another place. Returns the
+ * edits the page would not take (none: everything typed is in the page);
+ * their words are kept and given back, never dropped.
+ */
+export function applyAuthorsBlocksApart(
+  editor: Editor,
+  initial: readonly JSONContent[],
+  edits: readonly PreviewEdit[],
+  out?: { focusAt?: number; reason?: string; madeBy?: string[] },
+  caret?: { at: number; offset: number } | null,
+): PreviewEdit[] {
+  const tries = edits.filter((edit) => edit.kind !== "delete");
+  if (tries.length === 0) return [];
+  if (tries.length !== edits.length && applyPreviewEdits(editor, initial, tries, out, caret) === "applied") return [];
+  // By the block of the first pages each stands on.
+  const chains = new Map<number, PreviewEdit[]>();
+  for (const edit of tries) {
+    const on = edit.kind === "insert" ? Math.max(0, edit.after) : (edit as { at: number }).at;
+    chains.set(on, [...(chains.get(on) ?? []), edit]);
+  }
+  // One chain, refused just now as it is: nothing else to try.
+  if (chains.size === 1 && tries.length === edits.length) return tries;
+  // Each chain tried by itself with nothing made; those the page would take
+  // are then made in one edit of the page: one step of its Undo takes back
+  // everything the author typed, as it does after typing it there.
+  const taken: PreviewEdit[] = [];
+  const left: PreviewEdit[] = [];
+  for (const on of [...chains.keys()].sort((x, y) => x - y)) {
+    const chain = chains.get(on)!;
+    if (applyPreviewEdits(editor, initial, chain, undefined, caret, true) === "applied") taken.push(...chain);
+    else left.push(...chain);
+  }
+  if (taken.length === 0) return left;
+  if (applyPreviewEdits(editor, initial, taken, out, caret) !== "applied") return tries;
+  return left;
+}
+
+/** A block's shape as JSON reads it: its node kinds down to the blocks that hold words. */
+function jsonShape(node: JSONContent): string {
+  const kids = node.content ?? [];
+  if (kids.length === 0 || kids.some((kid) => typeof kid.text === "string")) return node.type ?? "";
+  return `${node.type ?? ""}(${kids.map(jsonShape).join(" ")})`;
+}
+
+
+
+
+
+
+
+
+
+
+
+export function withoutEditorsReshaping(
+  kept: readonly PreviewEdit[],
+  all: readonly PreviewEdit[],
+  initial: readonly JSONContent[],
+): { edits: PreviewEdit[]; words: string } {
+  const keptAdded = new Map<number, number>();
+  const keptRemoved = new Set<number>();
+  for (const edit of kept) {
+    if (edit.kind === "insert") keptAdded.set(edit.after, edit.nodes.length);
+    else if (edit.kind === "delete") keptRemoved.add(edit.at);
+  }
+  const notTheirsBeside = (at: number) => all.some((edit) =>
+    (edit.kind === "insert" && edit.after === at && (keptAdded.get(at) ?? 0) < edit.nodes.length) ||
+    (edit.kind === "delete" && (edit.at === at + 1 || edit.at === at - 1) && !keptRemoved.has(edit.at)));
+  const edits: PreviewEdit[] = [];
+  const words: string[] = [];
+  const dropped = new Set<number>();
+  for (const edit of kept) {
+    const read = edit.kind === "change" ? initial[edit.at] : undefined;
+    if (edit.kind === "change" && read && jsonShape(read) !== jsonShape(edit.node) && notTheirsBeside(edit.at)) {
+      dropped.add(edit.at);
+      const text = textOfJson(edit.node);
+      if (text.trim()) words.push(text);
+    } else {
+      edits.push(edit);
+    }
+  }
+  if (dropped.size === 0) return { edits, words: "" };
+  // What stood on a block not handed over goes with it.
+  const rest: PreviewEdit[] = [];
+  for (const edit of edits) {
+    if (edit.kind === "insert" && dropped.has(edit.after)) words.push(...edit.nodes.map(textOfJson).filter((text) => text.trim()));
+    else rest.push(edit);
+  }
+  return { edits: rest, words: words.join("\n\n") };
+}
+
+/** Why a hand-over was refused, as a counter's token (of `applyPreviewEdits`' reason). */
+export function refusalWhy(reason: string | null | undefined): string {
+  if (!reason) return "other";
+  if (reason.startsWith("unpaired")) return "unpaired";
+  if (reason.startsWith("not the same block")) return "other_block";
+  if (reason.startsWith("kept the page's block")) return "would_not_fit";
+  if (reason.startsWith("not made")) return "not_made";
+  return "other";
 }
 
 /** A block's shape: its node kinds down to its paragraphs (text blocks), no

@@ -86,6 +86,7 @@ import {
 import { isPictureNode } from "@mrnote/core/web/components/console/editor/native-document/documentObjectNodes.ts";
 import {
   documentEquationFindText,
+  documentEquationShownText,
   documentEquationTextReplaced,
   EQUATION_FIND_BOUNDARY,
 } from "./native-document/equationFindText";
@@ -930,7 +931,17 @@ export function collectTextMatchesFromDoc(
     // Inline objects that SHOW text (a citation's "(Doe, 2021)"): a search
     // reads it and may find a word inside it, which selects the object; a
     
-    readable: Array<{ start: number; end: number; pos: number; base?: boolean; equation?: boolean }>;
+    readable: Array<{
+      start: number;
+      end: number;
+      pos: number;
+      base?: boolean;
+      equation?: boolean;
+      /** An equation read as Word draws it: for each unit of what it shows
+       *  (and its end), the offset in its find text that unit stands for. */
+      stored?: number[];
+      storedText?: string;
+    }>;
     /** The paragraph's content range (a cut paragraph: head start to tail
      *  end), and its story: paragraphs one ^p apart share it. */
     start: number;
@@ -967,7 +978,17 @@ export function collectTextMatchesFromDoc(
   // match inside one run of them is replaced in the equation's LaTeX; a
   // structure between runs (a fraction's bar) is a boundary nothing crosses.
   const readEquation = (block: LogicalBlock, node: ProseMirrorNode, objectPos: number) => {
-    const shown = documentEquationFindText(String(node.attrs.latex));
+    const latex = String(node.attrs.latex);
+    // Word's Find compares the characters an equation draws: a default-style
+    // run's letters are math italic, found only as those characters; digits,
+    // upright and normal-text runs as stored (truth probes rr111-eq-find,
+    // rr111-eq-find2). `window.__docsFindEquationShownOff = true`: the stored
+    // characters, as before.
+    const asStored =
+      typeof window !== "undefined" &&
+      (window as Window & { __docsFindEquationShownOff?: boolean }).__docsFindEquationShownOff === true;
+    const read = asStored ? null : documentEquationShownText(latex);
+    const shown = read ? read.text : documentEquationFindText(latex);
     if (!shown) {
       block.objectOffsets.push(block.text.length);
       block.text += FIND_INLINE_OBJECT_BOUNDARY;
@@ -980,7 +1001,13 @@ export function collectTextMatchesFromDoc(
       block.positions.push(objectPos);
     }
     block.text += shown;
-    block.readable.push({ start, end: block.text.length, pos: objectPos, equation: true });
+    block.readable.push({
+      start,
+      end: block.text.length,
+      pos: objectPos,
+      equation: true,
+      ...(read ? { stored: read.stored, storedText: documentEquationFindText(latex) } : {}),
+    });
   };
 
   const readBlock = (block: LogicalBlock, node: ProseMirrorNode, pos: number) => {
@@ -1075,10 +1102,17 @@ export function collectTextMatchesFromDoc(
         }
         if (object.equation) {
           // Inside an equation: replaced in its LaTeX (or left whole).
+          // Found in what the equation shows; replaced where it is stored.
+          const shownStart = span.start - object.start;
+          const shownEnd = span.end - object.start;
+          const storedStart = object.stored ? object.stored[shownStart] ?? shownStart : shownStart;
+          const storedEnd = object.stored ? object.stored[shownEnd] ?? shownEnd : shownEnd;
           const equation = {
-            start: span.start - object.start,
-            end: span.end - object.start,
-            found: block.text.slice(span.start, span.end),
+            start: storedStart,
+            end: storedEnd,
+            found: object.storedText !== undefined
+              ? object.storedText.slice(storedStart, storedEnd)
+              : block.text.slice(span.start, span.end),
           };
           matches.push(
             span.captures

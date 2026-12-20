@@ -23,6 +23,7 @@ import { PresentationFontAliasesContext } from "./usePresentationFontFaces";
 import type { NativeBulletMarker } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
 import type { SlideParagraphWithRuns } from "@mrnote/core/web/lib/presentation-text-buttons.ts";
 import { PARAGRAPH_MARKER_EM, type PresentationFontSizeUnit } from "../../../../lib/presentation/text-layout-css";
+import { columnRowSpacingCss } from "@mrnote/core/web/lib/presentation-text-columns.ts";
 import {
   PresentationAutofitScaleContext,
   PresentationLetterPlayContext,
@@ -33,7 +34,8 @@ import {
   PresentationParagraphPlayContext,
   paragraphPlayRowProps,
 } from "../../../../lib/presentation/block-play";
-import { planPresentationParagraphRows } from "./presentationParagraphRows";
+import type { DrawnSpacingBox } from "../../../../lib/presentation-spacing-percent";
+import { planPresentationParagraphRows, POWERPOINT_PICTURE_BULLET_EM } from "./presentationParagraphRows";
 import { ENGINE_LINE_STARTS_ATTRIBUTE } from "@mrnote/core/web/lib/presentation/powerpoint-line-fit-dom.ts";
 
 /**
@@ -64,13 +66,17 @@ export function PresentationParagraphList({
   bodyFontFamily,
   bodyFontSize,
   bodyFontWeight,
+  spacingBox,
   slideIds,
   onNavigateToSlide,
   wrap = true,
   emptyRowAsBreak = false,
   engineLineStarts,
   rowDirection,
+  inColumns = false,
 }: {
+  /** The body flows in columns: its rows stand apart by margins, which a column break drops (`columnRowSpacingCss`). */
+  inColumns?: boolean;
   /**
    * The base direction a row without its own states, set in a body whose
    * columns run right to left (`textColumnsRowDirection`): the column
@@ -133,6 +139,8 @@ export function PresentationParagraphList({
   /** The body's size and weight for rows that state none (`PresentationParagraphRowsInput.bodyFontSize`). */
   bodyFontSize?: CSSProperties["fontSize"];
   bodyFontWeight?: CSSProperties["fontWeight"];
+  /** The block's side of its paragraphs' drawn spacing (`PresentationParagraphRowsInput.spacingBox`). */
+  spacingBox?: DrawnSpacingBox;
   slideIds?: ReadonlySet<string>;
   onNavigateToSlide?: (slideId: string) => void;
 }): ReactElement | null {
@@ -176,13 +184,23 @@ export function PresentationParagraphList({
     bodyFontFamily,
     bodyFontSize,
     bodyFontWeight,
+    spacingBox,
   });
+  const columnSpacing = inColumns
+    ? columnRowSpacingCss(rows.map((row) => ({ ...row.rowTextStyle, ...row.indentCss })))
+    : null;
   return (
     <>
       {rows.map((row) => {
-        const { index, markerText, markerCss, markerBoxCss, rowTextStyle, gutterCss, indentCss, markerFollowsText, rowJustify } = row;
+        const { index, markerText, markerCss, markerBoxCss, gutterCss, indentCss, markerFollowsText, rowJustify } = row;
+        const spaced = columnSpacing?.[index] ?? null;
+        const { marginTop: _above, marginBottom: _below, ...unspaced } = row.rowTextStyle;
+        const rowTextStyle = spaced ? unspaced : row.rowTextStyle;
         const paragraph = { level: row.level, text: row.text };
         const rowPlay = paragraphPlayRowProps(paragraphPlay, index);
+        // Safari carries a flex row whole into the next column: a row of
+        // words alone is a block there, which breaks between its lines.
+        const blockRow = inColumns && !markerText && !rowJustify;
         return (
           <div
             key={index}
@@ -207,13 +225,12 @@ export function PresentationParagraphList({
             data-level={paragraph.level}
             data-marker={markerText ?? ""}
             style={{
-              display: "flex",
-              alignItems: "baseline",
+              ...(blockRow ? { display: "block" } : { display: "flex", alignItems: "baseline" }),
               ...(rowJustify ? { justifyContent: rowJustify } : {}),
               ...gutterCss,
               ...rowTextStyle,
               // A Right-to-Left row stating no alignment is Left, a physical
-              // side, as PowerPoint draws it (look-fit
+              
               // truth-probes/lookfit-rtl-align-probe.pptx), not its start.
               // One its box states (`bodyAlignStated`: the block's `align`,
               
@@ -224,6 +241,7 @@ export function PresentationParagraphList({
                 ? { textAlign: "left" as const }
                 : {}),
               ...indentCss,
+              ...spaced,
               ...(baselineOffset === undefined ? {} : { transform: `translateY(${baselineOffset}px)` }),
               ...rowPlay.style,
               // The effect's keyframes compose the row's own offset.
@@ -256,8 +274,8 @@ export function PresentationParagraphList({
               >
                 {row.markerPicture ? (
                   // A picture bullet (`a:buBlip`) is drawn at the slot a
-                  // glyph would take: the text's height, scaled by
-                  // `a:buSzPct` / stated by `a:buSzPts`, aspect kept.
+                  // glyph would take, on the baseline: PowerPoint's share of
+                  // the bullet's size (`a:buSzPct` / `a:buSzPts`), aspect kept.
                   <img
                     alt=""
                     data-testid="presentation-paragraph-picture-marker"
@@ -265,10 +283,9 @@ export function PresentationParagraphList({
                     src={row.markerPicture}
                     style={{
                       display: "inline-block",
-                      height: "1em",
+                      height: `${POWERPOINT_PICTURE_BULLET_EM}em`,
                       width: "auto",
                       verticalAlign: "baseline",
-                      transform: "translateY(0.12em)",
                     }}
                   />
                 ) : (
@@ -281,6 +298,7 @@ export function PresentationParagraphList({
               data-presentation-paragraph-text="true"
               {...(engineLineStarts?.[index] !== undefined ? { [ENGINE_LINE_STARTS_ATTRIBUTE]: engineLineStarts[index] } : {})}
               style={{
+                ...(blockRow ? { display: "block" } : {}),
                 flex: markerFollowsText ? "0 1 auto" : "1 1 auto",
                 // A flex item is no narrower than its longest word by
                 // default: one long link widened the text past its box and

@@ -2866,7 +2866,7 @@ export function officeChartElementOptionPage(
           ? 0
           : (pie.format?.sliceStyles?.find(
               (style) => style.pointIndex === point && (style.seriesIndex ?? 0) === labelTarget.seriesIndex,
-            )?.explosion ?? 0);
+            )?.explosion ?? pie.format?.pieExplosion ?? 0);
       const whole = (
         id: string,
         label: string,

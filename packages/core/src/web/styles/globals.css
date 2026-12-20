@@ -1954,10 +1954,19 @@ a[href] {
   }
    
    
-  :root:has(.mobile-tab-bar) [data-shell-variant] {
+   
+  :root [data-mobile-tabs][data-shell-variant],
+  :root [data-mobile-tabs] [data-shell-variant] {
     --console-shell-offset-bottom: var(--mobile-tab-room);
   }
-  :root:has(.mobile-tab-bar)
+  :root
+    :is(
+      [data-shell-context="notebook-library"],
+      [data-shell-context="workspace-hub"]
+    )[data-mobile-tabs]
+    .console-shell-main,
+  :root
+    [data-mobile-tabs]
     :is(
       [data-shell-context="notebook-library"],
       [data-shell-context="workspace-hub"]
@@ -1970,7 +1979,7 @@ a[href] {
     );
     margin-bottom: var(--console-shell-offset-bottom, 56px);
   }
-  body:has(.mobile-tab-bar) [data-testid="cookie-consent-banner"] {
+  html[data-mobile-tab-bar] [data-testid="cookie-consent-banner"] {
     bottom: calc(var(--mobile-tab-room) + 8px);
     max-height: calc(var(--viewport-h, 100vh) - var(--mobile-tab-room) - 24px);
     overflow-y: auto;
@@ -27945,8 +27954,10 @@ html[data-platform="other"][data-theme-mode="high-contrast"] :is(.note-window-sc
   screen and (pointer: coarse) and (max-device-height: 743px) {
   /* Only an app route renders the gate (MobileServiceBoundary,
      isPhoneSealedPath); marketing, legal and sign-in pages scroll as usual. */
+  /* (each of the two asks for itself: `html:has(...) body` put a :has() on the root with its subject below it,
+     which makes every element put in or taken out anywhere a walk of the whole document) */
   html:has(.mobile-service-gate),
-  html:has(.mobile-service-gate) body {
+  html > body:has(.mobile-service-gate) {
     min-height: 100%;
     overflow: hidden;
     overscroll-behavior: none;

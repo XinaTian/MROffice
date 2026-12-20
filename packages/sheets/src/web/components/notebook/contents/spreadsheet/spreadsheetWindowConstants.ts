@@ -148,17 +148,20 @@ export type AutoRowCellMeasurements = WeakMap<object, {
  * else reads them, and their display text was most of an open's measuring. */
 export class AutoGrowRows {
   #rows: Set<number>;
-  #deferred: readonly string[] | null;
+  #deferred: readonly string[] | (() => readonly string[]) | null;
   readonly #grows: (key: string) => boolean;
-  constructor(rows: Set<number>, deferred: readonly string[], grows: (key: string) => boolean) {
+  /** `deferred` may be the list itself or how to read it: a window that has
+   * not yet worked out its candidates names them only when a row is asked. */
+  constructor(rows: Set<number>, deferred: readonly string[] | (() => readonly string[]), grows: (key: string) => boolean) {
     this.#rows = rows;
-    this.#deferred = deferred.length ? deferred : null;
+    this.#deferred = typeof deferred === "function" || deferred.length ? deferred : null;
     this.#grows = grows;
   }
   has(row: number): boolean {
-    const deferred = this.#deferred;
-    if (deferred) {
+    const given = this.#deferred;
+    if (given) {
       this.#deferred = null;
+      const deferred = typeof given === "function" ? given() : given;
       for (const key of deferred) {
         const cellRow = Number(key.slice(0, key.indexOf(":")));
         if (!this.#rows.has(cellRow) && this.#grows(key)) this.#rows.add(cellRow);

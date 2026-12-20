@@ -1329,6 +1329,8 @@ export async function applyWorkbookProjectionOperation(
       contentSha256?: string;
     };
   },
+  /** `keepalive`: sent as the page goes, it outlives the page (64 KiB). */
+  init?: { keepalive?: boolean },
 ): Promise<WorkbookProjectionOperationReceipt> {
   const expectedPageId = identity(pageId, "page id");
   if (!/^[0-9a-f]{32,64}$/u.test(input.idempotencyKey)) {
@@ -1345,7 +1347,9 @@ export async function applyWorkbookProjectionOperation(
       "/operations?canonical_receipt=1&native_cache_ack=1" +
       (durableBase ? "&content_delta=1" : "") +
       (durableBase?.contentSha256 ? `&base_content_sha256=${durableBase.contentSha256}` : "") +
-      (input.unrelayedShardKeys ?? []).map((key) => `&unrelayed=${encodeURIComponent(key)}`).join(""),
+      (input.unrelayedShardKeys ?? []).map((key) => `&unrelayed=${encodeURIComponent(key)}`).join("") +
+      
+      (init?.keepalive ? "&page_going=1" : ""),
     {
       base_workbook_revision: nonnegativeInteger(
         input.baseWorkbookRevision,
@@ -1386,6 +1390,7 @@ export async function applyWorkbookProjectionOperation(
         identity(key, "workbook shard key"),
       ),
     },
+    init?.keepalive ? { keepalive: true } : undefined,
   );
   const wire = withWorkbookContentDelta(received, durableBase);
   if (

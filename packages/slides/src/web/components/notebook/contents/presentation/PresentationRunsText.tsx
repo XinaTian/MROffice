@@ -23,6 +23,7 @@ function isPresentationDateFieldFormat(type: string): type is PresentationDateFi
   return (PRESENTATION_DATE_FIELD_FORMATS as readonly string[]).includes(type);
 }
 import { PresentationFontAliasesContext } from "./usePresentationFontFaces";
+import { equationStandsAlone } from "@mrnote/core/web/lib/presentation/equation-paragraphs.ts";
 import { PresentationMathRun } from "@mrnote/core/web/components/notebook/contents/presentation/PresentationMathRun.tsx";
 import {
   PRESENTATION_EQUATION_SLOT_ATTRIBUTE,
@@ -37,6 +38,7 @@ import {
 } from "@mrnote/core/web/lib/presentation-point-runs.ts";
 import { parseSlideLinkTarget } from "@mrnote/core/web/lib/presentation-block-fx.ts";
 import { normalizeLinkTooltip } from "@mrnote/core/web/lib/presentation-link-settings.ts";
+import { SMALL_CAPITAL_CSS, smallCapitalPieces } from "@mrnote/core/web/lib/office-small-capitals.ts";
 import { runStyleCss, runSymbolFontCss, type PresentationFontSizeUnit } from "../../../../lib/presentation/text-layout-css";
 import { PresentationRunKerningContext, presentationRunKerned, presentationRunKerningCss } from "../../../../lib/presentation/presentation-text-shaping";
 import { presentationKernedFontFamily } from "@mrnote/core/web/lib/presentation-font-face-reads.ts";
@@ -240,6 +242,13 @@ function isSymbolEncoded(char: string): boolean {
   return code >= 0xf000 && code <= 0xf0ff;
 }
 
+/** A run in Small Caps with each stretch of its small letters drawn as Office's capitals (`office-small-capitals`), `drawn` its words. */
+function withSmallCapitals(run: TextRun, drawn: (text: string) => ReactNode): ReactNode {
+  if (run.style?.caps !== "small") return drawn(run.text);
+  return smallCapitalPieces(run.text).map(({ text, small }, index) =>
+    small ? <span key={index} data-run-small-capital="" style={SMALL_CAPITAL_CSS}>{drawn(text)}</span> : <Fragment key={index}>{drawn(text)}</Fragment>);
+}
+
 /**
  * A run's text with its symbol-encoded characters drawn from its symbol font
  * (`symbolCss`), the rest in the run's own faces -- PowerPoint's `a:sym` rule.
@@ -386,7 +395,7 @@ export function PresentationRunsText({
   const runContent = (run: TextRun, index: number): ReactNode => {
     const content = letterPlay
       ? letterPlayNodes(run.text, letterPlay, runLetterBases[index])
-      : withSymbolFont(run.text, runSymbolFontCss(run.style, fontSizeUnit, fontAliases), measuredTabs);
+      : withSmallCapitals(run, (text) => withSymbolFont(text, runSymbolFontCss(run.style, fontSizeUnit, fontAliases), measuredTabs));
     return highlighted && run.style?.highlight ? <span data-run-highlight-text="" style={RAISED_RUN_TEXT}>{content}</span> : content;
   };
   const last = normalized[normalized.length - 1];
@@ -504,8 +513,11 @@ export function PresentationRunsText({
               latex={run.math.latex}
               display={run.math.display === true}
               runIndex={index}
-              style={props.style}
+              
+              style={run.style?.inheritedKeys?.includes("bold") ? { ...props.style, fontWeight: undefined } : props.style}
               startsLine={startsLineAfterBreak(normalized[index - 1])}
+              alone={run.math.display !== true && equationStandsAlone(normalized, index)}
+              wordsFont={run.math.wordsFont ? (hostRunCss ?? ((own) => runStyleCss(own, fontSizeUnit, fontAliases)))({ fontFamily: run.math.wordsFont }).fontFamily : undefined}
             />
           );
         }
@@ -562,6 +574,14 @@ export function PresentationRunsText({
           >
             {runContent(run, index)}
           </a>
+        ) : / \n/.test(run.text) && !run.field && !letterPlay ? (
+          // Words of one style on both sides of a break: a span a line, so the spaces that end one can be hung past it
+          // (`trailing-space-dom`).
+          <Fragment key={index}>
+            {(run.text.match(/[\s\S]*? +(?=\n)|[\s\S]+$/g) ?? []).map((line, at) => (
+              <span key={at} {...props}>{runContent({ ...run, text: line }, index)}</span>
+            ))}
+          </Fragment>
         ) : (
           <span key={index} {...props}>
             {runContent(run, index)}

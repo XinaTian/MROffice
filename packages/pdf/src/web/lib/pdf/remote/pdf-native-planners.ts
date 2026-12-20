@@ -268,6 +268,8 @@ function bindPdfNativePlanners(pageId: string | null) {
       remote<typeof ContentStream.readMraiNativePdfXrefSectionCount>(pageId, "readMraiNativePdfXrefSectionCount"),
     squashMraiNativeRevisions:
       remote<typeof ContentStream.squashMraiNativeRevisions>(pageId, "squashMraiNativeRevisions"),
+    rebaseMraiNativeRevision:
+      remote<typeof ContentStream.rebaseMraiNativeRevision>(pageId, "rebaseMraiNativeRevision"),
     readMraiNativeManagedOutline:
       remote<typeof ContentStream.readMraiNativeManagedOutline>(pageId, "readMraiNativeManagedOutline"),
     planMraiNativeObjectRestore:

@@ -28,7 +28,7 @@ import { drawnLinesWidth, engineLinesKeptOn, forgetDrawnLines, noteDrawnLines, r
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
-import { bandTabLayoutKey, tabBreakRecheckOff } from "./paged/bandTabLayout";
+import { bandTabLayoutKey, tabBreakRecheckOff, unsizedTabStopsFor } from "./paged/bandTabLayout";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import {
@@ -389,7 +389,12 @@ function engineJoinedRows(
   const hyphenates = !docsHyphenationOff() && copy.getAttribute("data-auto-hyphenation") === "true" &&
     normalizeAutoHyphenation((view.state.doc.attrs as Record<string, unknown>).autoHyphenation);
   if (hyphenates && joinedHyphenationOff(view)) return undefined;
-  const paragraph = hyphenates ? engineHyphenation(view, copy, readDocsParagraph(copy)) : readDocsParagraph(copy);
+  // Tabs the tab layout has not sized go to their stops, as the block's own pass reads them.
+  let headPos = -1;
+  try { headPos = view.posAtDOM(head.dom, 0) - 1; } catch { /* not in the editor */ }
+  const unsized = headPos >= 0 ? unsizedTabStopsFor(view, head.node, headPos) : undefined;
+  const read = readDocsParagraph(copy, unsized ? { unsizedTabStops: unsized } : {});
+  const paragraph = hyphenates ? engineHyphenation(view, copy, read) : read;
   if (paragraph.pending) return undefined;
   if (paragraph.unsupported || !paragraph.pieces.length) return null;
   // (The East Asian rules go by the piece that holds East Asian text.)
@@ -726,7 +731,9 @@ function readBlockLines(
     cache.lines.store(node, keepKey, pos, spans, [...families], cache.news, starts);
     if (cache.stats) cache.stats.kept += 1;
   };
-  const paragraph = engineHyphenation(view, element, readDocsParagraph(element));
+  // A tab the tab layout has not sized yet goes to its stop (unsizedTabStopsFor).
+  const unsized = unsizedTabStopsFor(view, node, pos);
+  const paragraph = engineHyphenation(view, element, readDocsParagraph(element, unsized ? { unsizedTabStops: unsized } : {}));
   // undefined: a face is still loading (the ledger may wait for it).
   if (paragraph.pending) return undefined;
   if (paragraph.unsupported || !paragraph.pieces.length) {
@@ -1562,7 +1569,7 @@ export const DocumentEngineLineBreaks = Extension.create({
           // so only the paragraphs waiting for them are read again (a Chinese
           // face's slices landing one by one read every paragraph of the
           // document again each time, the first page held all the while).
-          const facesOnce = () => coldFirstLayout(win)?.fontsOnce === true && !pendingAnywhereOff();
+          const facesOnce = () => coldFirstLayout(win, view.dom as HTMLElement)?.fontsOnce === true && !pendingAnywhereOff();
           const watchFaces = () => {
             facesEpoch = waitingEpochs?.epoch ?? textEngineEpoch();
             facesAnswerEpoch = waitingEpochs?.answer ?? textEngineAnswerEpoch();

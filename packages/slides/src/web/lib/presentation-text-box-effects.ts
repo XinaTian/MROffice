@@ -85,6 +85,10 @@ export function presentationTextBoxEffectsLook(
     flipH: record.flipH === true,
     flipV: record.flipV === true,
   };
+  // A box that paints a frame wears its effects on it; one that paints none -- No Fill and no line, though it is still
+  
+  // that paints nothing, and its words cast no shadow).
+  const paintsFrame = options.hasFrame && textBoxFramePaints(record);
   const paint = officeShapeEffectsPaint(effects, size, {
     frame,
     gradientFill: typeof record.fillTo === "string",
@@ -96,22 +100,20 @@ export function presentationTextBoxEffectsLook(
     // (`hasBox`) -- casts it from its words, a drop shadow as before: as a
     // silhouette it drew a grey box over a teardrop PowerPoint leaves white
     
-    ...(options.hasFrame && textBoxFramePaints(record)
-      ? { scaledShadowSilhouette: { blurDeviation: POWERPOINT_SHADOW_BLUR_DEVIATION } }
-      : {}),
+    ...(paintsFrame ? { scaledShadowSilhouette: { blurDeviation: POWERPOINT_SHADOW_BLUR_DEVIATION } } : { noFrame: true }),
   });
   if (!paint) return null;
   const filter = [paint.primitives.length ? options.filterUrl : "", ...paint.cssFilters].filter(Boolean).join(" ");
   const wordsTurn =
     officeShapeTextTurn(effects, size, { keepTextFlat: record.keepTextFlat, editing: options.editing, frame })?.transform ?? "";
   const frameTurn = paint.transform && !wordsTurn ? paint.transform : "";
-  const frameLayer = options.hasFrame && Boolean(filter || frameTurn || paint.silhouette);
+  const frameLayer = paintsFrame && Boolean(filter || frameTurn || paint.silhouette);
   return {
     paint,
     frameLayer,
     frameFilter: frameLayer ? filter : "",
     frameTurn: frameLayer ? frameTurn : "",
-    hostFilter: options.hasFrame ? "" : filter,
+    hostFilter: paintsFrame ? "" : filter,
     hostTurn: wordsTurn,
     reflect: paint.reflect,
   };

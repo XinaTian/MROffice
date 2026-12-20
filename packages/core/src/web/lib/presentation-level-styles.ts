@@ -21,7 +21,20 @@ export interface PresentationLevelStyle {
   readonly themeFontRole?: "heading" | "body";
   /** The level's colour is a list style's (PPTX reading row 892, `RunStyle.colorFromList`). */
   readonly colorFromList?: true;
+  /**
+   * The Line Spacing (multiple) and Spacing Before / After (points) a bare row
+   * inherits at this level, where it gives any (PPTX reading row 1444). The
+   * ladder says them on every level or on none.
+   */
+  readonly lineSpacing?: number;
+  readonly spaceBefore?: number;
+  readonly spaceAfter?: number;
 }
+
+/** The paragraph spacing keys a level gives (PPTX reading row 1444), in the rows' order. */
+const LEVEL_SPACING_KEYS = ["lineSpacing", "spaceBefore", "spaceAfter"] as const;
+type LevelSpacingKey = (typeof LEVEL_SPACING_KEYS)[number];
+const MAX_LEVEL_SPACING = 1584;
 
 /** PowerPoint's largest type size (ST_TextFontSize, 4000 pt). */
 const MAX_LEVEL_FONT_SIZE_PT = 4000;
@@ -49,6 +62,10 @@ function levelStyleFrom(value: unknown): PresentationLevelStyle | undefined {
   if (typeof record.fontFamily === "string" && record.fontFamily.trim()) {
     entry.fontFamily = record.fontFamily.slice(0, 200);
     if (record.themeFontRole === "heading" || record.themeFontRole === "body") entry.themeFontRole = record.themeFontRole;
+  }
+  for (const key of LEVEL_SPACING_KEYS) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_LEVEL_SPACING) entry[key] = value;
   }
   return entry;
 }
@@ -204,13 +221,129 @@ export function runStyleAtListLevel(
   return next as RunStyle;
 }
 
+/**
+ * What a block says of where its spacing came from (PPTX reading row 1444):
+ * the box's spacing (`style` first, then the block, as the page cascades it)
+ * and which of it its first row's level gave; and per row, the keys the row
+ * takes from its level -- undefined where the receipt no longer lines up with
+ * the rows (a row added or removed since), so no row's spacing is moved by it.
+ */
+export interface PresentationLevelSpacingReceipts {
+  readonly box: Readonly<Partial<Record<LevelSpacingKey, number>>>;
+  readonly boxFromLevel: ReadonlySet<LevelSpacingKey>;
+  readonly rows?: readonly (readonly LevelSpacingKey[])[];
+}
+
+function sameSpacing(left: number | undefined, right: number | undefined): boolean {
+  return left === undefined ? right === undefined : right !== undefined && Math.abs(left - right) < SAME_SIZE_EPSILON;
+}
+
+function levelSpacingKeys(value: unknown): LevelSpacingKey[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return LEVEL_SPACING_KEYS.filter((key) => value.includes(key));
+}
+
+/** Whether the ladder says each level's spacing (reading row 1444). */
+function ladderSaysSpacing(ladder: readonly PresentationLevelStyle[]): boolean {
+  return ladder.some((entry) => LEVEL_SPACING_KEYS.some((key) => entry[key] !== undefined));
+}
+
+/** A block's {@link PresentationLevelSpacingReceipts}, read from its `source` and style. */
+export function presentationLevelSpacingReceiptsOf(block: unknown): PresentationLevelSpacingReceipts {
+  const record = block && typeof block === "object" ? (block as Record<string, unknown>) : {};
+  const source = record.source && typeof record.source === "object" ? (record.source as Record<string, unknown>) : {};
+  const style = record.style && typeof record.style === "object" ? (record.style as Record<string, unknown>) : {};
+  const box: Partial<Record<LevelSpacingKey, number>> = {};
+  for (const key of LEVEL_SPACING_KEYS) {
+    const value = key in style ? style[key] : record[key];
+    if (typeof value === "number" && Number.isFinite(value)) box[key] = value;
+  }
+  const rows = Array.isArray(source.rowSpacingFromLevel) ? source.rowSpacingFromLevel : undefined;
+  const aligned =
+    rows !== undefined && Array.isArray(record.paragraphs) && record.paragraphs.length === rows.length
+      ? rows.map((entry) => levelSpacingKeys(entry) ?? [])
+      : undefined;
+  return {
+    box,
+    boxFromLevel: new Set(levelSpacingKeys(source.boxSpacingFromLevel) ?? []),
+    ...(aligned ? { rows: aligned } : {}),
+  };
+}
+
+/**
+ * The row at `index` of its block moved from level `from` to `to`, its Line
+ * Spacing and Spacing Before / After the new level's where they were its old
+ * level's (reading row 1444): a key the row takes from its level -- its own
+ * value, or none drawn (`spacingFallbackBlocked`), or the box's where the row
+ * says none -- still equal to the old level's value. The new level's value
+ * goes on the row; a level that gives none leaves the row none, the box's
+ * kept off it as the import reads such a row. Everything else stays.
+ */
+export function paragraphSpacingAtListLevel<P extends object>(
+  paragraph: P,
+  ladder: readonly PresentationLevelStyle[],
+  from: number,
+  to: number,
+  receipts: PresentationLevelSpacingReceipts,
+  index: number | undefined,
+): P {
+  if (from === to || !ladderSaysSpacing(ladder)) return paragraph;
+  const before = presentationLevelStyleAt(ladder, from);
+  const after = presentationLevelStyleAt(ladder, to);
+  const row = paragraph as Record<string, unknown>;
+  const rowKeys = index !== undefined ? receipts.rows?.[index] : undefined;
+  let next: Record<string, unknown> | undefined;
+  for (const key of LEVEL_SPACING_KEYS) {
+    const was = before[key];
+    const now = after[key];
+    if (sameSpacing(was, now)) continue;
+    // Line Spacing > Exactly is the row's own line spacing.
+    if (key === "lineSpacing" && row.lineSpacingPoints !== undefined) continue;
+    const blockedNow = Array.isArray(row.spacingFallbackBlocked) && row.spacingFallbackBlocked.includes(key);
+    const own = typeof row[key] === "number" ? (row[key] as number) : undefined;
+    const fromLevel =
+      own !== undefined || blockedNow
+        ? rowKeys?.includes(key) === true && sameSpacing(own, was)
+        : receipts.box[key] !== undefined
+          ? receipts.boxFromLevel.has(key) && sameSpacing(receipts.box[key], was)
+          : rowKeys?.includes(key) === true && was === undefined;
+    if (!fromLevel) continue;
+    next ??= { ...row };
+    const blocked = new Set(
+      (Array.isArray(next.spacingFallbackBlocked) ? next.spacingFallbackBlocked : []).filter(
+        (field): field is LevelSpacingKey => LEVEL_SPACING_KEYS.some((spacing) => spacing === field) && field !== key,
+      ),
+    );
+    if (now !== undefined) {
+      next[key] = now;
+    } else {
+      delete next[key];
+      if (receipts.box[key] !== undefined) blocked.add(key);
+    }
+    const ordered = LEVEL_SPACING_KEYS.filter((field) => blocked.has(field));
+    if (ordered.length > 0) next.spacingFallbackBlocked = ordered;
+    else delete next.spacingFallbackBlocked;
+  }
+  return next ? (next as P) : paragraph;
+}
+
 /** A row moved from level `from` to `to`, its runs restyled; null when PowerPoint would refuse the move. */
 export function paragraphAtListLevel<
   P extends { text: string; runs?: TextRun[]; endFontSize?: number },
->(paragraph: P, ladder: readonly PresentationLevelStyle[], from: number, to: number): P | null {
+>(
+  paragraph: P,
+  ladder: readonly PresentationLevelStyle[],
+  from: number,
+  to: number,
+  spacing?: { readonly receipts: PresentationLevelSpacingReceipts; readonly index?: number },
+): P | null {
   if (from === to) return paragraph;
-  let changed = false;
-  let runs = paragraph.runs;
+  // The row's spacing first (reading row 1444), then its words.
+  const row = spacing
+    ? paragraphSpacingAtListLevel(paragraph, ladder, from, to, spacing.receipts, spacing.index)
+    : paragraph;
+  let changed = row !== paragraph;
+  let runs = row.runs;
   if (runs?.length) {
     const restyled: TextRun[] = [];
     for (const run of runs) {
@@ -228,11 +361,11 @@ export function paragraphAtListLevel<
     }
     runs = restyled;
   }
-  let endFontSize = paragraph.endFontSize;
+  let endFontSize = row.endFontSize;
   const before = presentationLevelStyleAt(ladder, from).fontSize;
   const after = presentationLevelStyleAt(ladder, to).fontSize;
   if (
-    paragraph.text === "" &&
+    row.text === "" &&
     typeof endFontSize === "number" &&
     typeof before === "number" &&
     typeof after === "number" &&
@@ -244,7 +377,7 @@ export function paragraphAtListLevel<
   }
   if (!changed) return paragraph;
   return {
-    ...paragraph,
+    ...row,
     ...(runs ? { runs } : {}),
     ...(endFontSize !== undefined ? { endFontSize } : {}),
   } as P;
@@ -257,8 +390,15 @@ export function paragraphAtListLevel<
  */
 export function presentationListLevelRestyle(
   block: unknown,
-): (<P extends { text: string; runs?: TextRun[]; endFontSize?: number }>(paragraph: P, from: number, to: number) => P | null) | undefined {
+): (<P extends { text: string; runs?: TextRun[]; endFontSize?: number }>(
+  paragraph: P,
+  from: number,
+  to: number,
+  index?: number,
+) => P | null) | undefined {
   const ladder = presentationLevelStylesOf(block);
   if (!ladder) return undefined;
-  return (paragraph, from, to) => paragraphAtListLevel(paragraph, ladder, from, to);
+  const receipts = ladderSaysSpacing(ladder) ? presentationLevelSpacingReceiptsOf(block) : undefined;
+  return (paragraph, from, to, index) =>
+    paragraphAtListLevel(paragraph, ladder, from, to, receipts ? { receipts, index } : undefined);
 }

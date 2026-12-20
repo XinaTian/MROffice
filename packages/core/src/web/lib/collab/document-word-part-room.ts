@@ -196,6 +196,17 @@ export class WordPartRoom extends PartRoomConnection {
     return true;
   }
 
+  /** Make the body's room say `attrs` (its document attributes), its blocks as
+   * they are: one change of this member's. False while the room is not read or
+   * not this member's to write. */
+  publishAttrs(attrs: Readonly<Record<string, unknown>>): boolean {
+    if (!this.accepting) return false;
+    this.doc.transact(() => {
+      publishCollaborativeDocumentAttrs(this.attrsMap, attrs);
+    }, this.localOrigin);
+    return true;
+  }
+
   /** The top-level element of a block (by `block_id`). */
   private elementOf(block: string): Y.XmlElement | null {
     for (const child of this.fragment.toArray()) {

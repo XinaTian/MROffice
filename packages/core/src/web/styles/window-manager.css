@@ -1977,6 +1977,21 @@ button.wm-titlebar-readonly-status {
 .wm-readonly-banner__dismiss:hover {
   background: color-mix(in srgb, var(--text-primary, #17211f) 8%, transparent);
 }
+/* A shared window still checking its edit access: "Check again" (Window.tsx verifyingStuck). */
+.wm-readonly-banner__retry {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, var(--text-primary, #17211f) 18%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.wm-readonly-banner__retry:hover {
+  background: color-mix(in srgb, var(--text-primary, #17211f) 8%, transparent);
+}
 
 [data-theme-mode="dark"] .wm-readonly-banner,
 [data-theme-mode="high-contrast"] .wm-readonly-banner {

@@ -7,17 +7,17 @@
  */
 import { runCollaborationRequestWithTimeout } from "../collaboration-windows/request-timeout";
 
-/**
- * Bounds on the waits one editor export makes before the file reaches the
- * browser. An export holds the window's "export running" latch (its menu
- * items are disabled and a second export is told one is running) for as
- * long as it waits, so a wait that never settles left export unusable until
- * the page was reloaded, with nothing said (xlsx-rounds R490-X01 session A:
- * Export > XLSX on a tiled workbook just past a row insert sent no request
- * for 180 s). Each wait is bounded; past its bound the export fails closed
- * with words the person can read and a way to try again, and the latch is
- * released.
- */
+
+
+
+
+
+
+
+
+
+
+
 
 /** Making the version the export binds: write authority, the draft's save. */
 export const EXPORT_PREPARE_DEADLINE_MS = 120_000;

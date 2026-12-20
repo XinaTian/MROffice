@@ -17,7 +17,9 @@ import { MAX_MRAI_NATIVE_SOURCE_BYTES, PdfNativeTransactionError, sha256PdfBytes
 import { compilePdfNativeTextOffThread } from "./native-text-edit-preparation";
 import { notePdfNativeHeadUnheld, type PdfNativeHeadBase, registerPdfNativeWorkingHead } from "./remote/pdf-native-sources";
 import { readPdfNativeConsolidatedOutputSha256 } from "./engine/native/source-consolidation";
-import { isPdfNativeChainUnavailable, PDF_NATIVE_CHAIN_MAX } from "./native-chain-save";
+import { MRAI_NATIVE_MAX_XREF_SECTIONS } from "@mrnote/core/web/lib/pdf/engine/native/xref-section-limit.ts";
+import { markPdfTextLatency } from "./text-edit-latency";
+import { isPdfNativeChainUnavailable, PDF_NATIVE_CHAIN_REQUEST_MAX } from "./native-chain-save";
 
 type Prepared = PdfNativePreparedContentStreamTransaction;
 type Plan = PdfNativeListTextReplacementPlan;
@@ -194,6 +196,16 @@ export interface PdfWorkingSessionOptions {
    * the same content as another file) is planned again on the rewritten
    * bytes and published as its own bytes, instead of being refused. */
   readonly loadSavedBytes?: (source: PdfEngineSourceIdentity) => Promise<Uint8Array | null>;
+  
+
+
+
+
+
+
+
+  readonly rebaseRevision?: (input: { id: string; heldBaseLength: number; heldCandidate: Uint8Array;
+    savedBytes: Uint8Array }) => Promise<Uint8Array | null>;
   /** Whether a queued edit is planned again on the saved version before it
    * is published, though nothing moved under it (a plan the server keeps
    * only for a while, held long with AutoSave off). */
@@ -242,6 +254,44 @@ export class PdfWorkingUnplannableError extends Error {
 export class PdfWorkingPlannerUnavailableError extends Error {
   constructor(message: string) { super(message); this.name = "PdfWorkingPlannerUnavailableError"; }
 }
+/** Failures that decide nothing about an edit planned again: a planner, a
+ * Worker or the engine host out of reach, a request cancelled (by name: the
+ * classes live with their callers, as lib/pdf/pending-edits reads them). */
+const PLANNER_OUT_OF_REACH_NAMES: ReadonlySet<string> = new Set(["PdfWorkingPlannerUnavailableError",
+  "PdfNativeBrowserPlannerUnavailable", "PdfNativeBrowserPlanUnavailable", "PdfNativeBrowserPrepareUnavailable",
+  "PdfNativeTextWorkerUnavailable", "EngineUnavailableError", "AbortError", "TimeoutError"]);
+export const isPdfWorkingPlannerOutOfReach = (error: unknown): boolean =>
+  error instanceof PdfWorkingPlannerUnavailableError ||
+  (error instanceof Error && PLANNER_OUT_OF_REACH_NAMES.has(error.name));
+/** What the reader typed in a queued edit (or one taken back, kept for
+ * Redo), and the line it was typed on: what the window keeps as that line's
+ * draft when the edit goes unwritten. `onSaved`: the line as it was found
+ * again on the saved version the edit was last planned on and turned away
+ * from -- where the draft is kept, so the line opened there shows it. */
+export type PdfWorkingTypedWords = Readonly<{ selection: PdfNativeListTextSelectionEvidence; replacementText: string;
+  onSaved?: PdfWorkingLineOnSaved }>;
+/** `replacementText`: the words the edit writes there -- both windows'
+ * where the other window changed the line too (mergeTextOnPeer). */
+type PdfWorkingLineOnSaved = Readonly<{ selection: PdfNativeListTextSelectionEvidence; sourceSha256: string;
+  replacementText: string }>;
+/** The typed words an engine edit's command carries (a line retyped by the
+ * engine: its substitute face, its font extension), or null. */
+export function readPdfWorkingRecipeTypedWords(recipe: PdfWorkingEngineRecipe): PdfWorkingTypedWords | null {
+  const command = recipe.command;
+  if (!command || typeof command !== "object" || Array.isArray(command)) return null;
+  const payload = (command as { payload?: unknown }).payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const { selection, replacementText } = payload as { selection?: unknown; replacementText?: unknown };
+  const item = (selection as { item?: { str?: unknown } } | null | undefined)?.item;
+  if (typeof replacementText !== "string" || !selection || typeof selection !== "object" || Array.isArray(selection) ||
+    !item || typeof item.str !== "string" || !Number.isSafeInteger((selection as { pageNumber?: unknown }).pageNumber)) return null;
+  const typed = Object.freeze({ selection: selection as PdfNativeListTextSelectionEvidence, replacementText });
+  // (A format written over the line's own words typed nothing.)
+  return replacementText === pdfWorkingLineWords(typed.selection) ? null : typed;
+}
+/** The words of the line a selection names, as the file has them. */
+const pdfWorkingLineWords = (selection: PdfNativeListTextSelectionEvidence): string =>
+  (selection.items?.map((item) => item.str) ?? [selection.item.str]).join("\n");
 async function createWorkingSession(options: PdfWorkingSessionOptions, initialRevision = 0) {
   const authority = options.readAuthority();
   const displayAuthority = options.readDisplayAuthority?.() ?? { readable: true, key: authority.key };
@@ -296,7 +346,14 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
   /** Queued edits undone before they were saved, newest last (Redo). */
   const undone: PdfLocalTextOperation[] = [];
   const owned = new Map<PdfLocalTextOperation, OwnedOperation>();
+  /** How long the bytes were that a queued edit appended to, where it was
+   * staged here (rebaseRevision cuts what it appended by it). */
+  const baseLengths = new WeakMap<PdfLocalTextOperation, number>();
   const ids = new Set<string>();
+  /** A queued typed line as it was found again on the saved version it was
+   * last planned on (replanOnSaved), by its id: where its words are kept
+   * when that version does not take the edit (pendingTypedWords). */
+  const foundOnSaved = new Map<string, PdfWorkingLineOnSaved>();
   const checkAuthority = () => {
     const current = options.readAuthority();
     if (disposed || !current.writable || current.key !== authority.key)
@@ -360,7 +417,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
     savedRevision = nextRevision;
     registerHead(savedSource.sourceSha256);
     if (workingSha256 !== savedSource.sourceSha256) registerHead(workingSha256);
-    pending.shift(); clearOperation(operation);
+    pending.shift(); clearOperation(operation); foundOnSaved.delete(operation.id);
     if (!pending.length) onPeerVersion = false;
     // workingBytes/revision and the UI draft deliberately remain untouched.
     failure = null; unplannableHeadId = null; options.onChange?.();
@@ -374,6 +431,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
      * asked (a plan it then did not give is its answer, not a missing file). */
     verdict?: { reached: boolean; turnedAway: PdfWorkingUnplannableError | null }):
     Promise<Readonly<{ candidate: Uint8Array; sha256: string }> | null> => {
+    foundOnSaved.delete(operation.id);
     // The saved bytes this session holds already, when they are the saved
     // version's (after the first edit planned again); else loaded.
     const held = await sha256PdfBytes(savedBytes) === savedSource.sourceSha256 ? Uint8Array.from(savedBytes) : null;
@@ -382,6 +440,23 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
     try {
       if (await sha256PdfBytes(saved) !== savedSource.sourceSha256) return null;
       let candidate: Uint8Array, sha256: string;
+      // Behind a save the server rewrote (never another writer's version):
+      // the objects the edit wrote stand on the rewritten file as they stood
+      // on the chain. Nothing is found again and nothing planned again --
+      // where that cannot be said of these files, it is, as before.
+      const heldBaseLength = baseLengths.get(operation);
+      const stood = options.rebaseRevision && heldBaseLength !== undefined && !onPeerVersion &&
+        operation.baseSha256 !== savedSource.sourceSha256 && rewritten !== null && rewritten.held === operation.baseSha256
+        ? await options.rebaseRevision({ id: operation.id, heldBaseLength, heldCandidate: Uint8Array.from(candidateOf(data)),
+            savedBytes: Uint8Array.from(saved) }).catch(() => null)
+        : null;
+      if (stood && appendedTo(saved, savedSource.sourceSha256, stood)) {
+        if (verdict) verdict.reached = true;
+        candidate = stood; sha256 = await sha256PdfBytes(stood);
+        savedBytes.fill(0); savedBytes = Uint8Array.from(saved);
+        return Object.freeze({ candidate, sha256 });
+      }
+      stood?.fill(0);
       if (data.kind === "engine") {
         if (!options.prepareEngineRecipe) return null;
         if (verdict) verdict.reached = true;
@@ -401,6 +476,12 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
               sourceSha256: savedSource.sourceSha256, selection }).catch(() => null)
           : null;
         let replacementText = data.plan.evidence.replacementDisplayText;
+        // Behind a save the server rewrote (the same content, another file)
+        // the line is asked for as it was typed on first: its numbers are
+        // the same there. Where the compile refuses it so, it is found again
+        // by its words and place as on another window's version, and planned
+        // there -- it was let go instead, in a window working alone.
+        const sameContent = !onPeerVersion && operation.baseSha256 !== savedSource.sourceSha256;
         // (Not there by its words: the other window changed them too. Both
         // windows' words, when they changed different ones.)
         if (!found && onPeerVersion && options.mergeTextOnPeer) {
@@ -411,19 +492,32 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
           });
           if (merged) { found = merged.selection; replacementText = merged.replacementText; }
         }
-        const onSaved = found ?? { ...selection, sourceSha256: savedSource.sourceSha256 };
+        let onSaved = found ?? { ...selection, sourceSha256: savedSource.sourceSha256 };
+        // (Where the line reads on the saved version: its draft is kept
+        // there when the edit is let go, pendingTypedWords.)
+        if (found) foundOnSaved.set(operation.id, Object.freeze({ selection: found, sourceSha256: savedSource.sourceSha256, replacementText }));
+        const compile = async (on: PdfNativeListTextSelectionEvidence) => compilePdfNativeTextOffThread({
+          sourceBytes: Uint8Array.from(saved), selection: on, replacementText, signal: new AbortController().signal,
+          engineSource: { pageId: options.pageId, resourceId: savedSource.resourceId,
+            resourceVersionId: savedSource.resourceVersionId } });
         try {
-          const compiled = await compilePdfNativeTextOffThread({ sourceBytes: Uint8Array.from(saved),
-            selection: onSaved, replacementText, signal: new AbortController().signal,
-            engineSource: { pageId: options.pageId, resourceId: savedSource.resourceId,
-              resourceVersionId: savedSource.resourceVersionId } });
+          const compiled = await compile(onSaved).catch(async (refusal) => {
+            if (!sameContent || !options.relocateTextSelection || isPdfWorkingPlannerOutOfReach(refusal)) throw refusal;
+            const again = await options.relocateTextSelection({ sourceBytes: Uint8Array.from(saved),
+              sourceSha256: savedSource.sourceSha256, selection }).catch(() => null);
+            if (!again) throw refusal;
+            onSaved = again;
+            foundOnSaved.set(operation.id, Object.freeze({ selection: again, sourceSha256: savedSource.sourceSha256, replacementText }));
+            return compile(again);
+          });
           candidate = compiled.prepared.candidateBytes; sha256 = compiled.prepared.candidateSha256;
         } catch (refusal) {
           // (The compile's own answer stands when the engine has none.)
           const planned = options.replanTextByEngine
             ? await options.replanTextByEngine({ id: operation.id, sourceBytes: Uint8Array.from(saved),
                 sourceSha256: savedSource.sourceSha256, savedSource, selection: onSaved, replacementText, refusal })
-                .catch(() => null)
+                // (An engine out of reach has no answer: not "no plan".)
+                .catch((error) => { if (isPdfWorkingPlannerOutOfReach(error)) throw error; return null; })
             : null;
           if (!planned) throw refusal;
           candidate = planned.candidateBytes; sha256 = planned.outputSha256;
@@ -455,6 +549,24 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
         rewritten: rewritten !== null && workingSha256 !== savedSource.sourceSha256 });
     },
     copyWorkingBytes() { checkAuthority(); return Uint8Array.from(workingBytes); },
+    /** What the reader typed in a queued edit, or in one taken back and
+     * kept for Redo (null: not such an edit, or it typed nothing): read by
+     * the window before the edit is let go, so its words are kept and said
+     * whichever way it was staged. A line left before its proof came is
+     * staged with no history of its own in the window, and its words went
+     * with the edit, nothing kept of them. */
+    pendingTypedWords(operationId: string): PdfWorkingTypedWords | null {
+      if (disposed) return null;
+      const operation = pending.find(item => item.id === operationId) ?? undone.find(item => item.id === operationId);
+      const data = operation && owned.get(operation);
+      if (!data) return null;
+      if (data.kind === "engine") return readPdfWorkingRecipeTypedWords(data.recipe);
+      const selection = data.plan.evidence.selection;
+      if (!selection) return null;
+      const onSaved = foundOnSaved.get(operationId);
+      return Object.freeze({ selection, replacementText: data.plan.evidence.replacementDisplayText,
+        ...(onSaved && onSaved.sourceSha256 === savedSource.sourceSha256 ? { onSaved } : {}) });
+    },
     /** The bytes a queued edit produces (what the server holds once it is
      * published): the acceptance of its receipt reads them, not a download. */
     copyPendingOutput(operationId: string): Uint8Array | null {
@@ -560,6 +672,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
         throw new Error("PDF pending edits must finish saving before this operation can be staged.");
       options.writeRecovery(recovery([...pending, operation]));
       const base = appendedTo(workingBytes, workingSha256, candidateOf(data));
+      if (base) baseLengths.set(operation, workingBytes.length);
       workingBytes.fill(0); workingBytes = Uint8Array.from(candidateOf(data));
       workingSha256 = operation.outputSha256; workingRevision++;
       registerHead(workingSha256);
@@ -608,6 +721,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
       options.writeRecovery(recovery([...pending, operation]));
       undone.pop(); pending.push(operation);
       const base = appendedTo(workingBytes, workingSha256, candidateOf(data));
+      if (base) baseLengths.set(operation, workingBytes.length); else baseLengths.delete(operation);
       workingBytes.fill(0); workingBytes = Uint8Array.from(candidateOf(data));
       workingSha256 = operation.outputSha256; workingRevision++;
       registerHead(workingSha256);
@@ -669,8 +783,10 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
           prepared.candidateBytes.fill(0);
           outputSha256 = prepared.outputSha256;
         }
-      } catch {
-        return "unplannable";
+      } catch (error) {
+        // (A planner out of reach decided nothing: the Redo stays, to be
+        // pressed again. It was let go as if the head had refused it.)
+        return isPdfWorkingPlannerOutOfReach(error) ? "none" : "unplannable";
       } finally {
         bytes.fill(0); preparing = false;
         // (Not taken below: its bytes go.)
@@ -744,7 +860,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
       // The copy still shows them; the saved version never will.
       rewritten = { held: pending[0]?.baseSha256 ?? workingSha256, saved: savedSource.sourceSha256 };
       onPeerVersion = true;
-      for (const operation of gone) clearOperation(operation);
+      for (const operation of gone) { clearOperation(operation); foundOnSaved.delete(operation.id); }
       // (A Redo of an edit taken back earlier was planned on what is let go.)
       for (const operation of undone.splice(0)) clearOperation(operation);
       failure = null; unplannableHeadId = null;
@@ -835,7 +951,9 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
         let previous: Uint8Array = savedBytes, previousSha256 = savedSource.sourceSha256;
         for (const operation of pending) {
           const data = owned.get(operation);
-          if (found.length >= PDF_NATIVE_CHAIN_MAX || !data || data.kind !== "engine" ||
+          // (A probe of the long chains sets __mraiPdfChainRequestMax.)
+          if (found.length >= ((globalThis as { __mraiPdfChainRequestMax?: number }).__mraiPdfChainRequestMax ?? PDF_NATIVE_CHAIN_REQUEST_MAX) ||
+            !data || data.kind !== "engine" ||
             operation.baseSha256 !== previousSha256 || options.replanBeforePublish?.(operation.id) === true ||
             options.chainEligible(operation.id) !== true ||
             !appendedTo(previous, previousSha256, data.candidateBytes)) break;
@@ -888,9 +1006,91 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
             data.sent = ack.record;
             acknowledge(operation, ack.record, ack);
           });
-          // What the server did not store goes as ordinary saves.
-          return acknowledgements.length === records.length;
+          // What the server did not store goes as ordinary saves -- unless it
+          // stopped because it rewrote the file there: what is left then
+          // stands on the rewritten file as a chain of its own. (Forty held
+          
+          // and the fourteen left went a request each.)
+          return acknowledgements.length === records.length || rewritten !== null;
         } finally { chainInFlight = 0; options.onChange?.(); }
+      };
+      // Behind a save the server rewrote, the queue's leading edits stand on
+      // the rewritten file each by the objects it wrote (rebaseRevision), the
+      // next on the one before: they go as one chain too. One by one they
+      // were a request each for the rest of the queue -- every save after the
+      // rewrite leaves the copy "behind a rewritten save" again -- and 40
+      
+      const rebasedChainRun = (): PdfLocalTextOperation[] => {
+        const found: PdfLocalTextOperation[] = [];
+        if (!options.persistChain || !options.publishBytes || !options.chainEligible || !options.rebaseRevision ||
+          !options.loadSavedBytes || !rewritten || onPeerVersion || rewritten.saved !== savedSource.sourceSha256) return found;
+        let previousSha256 = rewritten.held;
+        for (const operation of pending) {
+          const data = owned.get(operation);
+          if (found.length >= ((globalThis as { __mraiPdfChainRequestMax?: number }).__mraiPdfChainRequestMax ?? PDF_NATIVE_CHAIN_REQUEST_MAX) ||
+            !data || data.kind !== "engine" || operation.baseSha256 !== previousSha256 ||
+            baseLengths.get(operation) === undefined || options.chainEligible(operation.id) !== true) break;
+          found.push(operation);
+          previousSha256 = operation.outputSha256;
+        }
+        return found.length >= 2 ? found : [];
+      };
+      const publishRebasedChain = async (found: readonly PdfLocalTextOperation[]): Promise<boolean> => {
+        chainInFlight = found.length;
+        const stoodBytes: Uint8Array[] = [];
+        try {
+          const base = savedSource;
+          const held = await sha256PdfBytes(savedBytes) === base.sourceSha256 ? Uint8Array.from(savedBytes) : null;
+          const saved = held ?? await options.loadSavedBytes!(base);
+          checkAuthority();
+          if (!saved || savedSource !== base || await sha256PdfBytes(saved) !== base.sourceSha256) return false;
+          const records: PdfSharedStateRecord[] = [];
+          const outputs: string[] = [];
+          let source: PdfEngineSourceIdentity = base, sourceBytes: Uint8Array = saved;
+          for (const operation of found) {
+            const data = owned.get(operation);
+            if (!data || data.kind !== "engine" || pending[records.length] !== operation) break;
+            const stood = await options.rebaseRevision!({ id: operation.id, heldBaseLength: baseLengths.get(operation)!,
+              heldCandidate: Uint8Array.from(data.candidateBytes), savedBytes: Uint8Array.from(sourceBytes) }).catch(() => null);
+            checkAuthority();
+            if (!stood || savedSource !== base || !appendedTo(sourceBytes, source.sourceSha256, stood)) { stood?.fill(0); break; }
+            const sha256 = await sha256PdfBytes(stood);
+            const record = await options.publishBytes!({ operationId: operation.id, source, sourceBytes,
+              output: stood, outputSha256: sha256, baseWorkingRevision: operation.baseWorkingRevision, label: data.recipe.label });
+            checkAuthority();
+            if (!record || savedSource !== base) { stood.fill(0); break; }
+            records.push(record); outputs.push(sha256); stoodBytes.push(stood);
+            source = Object.freeze({ resourceId: base.resourceId, resourceVersionId: base.resourceVersionId, sourceSha256: sha256 });
+            sourceBytes = stood;
+          }
+          if (records.length < 2 || savedSource !== base) return false;
+          let acknowledgements: readonly PdfWorkingSaveAcknowledgement[];
+          try {
+            acknowledgements = await options.persistChain!({ records, baseSource: base,
+              operationIds: found.slice(0, records.length).map(operation => operation.id) });
+          } catch (error) {
+            if (isPdfNativeChainUnavailable(error)) return false;
+            throw error;
+          }
+          checkAuthority();
+          if (!acknowledgements.length || acknowledgements.length > records.length) {
+            throw new Error("PDF chain save acknowledgement does not match the queued operations.");
+          }
+          savedBytes.fill(0); savedBytes = Uint8Array.from(saved);
+          acknowledgements.forEach((ack, index) => {
+            const operation = found[index], data = owned.get(operation);
+            if (pending[0] !== operation || !data) {
+              throw new Error("PDF chain save acknowledgement does not match the queued operations.");
+            }
+            data.sent = ack.record;
+            acknowledge(operation, ack.record, ack, outputs[index], stoodBytes[index]);
+          });
+          markPdfTextLatency("working.rebased-chain", { sent: records.length, stored: acknowledgements.length });
+          // (Stopped by another rewrite: what it stored last is not the file
+          // it was sent.)
+          return acknowledgements.length === records.length ||
+            savedSource.sourceSha256 !== outputs[acknowledgements.length - 1];
+        } finally { for (const bytes of stoodBytes) bytes.fill(0); chainInFlight = 0; options.onChange?.(); }
       };
       const run = async () => {
         // One chain at a time while it takes everything sent: an edit the
@@ -908,6 +1108,13 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
               continue;
             }
           }
+          if (chain && rewritten) {
+            const found = rebasedChainRun();
+            if (found.length) {
+              chain = await publishRebasedChain(found);
+              continue;
+            }
+          }
           const operation = pending[0], data = owned.get(operation)!;
           if (!onSavedBase(operation)) throw new Error("PDF queued source conflicts with the saved baseline.");
           const rebased = operation.baseSha256 !== savedSource.sourceSha256;
@@ -921,6 +1128,9 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
           let replanned: Readonly<{ candidate: Uint8Array; sha256: string }> | null = null;
           const verdict = { reached: false, turnedAway: null as PdfWorkingUnplannableError | null };
           let plannedAgain = false;
+          /** The planner could not be reached for this edit on the saved
+           * version (its Worker crashed or timed out): nothing was decided. */
+          let outOfReach: unknown = null;
           /** The saved version does not take this edit. Null the first time
            * (it is planned once more); the error that names it the second. */
           const unplannable = (detail: string): PdfWorkingUnplannableError | null => {
@@ -938,6 +1148,7 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
               if (process.env.NODE_ENV !== "production") console.debug("[pdf-working] replan threw", error);
               // (The planner's own answer on the saved bytes, kept.)
               if (error instanceof PdfWorkingUnplannableError) verdict.turnedAway = error;
+              else if (isPdfWorkingPlannerOutOfReach(error)) outOfReach = error;
               return null;
             });
             if (process.env.NODE_ENV !== "production") {
@@ -1005,6 +1216,14 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
             // rewrite: it cannot be written on the rewritten one.
             if (rebased) {
               const detail = "PDF typed text queued behind a rewritten save must be typed again.";
+              // A planner that could not be reached is no answer of the saved
+              // version's: the edit stays queued and is planned again by the
+              // queue's next try. Read as the line "not there", a Worker that
+              // timed out twice on a busy machine let the reader's words go.
+              if (outOfReach && !verdict.turnedAway) {
+                throw new PdfWorkingPlannerUnavailableError(outOfReach instanceof Error && outOfReach.message
+                  ? outOfReach.message : "The PDF planner could not be reached.");
+              }
               // The line was looked for on the saved version's own bytes and
               // is not there as it was typed on.
               const named = verdict.reached && !plannedAgain ? unplannable(verdict.turnedAway?.message ?? detail) : new Error(detail);
@@ -1022,14 +1241,25 @@ async function createWorkingSession(options: PdfWorkingSessionOptions, initialRe
           const ack = await options.persist({ record: record!, baseSource: savedSource });
           const derived = (record as { derivedCandidate?: { sha256?: unknown } }).derivedCandidate?.sha256;
           checkAuthority();
+          const sentOutput = (rebased || replanned) && typeof derived === "string" ? derived : operation.outputSha256;
           try {
-            acknowledge(operation, record!, ack, (rebased || replanned) && typeof derived === "string"
-              ? derived : operation.outputSha256, replanned?.candidate);
+            acknowledge(operation, record!, ack, sentOutput, replanned?.candidate);
           } finally { replanned?.candidate.fill(0); }
+          // The server rewrote the file on this save. It stores no more of a
+          // chain than its depth takes, and the save after that one is the
+          // one it rewrites at: what cut the chain short is over, and the
+          
+          // requests of one edit each behind it).
+          if (savedSource.sourceSha256 !== sentOutput) chain = true;
         }
       };
       flight = Promise.resolve().then(run).catch(error => {
         failure = error instanceof Error ? error.message : "PDF publication failed.";
+        // (For the walks: what a queue that stops saving stopped on -- trial
+        
+        // mark of why.)
+        markPdfTextLatency("working.save-failed", { message: failure.slice(0, 140), name: error instanceof Error ? error.name : "",
+          pending: pending.length });
         throw error;
       }).finally(() => { flight = null; options.onChange?.(); });
       options.onChange?.(); return flight;
@@ -1179,7 +1409,7 @@ export async function restorePdfNativeWorkingSession(options: PdfWorkingSessionO
   if (recovery.schemaVersion !== "mrai.pdf-working-recovery.v1" || recovery.pageId !== options.pageId ||
     !Number.isSafeInteger(recovery.savedRevision) || recovery.savedRevision < 0 ||
     !jsonEquals(recovery.savedSource as unknown as JsonValue, options.source as unknown as JsonValue) ||
-    !Array.isArray(recovery.operations) || recovery.operations.length > 32)
+    !Array.isArray(recovery.operations) || recovery.operations.length > MRAI_NATIVE_MAX_XREF_SECTIONS)
     throw new Error("PDF working recovery identity is invalid.");
   let opened = false;
   const session = await createWorkingSession({ ...options,
@@ -1224,7 +1454,12 @@ export async function restorePdfNativeWorkingSession(options: PdfWorkingSessionO
       onOtherVersion.lost(Object.freeze({ id: recipe.id,
         reason: error instanceof Error ? error.message.slice(0, 160) : "unknown",
         ...(error instanceof PdfWorkingUnplannableError && error.alreadyThere ? { alreadyThere: true as const } : {}),
-        ...(recipe.kind === "engine" ? {} : { text: Object.freeze({ selection: recipe.selection, replacementText: recipe.replacementText }) }) }));
+        // (A line retyped by the engine carries its words in its command:
+        // they went with the edit, nothing kept of them.)
+        ...(recipe.kind === "engine"
+          ? (() => { const typed = readPdfWorkingRecipeTypedWords(recipe.recipe);
+              return typed ? { text: Object.freeze({ selection: typed.selection, replacementText: typed.replacementText }) } : {}; })()
+          : { text: Object.freeze({ selection: recipe.selection, replacementText: recipe.replacementText }) }) }));
       return true;
     };
     for (const recipe of recovery.operations) {

@@ -6,25 +6,25 @@
 import cellPitchFaces from "./excel-windows-cell-pitch-faces.json";
 import data from "./excel-windows-faces.json";
 
-/**
- * The faces Windows Excel (Microsoft 365, cloud fonts on) draws a font record
- * in, read from its own PDFs of one row per named face
- * (xlsx-rounds/lookwin/faces, `excel-windows-faces.json` names the probe).
- *
- * Excel draws through GDI: a name Windows has is drawn in that face, or in the
- * face Windows aliases it to (Helvetica is Arial, Times is Times New Roman);
- * a name it lacks -- Carlito, Helvetica Neue, "Calibri (Body)", a name with a
- * trailing space or in quotes -- is drawn in the face GDI maps the record's
- * family class and charset to: Arial for a record that says nothing (or
- * swiss), Times New Roman for roman, Courier New for modern, MS PGothic /
- * Gulim / SimSun / PMingLiU for the East Asian charsets. Han and kana the
- * Latin face has no glyphs for come from its link (Arial: Microsoft YaHei,
- * Times New Roman: SimSun), Hangul from Malgun Gothic or Batang.
- *
- * Excel sizes the grid in that same face: a workbook whose Normal font
- * Windows lacks has Arial's digit width and row height, not Calibri's.
- * Names the probe did not reach are left to the caller.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export interface ExcelWindowsFaces {
   /** The face its Latin text is drawn in. */
   latin: string;
@@ -79,11 +79,11 @@ export function xlsxFallbackFaceWrapRoomOff(): boolean {
 function qualifiedName(key: string): boolean {
   return QUALIFIED_NAME.test(key) && !xlsxFallbackFaceWrapRoomOff();
 }
-/** Whether Windows lacks the face `key` (lower case) names: one the probe
- * found missing, or a name carrying a double quote, which no face's name does
- * (a Google Sheets export writes `"Times New Roman"` with its quotes, and
- * Windows Excel prints it in Arial, the face of a record that states no
- * class: xlsx-rounds R502-X73, look-win 132; the API's _is_lacking). */
+
+
+
+
+
 function lackingFace(key: string): boolean {
   return LACKING.has(key) || key.includes('"') || qualifiedName(key);
 }

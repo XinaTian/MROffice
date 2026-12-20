@@ -50,6 +50,7 @@ import {
   type OfficeCommentThreadAdapter,
   type OfficeCommentsClassNames,
 } from "@mrnote/core/web/components/office-comments/OfficeCommentsPane.tsx";
+import { OfficeColorPalettePopover } from "@mrnote/core/web/components/office-ribbon/OfficeColorPalettePopover.tsx";
 import { OfficeCommentMessageActions } from "@mrnote/core/web/components/office-comments/OfficeCommentMessageActions.tsx";
 import ConfirmDialog from "@mrnote/core/web/components/ui/ConfirmDialog.tsx";
 import {
@@ -224,6 +225,64 @@ function readerQuoteAndNote(item: AnnotationListItem): { quote: string; note: st
   const [first = "", ...rest] = body.split("\n");
   if (first.startsWith(stem)) return { quote: first || preview, note: rest.join("\n") };
   return { quote: preview, note: "" };
+}
+
+/** Any other colour for a comment's mark: the shared palette (theme and
+ * standard colours, recent ones, More Colors) under its own button. */
+function AnnotationCustomColor({
+  color,
+  disabled,
+  label,
+  testId,
+  t,
+  onPick,
+}: {
+  color: string;
+  disabled: boolean;
+  label: string;
+  testId: string;
+  t: ReturnType<typeof useTranslations<"console-notebooks">>;
+  onPick: (color: string) => void;
+}): React.JSX.Element {
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="pdf-page-window__annotation-color-custom"
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open && !disabled}
+        title={label}
+        data-testid={testId}
+        data-value={color}
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span aria-hidden style={{ backgroundColor: color }} />
+      </button>
+      {open && !disabled ? (
+        <OfficeColorPalettePopover
+          anchorRef={buttonRef}
+          value={color}
+          labels={{
+            themeColors: t("pdf.annotationFormat.themeColors"),
+            standardColors: t("pdf.annotationFormat.standardColors"),
+            recentColors: t("pdf.annotationFormat.recentColors"),
+            moreColors: t("pdf.annotationFormat.moreColors"),
+          }}
+          testIdPrefix={testId}
+          onDismiss={() => setOpen(false)}
+          onPick={(value) => {
+            setOpen(false);
+            if (value) onPick(value);
+          }}
+        />
+      ) : null}
+    </>
+  );
 }
 
 export function PdfPageWindowAnnotationsPanel({ panel }: { panel: PdfPageWindowAnnotationsPanelModel }) {
@@ -848,14 +907,13 @@ export function PdfPageWindowAnnotationsPanel({ panel }: { panel: PdfPageWindowA
                   {annotationEditColorDraft === color ? <CheckCircle2 size={16} aria-hidden /> : null}
                 </button>
               ))}
-              <input
-                type="color"
-                className="pdf-page-window__annotation-color-custom"
-                value={annotationEditColorDraft}
-                aria-label={`${nativeMarkupLabel(annotation)} ${t("pdf.pageWindow.customColor")}`}
-                data-testid={`pdf-annotation-color-custom-${annotation.id}`}
+              <AnnotationCustomColor
+                color={annotationEditColorDraft}
                 disabled={annotationMutationBusy}
-                onChange={(event) => setAnnotationEditColorDraft(event.target.value.toUpperCase())}
+                label={`${nativeMarkupLabel(annotation)} ${t("pdf.pageWindow.customColor")}`}
+                testId={`pdf-annotation-color-custom-${annotation.id}`}
+                t={t}
+                onPick={(color) => setAnnotationEditColorDraft(color.toUpperCase())}
               />
               <span aria-live="polite">{annotationEditColorDraft}</span>
             </div>

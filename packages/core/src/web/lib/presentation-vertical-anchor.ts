@@ -149,6 +149,24 @@ export function persistedVerticalAnchor(
   return anchor === DEFAULT_VERTICAL_ANCHOR ? undefined : anchor;
 }
 
+
+
+
+
+
+
+
+
+export function blockVerticalAnchor(
+  value: unknown,
+  block: { type?: unknown; style?: unknown; placeholderType?: unknown; placeholder?: unknown },
+): VerticalAnchor | undefined {
+  const anchor = normalizeVerticalAnchor(value);
+  if (anchor !== DEFAULT_VERTICAL_ANCHOR || block.type === "shape") return anchor;
+  const own = (block.style as { verticalAlign?: unknown } | null | undefined)?.verticalAlign;
+  return (block.placeholderType || block.placeholder) && own !== undefined ? anchor : undefined;
+}
+
 /**
  * `a:bodyPr@anchorCtr` as an imported slide block states it
  * (`style.anchorCenter`, hoisted from the block's top level at load). Stated

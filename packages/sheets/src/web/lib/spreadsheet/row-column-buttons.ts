@@ -179,7 +179,7 @@ export function insertedLinesSheet<S extends StructuralSheet>(
   if (whatIfTableLineRefused(sheet.whatIfTables, axis, at, count, "insert")) return "data-table";
   // A 3-D reference over this sheet (='1:31'!B21) does not stop the insert:
   // Excel inserts and leaves the reference as written, while the cells move
-  // (Mac Excel 16, excel-formats/xprobe-rounds1113 H; xlsx-rounds R393-X20 ..
+  
   // R397-X16). The rewrite never moves a 3-D reference. A group edit, which
   // moves every sheet of the span, still asks (sheet-group).
   const inserted = insertLine(sheet, axis, at, count);
@@ -296,7 +296,7 @@ export function deletedLinesSheet<S extends StructuralSheet>(
   // Deleted lines that cut a What-If Data Table without removing it whole.
   if (whatIfTableLineRefused(sheet.whatIfTables, axis, at, count, "delete")) return "data-table";
   // As for an insert: Excel deletes and leaves a 3-D reference as written
-  // (xprobe-rounds1113 H).
+  
   const next = deleteLine(sheet, axis, at, count);
   return {
     sheet: next,
@@ -559,11 +559,11 @@ export function numberListsEqual(
   );
 }
 
-/** The lines the sheet hides by hand, to the grid's last line: a hidden tail
- *  past the stored extent (`<col min="6" max="16384" hidden="1">` on a sheet
- *  whose cells end at E) is the sheet's too. Read to the extent only, a Hide
- *  or Unhide of another line stored what was inside it and the tail came out
- *  shown (xlsx-rounds R218-X02 E22). */
+
+
+
+
+
 function manualHidden(sheet: HiddenLineSheet, axis: Axis): Set<number> {
   return axis === "row"
     ? normalizeManualHidden(sheet.manuallyHiddenRows, MAX_GRID_ROWS)
@@ -689,6 +689,10 @@ export function resolveSpreadsheetNativeGrid(
   localeFamily?: string,
   // The UI's face also measures the rows (a Western UI's Latin face).
   localeRows = false,
+  // The page holds reading row 1430 (pageCountsGdiDigits): its columns are
+  // counted in the digit Windows GDI measured. A page without it keeps the
+  // ratio's digit, the one its stored pixels were written from.
+  gdiDigits = false,
 ): ResolvedNativeGrid | undefined {
   const changedTheme = grid && themeId && (grid.sourceThemeFontId ?? "office") !== themeId;
   const measurementFont = grid?.metricsFont ?? grid?.font;
@@ -704,7 +708,7 @@ export function resolveSpreadsheetNativeGrid(
   // file's own face, not to a theme or UI face put in its place.
   const recordOf = (family: string) => family === measurementFont?.family && measurementFont.record ? { record: measurementFont.record } : {};
   const font = { family: rowFamily, sizePt: measurementFont?.sizePt, ...recordOf(rowFamily) };
-  const digitWidth = officeDigitWidth({ family: columnFamily, sizePt: measurementFont?.sizePt, ...recordOf(columnFamily) });
+  const digitWidth = officeDigitWidth({ family: columnFamily, sizePt: measurementFont?.sizePt, ...recordOf(columnFamily) }, { gdi: gdiDigits });
   const fontRowHeight = officeRowHeight(font);
   const resolved: Record<string, number> = { ...widths };
   for (const [index, column] of Object.entries(grid.columns)) {
@@ -725,7 +729,7 @@ export function resolveSpreadsheetNativeGrid(
     : { x: officePrintScale({ family: columnFamily, sizePt: measurementFont?.sizePt, ...recordOf(columnFamily) }, digitWidth, printerFamily).x, y: rowPrint.y };
   const resolvedDefault = defaultWidth === grid.defaultPixels
     ? nativeDefaultWidth(grid, digitWidth, dpi, measurementFont
-      ? officeDigitWidth({ family: measurementFont.family, sizePt: measurementFont.sizePt, ...recordOf(measurementFont.family) })
+      ? officeDigitWidth({ family: measurementFont.family, sizePt: measurementFont.sizePt, ...recordOf(measurementFont.family) }, { gdi: gdiDigits })
       : undefined)
     : defaultWidth;
   // The columns the default's `<col>` sized past the grid as it stood when

@@ -9,7 +9,7 @@ import type { CSSProperties } from "react";
 import {
   normalizeOfficeShapeGradient,
   officeGradientCss,
-  type OfficeShapeGradient, officeGradientAngle, officeGradientDrawnStops } from "./office-shape-paint";
+  type OfficeShapeGradient, officeGradientAngle, officeGradientDrawnStops, officeStopOpacity, resolveOfficeStopColor } from "./office-shape-paint";
 import {
   normalizeOfficeChartFillPattern,
   officeFillPatternBackground,
@@ -17,9 +17,12 @@ import {
 } from "./office-chart-shape-paint";
 import {
   normalizeOfficeTextPaintStated,
+  OFFICE_TEXT_3D_MAX_PX,
   type OfficeTextPaintStated,
 } from "./office-text-paint-stated";
+import { depthWallShare, LIGHT_DIRECTION_DEG, obliqueDepthOffset, turnedDepthOffset } from "./office-depth-direction";
 import { cssFontFamilyList } from "./css-font-family";
+import { OFFICE_TEXT_REFLECTION, officeTextReflectionMark } from "./office-text-reflection";
 import {
   OFFICE_TEXT_OUTLINE_CLEARED,
   OFFICE_TEXT_OUTLINE_RINGS,
@@ -223,9 +226,9 @@ export function normalizeOfficeTextPaint(
   if (p.bevel != null) {
     const b = record(p.bevel, ["width", "height", "depth", "preset"]);
     if (
-      !number(b.width, 0, 16) ||
-      !number(b.height, 0, 16) ||
-      !number(b.depth, 0, 16) ||
+      !number(b.width, 0, OFFICE_TEXT_3D_MAX_PX) ||
+      !number(b.height, 0, OFFICE_TEXT_3D_MAX_PX) ||
+      !number(b.depth, 0, OFFICE_TEXT_3D_MAX_PX) ||
       (b.preset != null && !(OFFICE_BEVEL_PRESETS as readonly unknown[]).includes(b.preset))
     )
       throw Error("invalid_office_text_bevel");
@@ -252,6 +255,66 @@ export function normalizeOfficeTextPaint(
   return next;
 }
 
+/** The words' camera and its turn (X, Y, Z, degrees): the preset's (the shape painter's table), or the one stated on it. */
+function officeTextCamera(paint: OfficeTextPaint): { camera: string; stated: boolean; turn: [number, number, number] } {
+  const scene = paint.stated?.scene3d;
+  const camera = paint.rotation3d?.camera ?? scene?.camera ?? "orthographicFront";
+  const [presetX, presetY, presetZ] = OFFICE_CAMERA_ROTATIONS[camera] ?? [0, 0, 0, 45];
+  const turned = scene?.cameraRotation;
+  return {
+    camera,
+    stated: turned !== undefined,
+    turn: turned
+      ? [officeCameraLonTurn(turned.longitude), turned.latitude / 60_000, officeCameraRevTurn(turned.revolution)]
+      : [presetX, presetY, presetZ],
+  };
+}
+
+
+
+
+
+
+
+
+
+
+
+
+export function officeTextDepthShadows(paint: OfficeTextPaint): { color: string; offsetX: number; offsetY: number }[] {
+  const depth = paint.bevel?.depth;
+  if (!depth) return [];
+  const { camera, stated, turn } = officeTextCamera(paint);
+  const back = (stated ? null : obliqueDepthOffset(camera, depth)) ?? turnedDepthOffset(turn, depth);
+  if (!back) return [];
+  const [dx, dy] = back;
+  const length = Math.hypot(dx, dy);
+  if (length < 0.5) return [];
+  const extrusion = paint.stated?.shape3d?.extrusionColor;
+  const outline = paint.outlineWidthPt > 0 && paint.outline !== "none" ? paint.outline : null;
+  const own = (extrusion && resolveOfficeStopColor(extrusion)) || outline || gradientMiddleColor(paint) || officeTextPaintInk(paint);
+  if (!own) return [];
+  // A paint without Office's statement is lit as its writer states it: from the top left.
+  const light = paint.stated?.scene3d?.lightRig ?? { direction: "tl" };
+  const share = depthWallShare(dx, dy, (LIGHT_DIRECTION_DEG[light.direction] ?? 0) + ("revolution" in light ? (light.revolution ?? 0) / 60_000 : 0));
+  const color = `#${[1, 3, 5].map((at) => Math.round(Number.parseInt(own.slice(at, at + 2), 16) * share).toString(16).padStart(2, "0")).join("")}`;
+  const layers = Math.min(9, Math.ceil(Math.log2(length + 1)));
+  const round = (value: number) => Math.round(value * 1000) / 1000;
+  return Array.from({ length: layers }, (_, index) => {
+    const part = 2 ** index / (2 ** layers - 1);
+    return { color, offsetX: round(dx * part), offsetY: round(dy * part) };
+  });
+}
+
+/** A gradient's colour on the whole, which its walls are shaded from; null for any other fill. */
+function gradientMiddleColor(paint: OfficeTextPaint): string | null {
+  const stops = paint.fillGradient?.stops;
+  if (!stops?.length) return null;
+  const channel = (at: number) =>
+    Math.round(stops.reduce((sum, stop) => sum + Number.parseInt(stop.color.slice(at, at + 2), 16), 0) / stops.length);
+  return `#${[1, 3, 5].map((at) => channel(at).toString(16).padStart(2, "0")).join("")}`;
+}
+
 /**
  * The CSS turn of the words' 3-D Rotation: the camera preset's (the shape
  * painter's table), or the X / Y / Z and Perspective Office states on the
@@ -259,12 +322,7 @@ export function normalizeOfficeTextPaint(
  */
 function officeTextRotationCss(paint: OfficeTextPaint): CSSProperties {
   const scene = paint.stated?.scene3d;
-  const camera = paint.rotation3d?.camera ?? scene?.camera ?? "orthographicFront";
-  const [presetX, presetY, presetZ] = OFFICE_CAMERA_ROTATIONS[camera] ?? [0, 0, 0, 45];
-  const turned = scene?.cameraRotation;
-  const x = turned ? officeCameraLonTurn(turned.longitude) : presetX;
-  const y = turned ? turned.latitude / 60_000 : presetY;
-  const z = turned ? officeCameraRevTurn(turned.revolution) : presetZ;
+  const { camera, turn: [x, y, z] } = officeTextCamera(paint);
   // A stated field of view stands the eye nearer or farther than the 600 px
   // every preset is drawn from (45 degrees).
   const fov = Math.min(179, Math.max(1, scene?.fieldOfView !== undefined ? scene.fieldOfView / 60_000 : 45));
@@ -288,6 +346,7 @@ const alpha = (color: string, opacity: number) =>
   Math.round(opacity * 255)
     .toString(16)
     .padStart(2, "0");
+
 
 
 
@@ -349,13 +408,10 @@ export function officeTextShadowTransformed(
 
 export function officeTextPaintCss(value: OfficeTextPaint): CSSProperties {
   const paint = normalizeOfficeTextPaint(value)!;
+  const clipped = Boolean(paint.fillGradient || paint.fillPattern);
   const surface: string[] = [];
   if (paint.bevel) {
-    surface.push("-0.6px -0.6px 0 #ffffff80", "0.6px 0.6px 0 #00000050");
-    if (paint.bevel.depth)
-      surface.push(
-        `${paint.bevel.depth / 2}px ${paint.bevel.depth / 2}px 0 #00000038`,
-      );
+    if (!clipped) surface.push("-0.6px -0.6px 0 #ffffff80", "0.6px 0.6px 0 #00000050");
   }
   if (paint.innerShadow) {
     // CSS has no inner text shadow: drawn as a faint shadow on the side the
@@ -376,10 +432,14 @@ export function officeTextPaintCss(value: OfficeTextPaint): CSSProperties {
           ? officeGradientCss(paint.fillGradient)
           : "none",
       };
-  const clipped = Boolean(paint.fillGradient || paint.fillPattern);
   const filled = paint.fill !== "none";
   const seeThrough = filled && paint.fillOpacity !== undefined && paint.fillOpacity < 1;
-  const outlined = paint.outline !== "none" && paint.outlineWidthPt > 0;
+  
+  // near black, the preset's; it was drawn in full): a whole one draws as it did.
+  const line = paint.stated?.line?.fill;
+  const lineOpacity = line?.kind === "solid" ? officeStopOpacity(line.color.transforms) : 1;
+  const outlined = paint.outline !== "none" && paint.outlineWidthPt > 0 && lineOpacity > 0;
+  const outline = lineOpacity < 1 ? alpha(paint.outline, lineOpacity) : paint.outline;
   const width = paint.outlineWidthPt;
   const effects: string[] = [];
   let stroke = "0 transparent";
@@ -392,15 +452,25 @@ export function officeTextPaintCss(value: OfficeTextPaint): CSSProperties {
     // for it until it has drawn, and where it cannot (a textarea).
     if (clipped || seeThrough) {
       rings = [[width, 0], [-width, 0], [0, width], [0, -width]]
-        .map(([x, y]) => `drop-shadow(${x}pt ${y}pt 0 ${paint.outline})`)
+        .map(([x, y]) => `drop-shadow(${x}pt ${y}pt 0 ${outline})`)
         .join(" ");
       effects.push(`var(${OFFICE_TEXT_OUTLINE_RINGS})`);
     } else if (filled) {
-      stroke = `${width * 2}pt ${paint.outline}`;
+      stroke = `${width * 2}pt ${outline}`;
       paintOrder = "stroke fill";
     } else {
-      stroke = `${width}pt ${paint.outline}`;
+      stroke = `${width}pt ${outline}`;
     }
+  }
+  // The bevel's rim of a fill clipped to the glyphs stands behind the drawn
+  // glyphs, as a solid fill's does: a text shadow of transparent words is
+  
+  if (paint.bevel && clipped) {
+    effects.push("drop-shadow(-0.6px -0.6px 0 #ffffff80)", "drop-shadow(0.6px 0.6px 0 #00000050)");
+  }
+  // The solid's walls, before the shadow and the glow it throws.
+  for (const wall of officeTextDepthShadows(paint)) {
+    effects.push(`drop-shadow(${wall.offsetX}px ${wall.offsetY}px 0 ${wall.color})`);
   }
   if (paint.shadow && !officeTextShadowTransformed(paint.shadow)) {
     // A perspective shadow (scaled or skewed) is the shadow copy's to draw
@@ -432,7 +502,7 @@ export function officeTextPaintCss(value: OfficeTextPaint): CSSProperties {
     ...(rings ? { [OFFICE_TEXT_OUTLINE_RINGS as string]: rings } : {}),
     // Words with a paint and no outline say so, so the outline of words
     // round them does not draw theirs.
-    ...(outlined ? officeTextOutlineMarks(paint.outline, width, officeTextOutlineLineOfStated(paint.stated?.line)) : OFFICE_TEXT_OUTLINE_CLEARED),
+    ...(outlined ? officeTextOutlineMarks(outline, width, officeTextOutlineLineOfStated(paint.stated?.line)) : OFFICE_TEXT_OUTLINE_CLEARED),
     // Marks painted words for the shared caret (`office-painted-caret.ts`),
     // which draws a caret of its own over them: one colour whatever the
     // WordArt, never filtered, never transparent with a clipped fill.
@@ -445,6 +515,8 @@ export function officeTextPaintCss(value: OfficeTextPaint): CSSProperties {
     WebkitBoxReflect: paint.reflection
       ? `below ${paint.reflection.distance}px linear-gradient(transparent ${100 - (paint.reflection.size ?? 40)}%, rgba(0,0,0,${paint.reflection.opacity}))`
       : "unset",
+    // Drawn line by line where a copy can stand behind the words (`office-text-reflection-copy`).
+    ...officeTextReflectionMark(paint.reflection, paint.stated?.effects?.reflection),
     // Text Effects > 3-D Rotation: the words turned as the camera sees them.
     ...(paint.rotation3d || paint.stated?.scene3d?.cameraRotation || paint.stated?.shape3d?.zEmu
       ? officeTextRotationCss(paint)
@@ -471,6 +543,7 @@ export const OFFICE_TEXT_PAINT_HIDDEN_CSS = {
   textShadow: "none",
   filter: "none",
   WebkitBoxReflect: "unset",
+  [OFFICE_TEXT_REFLECTION as string]: "none",
   caretColor: "transparent",
   willChange: "auto",
   [OFFICE_TEXT_PAINT_MARK as string]: "0",
@@ -570,14 +643,7 @@ export function officeTextPaintSvg(
       { color: "#ffffff", opacity: 0.5, blur: 0, offsetX: -0.6, offsetY: -0.6 },
       { color: "#000000", opacity: 0.31, blur: 0, offsetX: 0.6, offsetY: 0.6 },
     );
-    if (p.bevel.depth)
-      shadows.push({
-        color: "#000000",
-        opacity: 0.22,
-        blur: 0,
-        offsetX: p.bevel.depth / 2,
-        offsetY: p.bevel.depth / 2,
-      });
+    shadows.push(...officeTextDepthShadows(p).map((wall) => ({ ...wall, opacity: 1, blur: 0 })));
   }
   if (p.shadow) shadows.push(p.shadow);
   if (p.glow)

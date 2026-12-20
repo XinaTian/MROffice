@@ -30,6 +30,7 @@ import {
   nativeSmartArtFrameInBounds,
   type NativeSmartArtFrame,
 } from "./office-smartart/native-convert-model";
+import { smartArtParagraphWords } from "./office-smartart/model";
 import type { NativeSmartArtOutlineItem, SmartArtTextIndent } from "@/lib/office-smartart/native-outline";
 import {
   readSmartArtIdentityRecord,
@@ -257,6 +258,10 @@ function viewOutline(value: unknown): NativeSmartArtOutlineItem[] | null {
         : {}),
       // ...and whether that picture is only the item's transition's (row 426).
       ...(typeof imageRelId === "string" && imageRelId && item.imageOnTransition === true ? { imageOnTransition: true as const } : {}),
+      // ...and the layout node whose shape it fills (row 1255).
+      ...(typeof imageRelId === "string" && imageRelId && typeof item.imageShape === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(item.imageShape)
+        ? { imageShape: item.imageShape }
+        : {}),
       // The point's OWN paint and shape (SmartArt Format on one shape, in
       // Office or in MRAI's export): an answer, not a default, so the
       // conversion keeps them on the item's node (PPT-A010). Dropping them
@@ -303,7 +308,7 @@ function viewOutline(value: unknown): NativeSmartArtOutlineItem[] | null {
 function textFormatOf(
   item: Record<string, unknown>,
   text: string,
-): Pick<NativeSmartArtOutlineItem, "textFont" | "textSizePt" | "textColor" | "textRuns" | "textAlign" | "textLineSpacing" | "textCapitals" | "textIndent" | "textRtl"> {
+): Pick<NativeSmartArtOutlineItem, "textFont" | "textSizePt" | "textColor" | "textRuns" | "textAlign" | "textLineSpacing" | "textCapitals" | "textIndent" | "textRtl" | "textParagraphs"> {
   const font = normalizeOfficeShapeTextFont(item.textFont);
   const size = item.textSizePt;
   const color = hexColour(item.textColor);
@@ -327,6 +332,10 @@ function textFormatOf(
     ...textIndentOf(item.textIndent),
     // Words right to left (row 840).
     ...(item.textRtl === true ? { textRtl: true as const } : {}),
+    // The paragraphs its lines fall in (row 1336).
+    ...(Array.isArray(item.textParagraphs) && smartArtParagraphWords(text, item.textParagraphs as readonly number[])
+      ? { textParagraphs: item.textParagraphs as number[] }
+      : {}),
   };
 }
 

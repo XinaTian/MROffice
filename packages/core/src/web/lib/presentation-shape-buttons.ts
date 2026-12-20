@@ -110,6 +110,7 @@ import type { PresentationTextBoxBlock } from "../components/console/editor/nati
 import { MAX_PRESENTATION_SLIDE_BLOCKS } from "./presentation/slide-block-budget";
 import {
   persistedTextBoxFill,
+  resolveTextBoxFill,
   TEXTBOX_FILL_KEYS,
 } from "./presentation-text-fill";
 import {
@@ -708,11 +709,19 @@ export function presentationTextFrameWithFillPatch(
     outlineGradientAngle: block.outlineGradientAngle,
     outlineWidth: block.outlineWidth,
     outlineStyle: block.outlineStyle,
+    // Where the line stands on the frame's edge (`a:ln@algn`) is the line's still under a new colour, weight or dash, as
+    // PowerPoint's Shape Outline leaves it: left out here, an inset line came back centred, drawn half outside its
+    
+    outlineAlign: block.outlineAlign,
     shadow: block.shadow,
     ...safePatch,
   });
   const base = { ...block } as Record<string, unknown>;
-  for (const key of TEXTBOX_FILL_KEYS) delete base[key];
+  // A frame that draws no line and is given none keeps its own spelling of it: an imported box reads `a:ln` with no
+  // fill as `outlineColor: "none"`, width 0. Dropped with the defaults, a shadow or a fill was also a change of the
+  
+  const ownLine = persisted.outlineWidth === undefined && resolveTextBoxFill(block).outlineWidth === 0;
+  for (const key of TEXTBOX_FILL_KEYS) if (!(ownLine && key.startsWith("outline"))) delete base[key];
   const next = {
     ...base,
     ...persisted,
@@ -1033,9 +1042,11 @@ export function blocksWithShapeStyleRecipe(
   recipe: OfficeShapeStyleRecipe,
   colors?: OfficeThemeGridColors,
 ): PresentationBlock[] | null {
+  // Picked again, the style takes off the plain black and white an earlier pick left.
+  const exact = { ...recipe, plain: undefined };
   const worn = targets.every(block => block.type === "text"
-    ? presentationTextFrameMatchesStyle(block as PresentationTextBlock, recipe)
-    : presentationShapeMatchesStyle(block as ShapeBlock, recipe));
+    ? presentationTextFrameMatchesStyle(block as PresentationTextBlock, exact)
+    : presentationShapeMatchesStyle(block as ShapeBlock, exact));
   const ids = new Set(targets.map(block => block.id));
   const refs = presentationShapeStyleThemeRefs(recipe);
   let changed = false;

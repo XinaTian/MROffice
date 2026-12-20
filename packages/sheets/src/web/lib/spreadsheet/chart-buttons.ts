@@ -865,7 +865,7 @@ export function insertChartSelectionLayout(
     // A selection with no number in it is laid in rows: its last row is the
     // one series' values, the rows above are its category levels, and no
     
-    // xlsx-rounds probe/night6/x49: a funnel over A1:B6 of text binds
+    
     // categories A1:B5 and values A6:B6 by row, a clustered column
     // =SERIES(,A1:B5,A6:B6,1); B1:B6 alone, B1:B5 and B6). The page's
     // categories run in one line, so the row above the values is its

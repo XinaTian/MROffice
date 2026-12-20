@@ -209,6 +209,11 @@ export interface LiveCommandWorkbook {
   readonly workbookStructureProtection?: LiveContent;
   /** The page saves back into the xlsx it was imported from (patchback). */
   readonly imported: boolean;
+  /** The page holds reading row 1430 (grid-sizing `pageCountsGdiDigits`):
+   *  what the window measures its columns' digit by. Read here for a width
+   *  the automation states in characters; the server's run of a command
+   *  looks the page up itself. */
+  readonly gdiDigits?: boolean;
   /** Sheets the window holds only in part: a large sheet read in tiles, a
    * sheet not filled in yet. A command never runs on one. */
   readonly partialSheetIds: readonly string[];

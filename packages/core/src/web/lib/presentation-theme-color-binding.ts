@@ -26,6 +26,8 @@ import type {
   PresentationBlock,
 } from "../components/console/editor/native-document/documentCommands";
 import { normalizeHexColor } from "./office-color-palette";
+import { officeTransformedHex } from "./office-color-transform";
+import type { OfficePictureEffects } from "./office-picture-effects";
 import {
   OFFICE_THEME_GRID_SLOTS,
   normalizeOfficeThemeColorRef,
@@ -36,6 +38,7 @@ import {
 } from "./office-theme-color-grid";
 import {
   PRESENTATION_THEME_COLOR_SLOTS,
+  isThemeDesignVariantId,
   markThemeSelectionCustom,
   type DeckTheme,
   type PresentationThemeColorSlot,
@@ -48,6 +51,7 @@ import { presentationThemeColorMap } from "./presentation-office-background-styl
 import {
   presentationMasterColorMap,
   presentationMasterMappedColor,
+  presentationThemeKeepsFileMasters,
   type PresentationMasterColorMapRecord,
 } from "./presentation/master-color-map";
 
@@ -134,6 +138,30 @@ const GRID_TO_THEME_SLOT: Record<OfficeThemeGridSlot, PresentationThemeColorSlot
   accent6: "accent6",
 };
 
+
+
+
+
+
+
+
+export function presentationThemeUnderSlideMaster(
+  theme: DeckTheme | null | undefined,
+  master: PresentationMasterColorMapRecord | null | undefined,
+): DeckTheme | null | undefined {
+  if (!theme || !master?.colorSlots || !presentationThemeKeepsFileMasters(theme) || theme.colorSchemeId !== undefined) {
+    return theme;
+  }
+  const colorSlots = { ...presentationThemeSchemeSlots(theme), ...master.colorSlots } as Record<string, string | undefined>;
+  const accents = (["accent1", "accent2", "accent3", "accent4", "accent5", "accent6"] as const).map((slot) => colorSlots[slot]);
+  return {
+    ...theme,
+    colorSlots,
+    // The same six where a reader takes the accents alone (`resolveThemeAccentColors`).
+    ...(accents.every((accent): accent is string => typeof accent === "string") ? { accentColors: accents } : {}),
+  } as DeckTheme;
+}
+
 /**
  * The ten picker colours of a deck's theme: its twelve Office slots when it
  * states them (an Office theme, or an imported deck's own theme), else the
@@ -159,7 +187,20 @@ export function presentationThemeGridColors(
   // master states its map (`colorMap`, reading row 826): its Text 1 cell is
   // Light 1 too, as PowerPoint's grid shows it.
   const map = presentationThemeColorMap(theme);
-  const slots = presentationThemeSchemeSlots(theme);
+  // A slide on a master bound to another theme than the deck's first master
+  
+  // UOW one) names its accents in that theme's scheme (`colorSlots`, readings
+  // row 1056), as PowerPoint and the file resolve them -- while the deck still
+  // keeps the file's masters (a theme picked since states one scheme for all).
+  // Before, Glow Accent 5 on such a slide drew the deck theme's grey and the
+  // file the master's blue.
+  const mastersScheme =
+    master?.colorSlots && presentationThemeKeepsFileMasters(theme) && theme?.colorSchemeId === undefined
+      ? master.colorSlots
+      : undefined;
+  const slots = { ...presentationThemeSchemeSlots(theme), ...(mastersScheme ?? {}) } as ReturnType<
+    typeof presentationThemeSchemeSlots
+  >;
   const colors = {} as Record<OfficeThemeGridSlot, string>;
   for (const slot of OFFICE_THEME_GRID_SLOTS) {
     const themeSlot =
@@ -234,12 +275,17 @@ export function presentationThemeSchemeSlots(
     if (hex) slots[slot] = hex;
   };
   const designOwnsSlots = !source || identity?.selectionKind === "catalog" || identity?.selectionKind === "office";
-  if (designOwnsSlots) {
+  // A computed look of the deck's own theme (Design > Variants: Soft, Deep, Contrast) writes its inks too: Dark 1 its
+  // titles' and Dark 2 its body's, on a dark deck's own map Text 1's slot its titles' (`schemeOf`). Left out, a theme
+  
+  const computedLook = identity?.selectionKind === "native" && identity.variantId !== "base" && isThemeDesignVariantId(identity.variantId);
+  if (designOwnsSlots || (computedLook && !theme?.colorMap)) {
     set("lt1", theme?.background);
     set("dk1", theme?.titleColor);
     set("dk2", theme?.bodyTextColor);
   } else {
     set(presentationThemeColorMap(theme).bg1, theme?.background);
+    if (computedLook) set(presentationThemeColorMap(theme).tx1, theme?.titleColor);
   }
   (theme?.accentColors ?? []).slice(0, 6).forEach((value, index) => set(`accent${index + 1}` as PresentationThemeColorSlot, value));
   return slots;
@@ -495,7 +541,7 @@ export function presentationBlockUnderTheme(
   colors: OfficeThemeGridColors,
   previousColors?: OfficeThemeGridColors,
 ): PresentationBlock {
-  const block = runsUnderTheme(wordArtUnderTheme(input, colors), colors);
+  const block = glowUnderTheme(runsUnderTheme(wordArtUnderTheme(input, colors), colors), colors);
   const fields = blockFields(block);
   if (!fields.length) return block;
   const bindings: PresentationThemeColorBindings = {};
@@ -518,6 +564,26 @@ export function presentationBlockUnderTheme(
   }
   if (!changed) return block;
   return withBindings({ ...block, ...patch } as PresentationBlock, bindings);
+}
+
+
+
+
+
+
+function glowUnderTheme(block: PresentationBlock, colors: OfficeThemeGridColors): PresentationBlock {
+  let next = block as PresentationBlock & Record<string, unknown>;
+  for (const key of ["pictureEffects", "shapeEffects"] as const) {
+    const effects = next[key] as OfficePictureEffects | undefined;
+    const glow = effects?.glow;
+    if (!glow || glow === "none" || !glow.themeColor) continue;
+    const base = (colors as Readonly<Record<string, string | undefined>>)[glow.themeColor];
+    if (!base) continue;
+    const color = glow.satMod === undefined ? base.toLowerCase() : officeTransformedHex(base, [["satMod", glow.satMod]]);
+    if (!color || color === glow.color.toLowerCase()) continue;
+    next = { ...next, [key]: { ...effects, glow: { ...glow, color } } };
+  }
+  return next;
 }
 
 function oppositeMapColors(colors: OfficeThemeGridColors): OfficeThemeGridColors {
@@ -583,13 +649,42 @@ function runsUnderTheme(input: PresentationBlock, colors: OfficeThemeGridColors)
   return changed ? ({ ...block, runs: next } as PresentationBlock) : block;
 }
 
-/** A text box's or shape's WordArt under the new theme (PPT-A059). */
+
+
+
+
+
 function wordArtUnderTheme(block: PresentationBlock, colors: OfficeThemeGridColors): PresentationBlock {
   if (block.type !== "text" && block.type !== "shape") return block;
-  const paint = (block as { textPaint?: OfficeTextPaint }).textPaint;
-  if (!paint?.stated) return block;
-  const next = presentationTextPaintUnderTheme(paint, colors);
-  return JSON.stringify(next) === JSON.stringify(paint)
-    ? block
-    : ({ ...block, textPaint: next } as PresentationBlock);
+  type Painted = { textPaint?: OfficeTextPaint; runs?: TextRun[]; paragraphs?: { runs?: TextRun[] }[] };
+  const { textPaint, runs, paragraphs } = block as Painted;
+  const repainted = (paint: OfficeTextPaint | undefined): OfficeTextPaint | null => {
+    if (!paint?.stated) return null;
+    const next = presentationTextPaintUnderTheme(paint, colors);
+    return JSON.stringify(next) === JSON.stringify(paint) ? null : next;
+  };
+  const inRuns = (items: TextRun[] | undefined): TextRun[] | null => {
+    if (!Array.isArray(items)) return null;
+    let changed = false;
+    const next = items.map((run) => {
+      const paint = repainted((run.style as { textPaint?: OfficeTextPaint } | undefined)?.textPaint);
+      if (!paint) return run;
+      changed = true;
+      return { ...run, style: { ...run.style, textPaint: paint } } as TextRun;
+    });
+    return changed ? next : null;
+  };
+  const patch: Painted = {};
+  const own = repainted(textPaint);
+  if (own) patch.textPaint = own;
+  const words = inRuns(runs);
+  if (words) patch.runs = words;
+  if (Array.isArray(paragraphs)) {
+    const rows = paragraphs.map((row) => {
+      const items = inRuns(row?.runs);
+      return items ? { ...row, runs: items } : row;
+    });
+    if (rows.some((row, index) => row !== paragraphs[index])) patch.paragraphs = rows;
+  }
+  return Object.keys(patch).length ? ({ ...block, ...patch } as PresentationBlock) : block;
 }

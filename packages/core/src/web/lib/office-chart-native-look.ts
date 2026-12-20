@@ -216,6 +216,16 @@ export interface ChartNativeLook {
    * (`c:dLbls/c:txPr/a:bodyPr`, the import's `source.dataLabelInsets`,
    * reading row 821); absent is DrawingML's 7.2 / 3.6pt. Display only. */
   dataLabelInsets?: { l: number; t: number; r: number; b: number };
+  /**
+   * The points whose source cell has a number format other than its series'
+   * (`c:numCache/c:pt@formatCode`, the import's `source.pointNumberFormats`,
+   * readings row 1334): a label Linked to source shows its value in it.
+   */
+  pointNumberFormats?: readonly { readonly seriesIndex: number; readonly pointIndex: number; readonly formatCode: string }[];
+  /** The line a 3-D chart's floor is outlined in where its part states none
+   * (the import's `source.automaticFloorLine`, readings row 1338): the axes'
+   * automatic grey. A floor of No line, or of one of its own, has none. */
+  floorLine?: ChartNativeLookLine;
   /** Office's built-in chart style 9-48 paint for unpainted filled series. */
   builtInStyle?: ChartNativeLookBuiltInStyle;
   styleId?: string;
@@ -566,6 +576,19 @@ export function chartLabelInsets(raw: unknown): ChartNativeLook["dataLabelInsets
   return { l: raw.l as number, t: raw.t as number, r: raw.r as number, b: raw.b as number };
 }
 
+/** The points whose source cell has a number format of its own (`ChartNativeLook.pointNumberFormats`), or undefined. */
+export function chartPointNumberFormats(raw: unknown): ChartNativeLook["pointNumberFormats"] {
+  if (!Array.isArray(raw) || raw.length > 2000) return undefined;
+  const points = raw.filter(
+    (entry): entry is { seriesIndex: number; pointIndex: number; formatCode: string } =>
+      isRecord(entry) &&
+      Number.isInteger(entry.seriesIndex) && (entry.seriesIndex as number) >= 0 &&
+      Number.isInteger(entry.pointIndex) && (entry.pointIndex as number) >= 0 &&
+      typeof entry.formatCode === "string" && entry.formatCode.length > 0 && entry.formatCode.length <= 255,
+  );
+  return points.length ? points.map(({ seriesIndex, pointIndex, formatCode }) => ({ seriesIndex, pointIndex, formatCode })) : undefined;
+}
+
 /** A bounded reading of the server's look; anything malformed is simply left out. */
 export function normalizeChartNativeLook(raw: unknown): ChartNativeLook | undefined {
   if (!isRecord(raw)) return undefined;
@@ -581,6 +604,8 @@ export function normalizeChartNativeLook(raw: unknown): ChartNativeLook | undefi
   if (raw.windowsBarNameLines === true) result.windowsBarNameLines = true;
   const insets = chartLabelInsets(raw.dataLabelInsets);
   if (insets) result.dataLabelInsets = insets;
+  const pointFormats = chartPointNumberFormats(raw.pointNumberFormats);
+  if (pointFormats) result.pointNumberFormats = pointFormats;
   const builtInStyle = normalizeChartNativeLookBuiltInStyle(raw.builtInStyle);
   if (builtInStyle) result.builtInStyle = builtInStyle;
   if (typeof raw.styleId === "string" && /^\d{1,6}$/.test(raw.styleId)) result.styleId = raw.styleId;
@@ -607,6 +632,8 @@ export function normalizeChartNativeLook(raw: unknown): ChartNativeLook | undefi
   if (gridline) result.gridline = gridline;
   const minorGridline = line(raw.minorGridline);
   if (minorGridline) result.minorGridline = minorGridline;
+  const floorLine = line(raw.floorLine);
+  if (floorLine) result.floorLine = floorLine;
   const connector = line(raw.connector);
   if (connector) result.connector = connector;
   if (raw.connectorLines === false) result.connectorLines = false;

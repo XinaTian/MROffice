@@ -89,7 +89,9 @@ export function isSafeInlineSvgPayload(payload: string): boolean {
   ) {
     return false;
   }
-  const normalized = payload.trim();
+  // A UTF-8 file may open with its byte order mark (PowerPoint's own icons do),
+  // as bytes or as the character: no part of the markup.
+  const normalized = payload.replace(/^(?:\xef\xbb\xbf|\ufeff)/, "").trim();
   if (!/^<\?xml\b[^>]*>\s*<svg\b|^<svg\b/i.test(normalized)) return false;
   const unstyled = withoutOfficeClassSheets(normalized);
   if (unstyled === null) return false;

@@ -670,6 +670,9 @@ export function buildWorkbookSheetInput(
      *  the sheet's own formulas calls CELL; the live workbook passes whether
      *  any sheet's does). */
     columnWidths?: boolean;
+    /** The page holds reading row 1430 (`pageCountsGdiDigits`): those widths
+     *  are read in the digit Windows GDI measured. */
+    gdiDigits?: boolean;
     /** The workbook's sheets still placeholders (deferred-sheets). */
     pendingSheetNames?: ReadonlySet<string>;
     /** The workbook sets precision as displayed (calcPr@fullPrecision="0"). */
@@ -685,7 +688,7 @@ export function buildWorkbookSheetInput(
             hiddenRowsForFilters(candidate, candidate.cells, covered, namedRanges, rowCount, columnCount, { date1904 })),
         }
       : {}),
-    ...(columnWidths ? { columnWidths: sheetColumnWidthReading(sheet) } : {}),
+    ...(columnWidths ? { columnWidths: sheetColumnWidthReading(sheet, opts?.gdiDigits === true) } : {}),
     ...(opts?.pendingSheetNames?.size ? { pendingSheetNames: opts.pendingSheetNames } : {}),
     ...(opts?.precisionAsDisplayed ? { precisionAsDisplayed: true } : {}),
   });

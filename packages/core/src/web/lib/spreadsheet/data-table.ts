@@ -49,7 +49,7 @@ import {
 } from "./color-palette";
 
 import { builtInTableCellPaint, tableRecipeCellPaint } from "./table-style-recipes";
-import { normalizeTableOwnBorders, type TableOwnBorders } from "./table-own-borders";
+import { normalizeTableOwnBorders, tableOwnEdgesAt, type TableOwnBorders } from "./table-own-borders";
 import {
   findNativeTableStyle,
   type SpreadsheetNativeTableStyle,
@@ -612,17 +612,22 @@ export function normalizeDataTableColumns(
     // it stands. Trimmed when the window opened the workbook, the column
     // read as renamed and the next save rewrote the table's part, its name
     
-    // "All Disablement Pensioners ", R450-X05 "Note ", R454-X01). Names are
-    // still told apart as a structured reference reads them, trimmed.
+    // "All Disablement Pensioners ", R450-X05 "Note ", R454-X01).
     // A header holding only spaces names its column so too: Excel writes
     // `name=" "` for a header cell of one space, and the writer keeps it
     // (XlsxStructuredTableColumnPatch). Read as no name, every table of the
     // sheet lost its column identities the moment another table was made
     
-    // Table68 "Label", " ", "Frequency"). Such names are told apart as
-    // stored, as the writer tells them apart.
+    // Table68 "Label", " ", "Frequency").
+    // Names are told apart as stored, letter case aside, as Excel and the
+    // writer tell them apart: "Open Access " and "Open Access" are two
+    // columns of one table Excel wrote (it spells the first
+    // `Tabelle1[[Open Access ]]`). Told apart trimmed, the two read as one
+    // name, the table lost every column identity as its window opened, and
+    
+    // R632-X03 Tabelle1).
     const name = typeof value.name === "string" ? value.name : "";
-    const folded = name.trim() === "" ? name : name.trim().toLowerCase();
+    const folded = name.toLowerCase();
     if (
       !Number.isInteger(id) ||
       id <= 0 ||
@@ -630,7 +635,7 @@ export function normalizeDataTableColumns(
       ids.has(id) ||
       name === "" ||
       // As long as a header cell's text may be (a Google Forms export names
-      // a column by its whole question: xlsx-rounds R96-X13, 414 chars).
+      
       name.length > 32_767 ||
       names.has(folded)
     ) {
@@ -1046,11 +1051,23 @@ export function tableStyleCellPaint(
   nativeStyles?: readonly SpreadsheetNativeTableStyle[],
 ) {
   const native = tableNativeStyle(table, nativeStyles, styleId);
-  if (native) return tableRecipeCellPaint(native, accents, table, row, col);
   const builtIn = nativeTableStyleChoiceName(styleId) === undefined
     ? (styleId as TableStyleId | undefined)
     : undefined;
-  return builtInTableCellPaint(tableStylePreset(builtIn).excelStyleName, accents, table, row, col);
+  const paint = native
+    ? tableRecipeCellPaint(native, accents, table, row, col)
+    : builtInTableCellPaint(tableStylePreset(builtIn).excelStyleName, accents, table, row, col);
+  // A table too large to lay its own borders on its cells draws them here,
+  
+  const own = table.ownBordersByRange ? tableOwnEdgesAt(table, row, col) : undefined;
+  if (!own) return paint;
+  const borderEdges = { ...(paint.borderEdges ?? {}) };
+  for (const side of ["top", "right", "bottom", "left"] as const) {
+    const edge = own[side];
+    // An own edge with no colour stated is automatic: Excel's black.
+    if (edge) borderEdges[side] = { style: edge.style, color: edge.color ?? "#000000" };
+  }
+  return { ...paint, borderEdges };
 }
 
 /** Map a native Excel built-in table style back to the editor gallery id. */
@@ -1143,6 +1160,11 @@ export interface DataTable {
   /** The table's own borders (tableBorderDxfId, headerRowBorderDxfId,
    *  totalsRowBorderDxfId), drawn over the cells' own edges (table-own-borders). */
   ownBorders?: TableOwnBorders;
+  
+
+
+
+  ownBordersByRange?: boolean;
   /**
    * Imported native state the bounded ListObject writer deliberately preserves.
    * Commands that would change `range` must fail before mutating the grid when
@@ -1378,18 +1400,18 @@ export function isAuthorableTableTotalFormula(value: unknown): value is string {
 export const MAX_TABLE_ALT_TEXT_LENGTH = 25_000;
 export const MAX_TABLE_ALT_TEXT_SUMMARY_LENGTH = 50_000;
 
-/** Max data tables a sheet may carry (DoS bound on iteration / overlay render).
- *  Excel sets no count of its own; workbooks with 68 and 123 tables on one
- *  sheet are in the corpus, and a table past the bound is dropped from the page
- *  while its file part stays where it was: a row inserted above it moved its
- *  cells and left the table behind (xlsx-rounds R312-X25: Table65-68 of 68). */
+
+
+
+
+
 export const MAX_DATA_TABLES = 1024;
 /** Max length of a table id / name (DoS bound on a hand-edited value). */
 export const MAX_DATA_TABLE_ID_LENGTH = 200;
-/** Excel's own bound on a table name: "Use no more than 255 characters"
- *  (Microsoft Support, "Rename an Excel table"). At 200, two names of 254
- *  told apart only past their 200th character (xlsx-rounds R537-X08) were one
- *  name on the page, and the export could save neither table. */
+
+
+
+
 export const MAX_DATA_TABLE_NAME_LENGTH = 255;
 // Grid bounds mirror the grid's own (grid-sizing) so a normalized range can
 // never address outside it. The old 10,000 x 1,000 grid's bounds clamped a
@@ -2011,6 +2033,7 @@ export function normalizeDataTable(
   if (altTextSummary) out.altTextSummary = altTextSummary;
   const ownBorders = normalizeTableOwnBorders(r.ownBorders);
   if (ownBorders) out.ownBorders = ownBorders;
+  if (ownBorders && r.ownBordersByRange === true) out.ownBordersByRange = true;
   if (
     typeof r.nativeResizeBlocker === "string" &&
     TABLE_NATIVE_RESIZE_BLOCKERS.has(
@@ -2219,7 +2242,7 @@ export function normalizeDataTable(
 export const DATA_TABLE_READ_KEYS: ReadonlySet<string> = new Set([
   "altText", "altTextSummary", "arrayCalculatedColumns", "bandedColumns", "bandedRows", "calculatedFormulas",
   "columnFilters", "columns", "firstColumn", "headerRow", "id", "lastColumn", "mr", "name", "nativeFilterColumnIds",
-  "nativeResizeBlocker", "nativeStyleName", "ownBorders", "queryBacked", "range", "rowIds", "showFilterButton",
+  "nativeResizeBlocker", "nativeStyleName", "ownBorders", "ownBordersByRange", "queryBacked", "range", "rowIds", "showFilterButton",
   "sortState", "styleId", "totalFormulas", "totalLabels", "totals", "totalsRow", "views",
 ]);
 

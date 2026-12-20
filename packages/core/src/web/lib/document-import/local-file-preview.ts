@@ -53,6 +53,10 @@ export interface LocalFilePreviewEntry {
   /** A Word file's first pages have arrived (lib/document-import/docx-first-pages):
    * said through the store, so every view of the preview draws them at once. */
   readonly firstPagesIn?: boolean;
+  /** The page's own editor took over and its author typed or pressed in it
+   * (`voidLocalFilePreviewForPage`): no card of the page shows this preview
+   * again. Views of it still mounted keep it until they go. */
+  readonly voided?: boolean;
 }
 
 type Listener = () => void;
@@ -152,8 +156,42 @@ export function updateLocalFilePreview(
     return;
   }
   entries.set(id, next);
-  if (next.pageId) byPage.set(next.pageId, id);
+  if (next.pageId && !next.voided) byPage.set(next.pageId, id);
   emit();
+}
+
+type VoidSwitch = Window & { __docsPreviewVoidedOnceAuthorActsOff?: unknown };
+
+/** `window.__docsPreviewVoidedOnceAuthorActsOff = true`: a page's preview is
+ * kept for its loading cards as before, whatever its author did in the page. */
+export function previewVoidedOnceAuthorActsOff(): boolean {
+  return typeof window !== "undefined" && (window as VoidSwitch).__docsPreviewVoidedOnceAuthorActsOff === true;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function voidLocalFilePreviewForPage(pageId: string | null | undefined): boolean {
+  if (!pageId || previewVoidedOnceAuthorActsOff()) return false;
+  const id = byPage.get(pageId);
+  const entry = id ? entries.get(id) : undefined;
+  if (!id || !entry) return false;
+  byPage.delete(pageId);
+  entries.set(id, { ...entry, voided: true });
+  emit();
+  return true;
 }
 
 function scheduleDrop(id: string): void {

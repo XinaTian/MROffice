@@ -18,6 +18,10 @@ export interface PdfTextBoxRect {
 }
 
 export interface PdfTextBoxGeometryLike extends PdfTextBoxRectLike {
+  /** Degrees, clockwise, about the frame's centre. */
+  angle?: unknown;
+  /** Set on a note the file itself brought: its frame is its /Rect. */
+  nativeSource?: unknown;
   originX?: unknown;
   originY?: unknown;
   originWidth?: unknown;
@@ -102,10 +106,70 @@ export function sanitizePdfTextBoxRect(
   };
 }
 
+/** How far past the page a turned box's upright frame may reach, in pages:
+ * a line along the long side of a long page is wider than the page is. */
+export const PDF_TURNED_TEXT_BOX_REACH = 10;
+
+/** Whether a box at this angle is turned (not a whole number of turns). */
+export function pdfTextBoxIsTurned(angle: unknown): boolean {
+  const value = angle === undefined || angle === null ? 0 : Number(angle);
+  return Number.isFinite(value) && Math.abs(value % 360) > 1e-6 && Math.abs(Math.abs(value % 360) - 360) > 1e-6;
+}
+
+/**
+ * The frame of a turned box, whole. It is kept upright and turned about its
+ * centre, so where it is upright is not where it stands: a line turned a
+ * quarter beside the page's edge has an upright frame that crosses that
+ * edge, and cut there it was a shorter box about another centre -- the words
+ * moved by half of what was cut. Kept as it is while its centre is on the
+ * page (the box is then on it, whatever its angle); null otherwise. The
+ * writer takes the same frames (`_managed_text_box_frame_valid`).
+ */
+export function turnedPdfTextBoxFrame(rect: PdfTextBoxRectLike): PdfTextBoxRect | null {
+  const x = finiteNumber(rect.x);
+  const y = finiteNumber(rect.y);
+  const width = finiteNumber(rect.width);
+  const height = finiteNumber(rect.height);
+  if (x === null || y === null || width === null || height === null || width <= 0 || height <= 0 ||
+    width > PDF_TURNED_TEXT_BOX_REACH || height > PDF_TURNED_TEXT_BOX_REACH) return null;
+  const centreX = x + width / 2;
+  const centreY = y + height / 2;
+  if (centreX < 0 || centreX > 1 || centreY < 0 || centreY > 1) return null;
+  return { x: stableFraction(x), y: stableFraction(y), width: stableFraction(width), height: stableFraction(height) };
+}
+
+
+
+
+
+
+
+
+
+
+export function fitPdfTextBoxRectOnPage(
+  rect: PdfTextBoxRectLike,
+): PdfTextBoxRect | null {
+  const x = finiteNumber(rect.x);
+  const y = finiteNumber(rect.y);
+  const width = finiteNumber(rect.width);
+  const height = finiteNumber(rect.height);
+  if (x === null || y === null || width === null || height === null || width <= 0 || height <= 0) return null;
+  const nextWidth = Math.min(1, width);
+  const nextHeight = Math.min(1, height);
+  return {
+    x: stableFraction(Math.min(1 - nextWidth, Math.max(0, x))),
+    y: stableFraction(Math.min(1 - nextHeight, Math.max(0, y))),
+    width: stableFraction(nextWidth),
+    height: stableFraction(nextHeight),
+  };
+}
+
 export function sanitizePdfTextBoxEditGeometry(
   edit: PdfTextBoxGeometryLike,
 ): PdfTextBoxGeometry | null {
-  const rect = sanitizePdfTextBoxRect(edit);
+  const turned = pdfTextBoxIsTurned(edit.angle) && !edit.nativeSource ? turnedPdfTextBoxFrame(edit) : null;
+  const rect = turned ?? sanitizePdfTextBoxRect(edit);
   if (!rect) return null;
 
   const origin = sanitizePdfTextBoxRect({

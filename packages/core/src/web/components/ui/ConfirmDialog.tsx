@@ -62,7 +62,11 @@ interface ConfirmDialogProps {
     label: string;
     onClick: () => void;
     testId?: string;
+    /** This choice loses something (drawn as the destructive confirm is). */
+    destructive?: boolean;
   };
+  /** The confirm press cannot be made now (the body says why); Enter does not make it either. */
+  confirmDisabled?: boolean;
   /** Disables the buttons while a choice is being carried out. */
   busy?: boolean;
   /** A notice with nothing to decline (Word's "There's no table of contents
@@ -87,6 +91,7 @@ export default function ConfirmDialog({
   onCancel,
   secondaryAction,
   busy = false,
+  confirmDisabled = false,
   controlId,
 }: ConfirmDialogProps) {
   const t = useTranslations("common");
@@ -209,7 +214,7 @@ export default function ConfirmDialog({
       event.stopPropagation();
       // Enter on a focused Cancel presses Cancel, as it does in Excel.
       if (target === cancelBtnRef.current) onCancel();
-      else onConfirm();
+      else if (!confirmDisabled) onConfirm();
       return;
     }
     if (event.key !== "Tab" || event.defaultPrevented) return;
@@ -354,6 +359,12 @@ export default function ConfirmDialog({
               onClick={secondaryAction.onClick}
               disabled={busy}
               data-testid={secondaryAction.testId ?? "confirm-dialog-secondary"}
+              data-tone={officeChrome && secondaryAction.destructive ? "danger" : undefined}
+              style={
+                secondaryAction.destructive && !officeChrome
+                  ? { color: "var(--error, #dc2626)", borderColor: "var(--error, #dc2626)" }
+                  : undefined
+              }
             >
               {secondaryAction.label}
             </button>
@@ -368,7 +379,7 @@ export default function ConfirmDialog({
             }
             data-testid="confirm-dialog-confirm"
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             data-tone={officeChrome && destructive ? "danger" : undefined}
             style={
               destructive && !officeChrome

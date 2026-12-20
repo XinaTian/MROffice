@@ -20,6 +20,7 @@ import {
   ruleSplitByLineEdit,
 } from "./conditional-format";
 import { recordFontDrawn } from "./cell-record-font";
+import { keptArrayInputSpent } from "./kept-formula-results";
 import { filterResultMovedWithColumns, remappedFilterResult } from "./filter-result";
 import { spreadsheetDefaultNames } from "./default-names";
 import {
@@ -155,7 +156,7 @@ function lastLineHeldAtSheetEnd(sheet: StructuralSheet, axis: StructuralAxis): n
   }
   last = Math.max(last, lastAnchoredLine(sheet.objects, axis));
   for (const table of sheet.dataTables ?? []) {
-    // A totals row stands one row below the table's data range (xlsx-rounds
+    
     
     const far = axis === "row"
       ? (typeof table.range?.r2 === "number" ? table.range.r2 + (table.totalsRow ? 1 : 0) : undefined)
@@ -604,6 +605,9 @@ export interface StructuralSheet {
   /** Best-fit column marks (a fitted, never user-set width), keyed like
    * columnWidths and moved with them. */
   bestFitColumns?: Record<string, true>;
+  
+
+  unsizedColumnRuns?: UnsizedColumnRun[];
   nativeGrid?: import("./native-typography").NativeGrid;
   rowHeights?: Record<string | number, number>;
   /** Per-column AutoFilter keyed by stringified column index: shifts on a column
@@ -946,7 +950,7 @@ function rewriteFormula<C extends StructuralCell>(
     // A held result (keptResult: a VBA or add-in function's cached value and
     // the inputs it read) moves with its formula, as the file's cached <v>
     // does: left behind, it named the old formula and areas, and the page
-    // and the export read the cell differently (xlsx-rounds R431-X08 E4/E6:
+    
     // =countColoredCells($Q$6:$S$65,Q69) under a row inserted at 45).
     const kept = (cell as { keptResult?: unknown }).keptResult;
     if (kept !== undefined && next !== cell.formula) {
@@ -954,7 +958,7 @@ function rewriteFormula<C extends StructuralCell>(
       if (moved === undefined) delete (rewritten as { keptResult?: unknown }).keptResult;
       else (rewritten as { keptResult?: unknown }).keptResult = moved;
     }
-    if (!ownSheet) return rewritten;
+    if (!ownSheet) return withKeptArrayMoved(cell, rewritten, axis, at, delta, scope);
     // An array formula's range ("M5:P10") moves with its anchor: the save
     // writes it only from the cell it starts at. A legacy CSE range
     // (arrayRef) moves whole -- a line edit cutting through one is refused
@@ -972,9 +976,98 @@ function rewriteFormula<C extends StructuralCell>(
       if (moved) (rewritten as { spillRef?: unknown }).spillRef = moved;
       else delete (rewritten as { spillRef?: unknown }).spillRef;
     }
-    return rewritten;
+    return withKeptArrayMoved(cell, rewritten, axis, at, delta, scope);
   }
   return cell;
+}
+
+const MAX_LINE = { row: 1_048_576, col: 16_384 } as const;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function withKeptArrayMoved<C extends StructuralCell>(
+  cell: C,
+  rewritten: C,
+  axis: StructuralAxis,
+  at: number,
+  delta: number,
+  scope?: StructuralChangeScope,
+): C {
+  const kept = (cell as { keptArray?: unknown }).keptArray;
+  if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return rewritten;
+  if ((globalThis as { __sheetKeptArrayShiftOff?: boolean }).__sheetKeptArrayShiftOff) return rewritten;
+  const held = kept as { formula?: unknown; ref?: unknown; inputs?: unknown };
+  const ref = (rewritten as { arrayRef?: unknown }).arrayRef;
+  if (held.formula !== cell.formula || held.ref !== (cell as { arrayRef?: unknown }).arrayRef) return rewritten;
+  if (typeof ref !== "string" || !ref || !Array.isArray(held.inputs)) return rewritten;
+  const inputs: unknown[] = [];
+  for (const input of held.inputs) {
+    const entry = input as { sheet?: unknown; area?: unknown; shift?: unknown } | null;
+    const area = entry?.area;
+    if (
+      !entry || !scope || typeof entry.sheet !== "string" || entry.sheet.toUpperCase() !== scope.sheetName.toUpperCase() ||
+      !Array.isArray(area) || area.length !== 4 || !area.every((n) => Number.isSafeInteger(n))
+    ) {
+      inputs.push(input);
+      continue;
+    }
+    const [top, left, bottom, right] = area as [number, number, number, number];
+    const [low, high] = axis === "row" ? [top, bottom] : [left, right];
+    if (at > high) {
+      inputs.push(input);
+      continue;
+    }
+    // Whole rows or columns stay the whole sheet's: what they hold moves in them.
+    const whole = low === 0 && high === MAX_LINE[axis] - 1;
+    if (whole || (delta > 0 && high + delta >= MAX_LINE[axis])) return rewritten;
+    if (delta > 0 ? at > low : at - delta > low) {
+      // A line put into the area or taken out of it: the area is the reference's
+      // now, and the file's digest is not of it.
+      if ((globalThis as { __sheetKeptArrayResizeOff?: boolean }).__sheetKeptArrayResizeOff) return rewritten;
+      const first = low < at ? low : at;
+      const last = high >= at - Math.min(delta, 0) ? high + delta : at - 1;
+      if (last < first) {
+        delete (rewritten as { keptArray?: unknown }).keptArray;
+        return rewritten;
+      }
+      const resized: [number, number, number, number] = axis === "row" ? [first, left, last, right] : [top, first, bottom, last];
+      const spent: Record<string, unknown> = { ...entry, area: resized, ...keptArrayInputSpent(resized) };
+      delete spent.shift;
+      inputs.push(spent);
+      continue;
+    }
+    const was = Array.isArray(entry.shift) ? (entry.shift as [number, number]) : [0, 0];
+    const shift = axis === "row" ? [was[0]! + delta, was[1]!] : [was[0]!, was[1]! + delta];
+    const next: Record<string, unknown> = {
+      ...entry,
+      area: axis === "row" ? [top + delta, left, bottom + delta, right] : [top, left + delta, bottom, right + delta],
+      shift,
+    };
+    if (shift[0] === 0 && shift[1] === 0) delete next.shift;
+    inputs.push(next);
+  }
+  (rewritten as { keptArray?: unknown }).keptArray = { ...held, formula: rewritten.formula, ref, inputs };
+  return rewritten;
 }
 
 /** One line coordinate after a line edit: `at`.. shifted by `delta` (an
@@ -1167,9 +1260,8 @@ function isErasedA1Range(rangeStr: string): boolean {
 /**
  * Adjust the SOURCE-RANGE STRING carried inside a sparkline value for a
  * structural change. Returns the adjusted string, or null when the WHOLE source
- * range is erased (see isErasedA1Range) — a null result means the sparkline has
- * no data to draw and is dropped, mirroring how a validation/table whose entire
- * range collapses is dropped.
+ * range is erased (see isErasedA1Range) — the caller keeps the sparkline with
+ * no data (adjustSparklineValue), as Excel does.
  */
 function adjustSparklineRange(
   range: string,
@@ -1237,9 +1329,10 @@ function lettersToColumnIndex(letters: string): number {
  * Remap a "row:col"-keyed overlay map (e.g. sparklines) the same way cells move:
  * an entry on the deleted line is dropped; later entries shift by `delta`. When
  * `adjustValueRange` is supplied (sparklines), the value's embedded source-range
- * STRING is also adjusted for the structural change — and an entry whose entire
- * source range is erased is dropped — so the chart never reads stale cells after
- * an insert/delete that intersects its source.
+ * STRING is also adjusted for the structural change — an entry whose entire
+ * source range is erased keeps its place with no data — so the chart never reads
+ * stale cells after an insert/delete that intersects its source; a null from
+ * `adjustValueRange` still drops the entry.
  */
 function remapKeyed(
   keyed: StructuralCellKeyed | undefined,
@@ -1276,12 +1369,18 @@ function remapKeyed(
   return out;
 }
 
-/**
- * Adjust a single sparkline value's source-range string for a structural change.
- * Returns the value with its `range` rewritten, or null when the whole source
- * range is erased (so the caller drops the sparkline). A value without a string
- * `range` is returned unchanged (the key still shifts).
- */
+
+
+
+
+
+
+
+
+
+
+
+
 function adjustSparklineValue(
   value: unknown,
   axis: StructuralAxis,
@@ -1291,9 +1390,9 @@ function adjustSparklineValue(
 ): unknown | null {
   if (!value || typeof value !== "object") return value;
   const v = value as Record<string, unknown>;
-  if (typeof v.range !== "string") return value;
+  if (typeof v.range !== "string" || v.range === "") return value;
   const nextRange = adjustSparklineRange(v.range, axis, at, delta, scope);
-  if (nextRange === null) return null;
+  if (nextRange === null) return { ...v, range: "" };
   if (nextRange === v.range) return value;
   return { ...v, range: nextRange };
 }
@@ -1318,19 +1417,19 @@ function ruleFormulaTexts(rule: object): unknown[] {
   ];
 }
 
-/**
- * Rewrite a rule's formula texts for a structural edit. Excel keeps these
- * formulas relative to the rule's top-left cell, so when that cell's own line
- * is deleted the formula is first re-anchored on the next line, which becomes
- * the top-left one (`=A2>5` on A2:A10 stays `=A2>5` after row 2 is deleted),
- * and only then are its references moved with the grid. `anchor` is null for
- * a rule on another sheet, whose own cells do not move. A rule of several
- * areas whose first area lies on the deleted line alone loses that area: the
- * area that comes first then is its top-left cell, `anchorMove` lines and columns
- * from the old one (`ruleAnchorMove`), and the formula is re-anchored there
- * (xlsx-rounds R535-X13: `$B2` on B2:D2 B5:C11 … reads `$B4` on B4:C10 …
- * with row 2 deleted).
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
 function remapRuleFormulas<R extends object>(
   rule: R,
   anchor: number | null,
@@ -1516,7 +1615,7 @@ function shiftRangeBox(
   // A range that reaches the sheet's last line (a whole-column rule, a merge
   // across a whole row) keeps reaching it: Excel never grows it past the
   // grid, and a start past the grid is a range the grid cannot hold. A delete
-  // before that line leaves it there too (xlsx-rounds evidence/xprobe-gridend:
+  
   // a rule on H1:XFD2 reads G1:XFD2 with column C deleted).
   if (nr1 >= MAX_ROWS || nc1 >= MAX_COLS) return null;
   return { r1: nr1, c1: nc1, r2: Math.min(nr2, MAX_ROWS - 1), c2: Math.min(nc2, MAX_COLS - 1) };
@@ -2350,7 +2449,7 @@ function groupsOpenedByInsertion(
   if (delta <= 0) return opened;
   groups.forEach((group, index) => {
     // At the line right after the group too: the inserted line takes the outline level of the line before it, so the
-    // group grows over it (``remapLineRange``) and opens as above (Windows Excel 16, xlsx-rounds
+    
     // probe/night14/x20lvl: B hidden at level 1, C collapsed; a column at C reads C level 1 shown, D not collapsed).
     if (group.axis === axis && (group as { collapsed?: boolean }).collapsed === true && group.start < at && at <= group.end + 1) {
       opened.add(index);
@@ -2377,7 +2476,7 @@ function remapLineRange<G extends StructuralLineRange>(
     if (delta > 0) {
       if (start >= at) start += delta;
       // A line inserted right after the group's last takes that line's outline level, as Excel gives an inserted
-      // row the level of the row above and a column that of the column to its left (Windows Excel 16, xlsx-rounds
+      
       // R432-X20 STRUCT, probe/night14/x20lvl: B at level 1, a column inserted at C reads level 1).
       if (end >= at - 1 && start < at) end += delta;
       else if (end >= at) end += delta;
@@ -2519,15 +2618,15 @@ function anchorPointPlace(
   return [line, Number.isFinite(offset) ? offset : 0];
 }
 
-/**
- * A two-cell anchor with no extent on `axis` (a vertical line's columns, a
- * flat shape's rows) both of whose markers sit on the `count` lines deleted
- * at `at`: every line it has goes, and the object with them, as Excel
- * deletes it (Windows Excel 16, xlsx-rounds R476-X20 E7: column G deleted
- * under a vertical connector drawn inside G removed the connector). Such an
- * anchor is collapsed before the edit already, so the collapse test above
- * never sees it go.
- */
+
+
+
+
+
+
+
+
+
 function twoCellAnchorWithinDeletedLines(
   anchor: StructuralObjectAnchor | undefined,
   axis: StructuralAxis,
@@ -2671,7 +2770,7 @@ function remapObjects<O extends StructuralObject>(
       // A turned object's frame is its box turned: whether the delete closes
       // it is its box's to say (withTurnedObjectsMovedByBox). By the frame, a
       // bracket turned -90 over F27:G27, drawn as a tall frame inside F, was
-      // deleted with column F, which Excel keeps at F27 (xlsx-rounds R500-X14 E7).
+      
       !movedByTurnedBox(object) &&
       ((twoCellAnchorCollapsed(next.anchor, axis) && !twoCellAnchorCollapsed(object.anchor, axis)) ||
         twoCellAnchorWithinDeletedLines(object.anchor, axis, at, -delta))
@@ -3107,7 +3206,8 @@ function remapOverlays<T extends StructuralSheet>(
   const scope = structuralScopeOf(sheet);
   // A sparkline shifts by its anchor key AND has its embedded source-range
   // STRING adjusted (remapKeyed alone would leave "B1:B5" pointing at the old
-  // cells); a sparkline whose entire source range is erased is dropped.
+  // cells); a sparkline whose entire source range is erased keeps its cell with
+  // no data (range ""), as Excel keeps the member without its xm:f.
   if (sheet.sparklines)
     patch.sparklines = remapKeyed(sheet.sparklines, axis, at, delta, (value) =>
       adjustSparklineValue(value, axis, at, delta, scope),
@@ -3150,7 +3250,7 @@ function remapOverlays<T extends StructuralSheet>(
     patch.outlineGroups = remapLineRange(sheet.outlineGroups, axis, at, delta);
     // A line inserted inside a collapsed group shows, and the group is no longer
     // collapsed: its other lines stay hidden, each on its own (Excel 16 for Mac,
-    // xlsx-rounds evidence/xprobe-outlineinsert: F:G collapsed, a column at G
+    
     // shows between hidden F and H, and I loses its collapsed flag; R120-X04 E8).
     if (delta > 0) opened = groupsOpenedByInsertion(sheet.outlineGroups, axis, at, delta);
     if (opened.size > 0) {
@@ -3187,6 +3287,10 @@ function remapOverlays<T extends StructuralSheet>(
         ? (marks as Record<string, true>)
         : undefined;
   }
+  if (sheet.unsizedColumnRuns && axis === "col") {
+    const runs = remapUnsizedColumnRuns(sheet.unsizedColumnRuns, at, delta);
+    patch.unsizedColumnRuns = runs.length > 0 ? runs : undefined;
+  }
   if (sheet.nativeGrid && axis === "col") {
     patch.nativeGrid = { ...sheet.nativeGrid, columns: remapIndexKeyedMap(sheet.nativeGrid.columns, true, at, delta, MAX_GRID_COLUMNS) ?? {} };
   }
@@ -3196,7 +3300,7 @@ function remapOverlays<T extends StructuralSheet>(
   if (sheet.rowHeights)
     patch.rowHeights = remapIndexKeyedMap(sheet.rowHeights, axis === "row", at, delta);
   // The rows a delete brings in at the grid's end are the grid's last row
-  // again: Excel gives them its height (Windows Excel 16, xlsx-rounds XC-253:
+  
   // the rows that came in under a shown last row were shown). Dropped, the
   // file's 64 pt row 1,048,576 of a zeroHeight sheet moved up one and the row
   
@@ -3410,7 +3514,7 @@ function remapOverlays<T extends StructuralSheet>(
   // moves with the rows; one an insert pushes off the grid's end goes, as
   // Excel's last row does.
   // A delete also brings fresh rows in at the grid's end, which such a sheet
-  // shows: its file states no hidden default (Windows Excel 16, xlsx-rounds
+  
   
   // 1,048,574 and rows 1,048,575-1,048,576 came in shown).
   // A sheet hidden by its file's run to the grid's end (reading 945, no
@@ -3442,7 +3546,7 @@ function remapOverlays<T extends StructuralSheet>(
     // A line a group inside it still hides (collapsed, and not opened by this
     // insert) stays that group's: the file states it hidden under a collapsed
     // summary, which reads back as the outline's, not hidden by hand
-    // (xlsx-rounds R462-X38 E4: rows 207:208 and 211:212 under their own
+    
     // collapsed groups inside the opened 205:223).
     const stillCollapsed = (patch.outlineGroups ?? []).filter(
       (group, index) => group.axis === axis && (group as { collapsed?: boolean }).collapsed === true && !opened.has(index),
@@ -3655,12 +3759,12 @@ function syncStructuralTableFormulaCells<C extends StructuralCell>(
   return next;
 }
 
-/**
- * A row inserted into a table takes its calculated columns' formulas (Microsoft
- * Support, "Use calculated columns in an Excel table"; xlsx-rounds xprobe23). An
- * array calculated column has no recipe on the page, so the new cell takes the
- * neighbouring row's formula, as an array of its own.
- */
+
+
+
+
+
+
 function fillArrayCalculatedCells<C extends StructuralCell>(
   cells: Record<string, C>,
   tables: StructuralDataTable[] | undefined,
@@ -3826,7 +3930,7 @@ function withAreaLinksAcrossInsertedLines<T extends StructuralSheet>(
   // The area's link a cell holds: its own (hyperlinkInArea), or the one
   // beneath a link of the cell's own (hyperlinkArea). The area's element
   // grows over the inserted lines either way -- Excel moves its ref -- so a
-  // cell above or below linked on its own does not stop it (xlsx-rounds
+  
   // R450-X65 E4: B6 linked on its own inside B3:B11, a row inserted at 7).
   const areaLink = (cell: Linked | undefined): Layer | null =>
     cell?.hyperlinkInArea === true
@@ -4001,7 +4105,7 @@ export function inheritInsertedLineFormats<T extends StructuralSheet>(
   // A page holds at most so many line formats / row sizes (the page schema's
   // caps; an import keeps the first ones). The inserted line's own entry
   // must not push the map past the cap -- the save was refused whole
-  // (xlsx-rounds R16-X25: a column format on all 16,141 columns, a column
+  
   // inserted): the entry the shift pushed furthest goes, as one past the
   // import's horizon already did; the file keeps its own <col> spans.
   if (nextLineStyles) nextLineStyles = withinCap(nextLineStyles, axis === "col" ? MAX_COLUMN_LINE_STYLES : MAX_LINE_STYLES_PER_AXIS);
@@ -4011,20 +4115,43 @@ export function inheritInsertedLineFormats<T extends StructuralSheet>(
   }
   // The conditional formats and validations of the line above (left) come
   // with its format: Excel grows each area that ends on the source line over
-  // the inserted ones (Windows Excel 16, xlsx-rounds night179 x1053: A1:A5
+  
   // with row 6 inserted reads A1:A6, 6:8 inserted A1:A8, B1:B5 with column C
   // inserted B1:C5, a validation on C1:C5 C1:C6; an area starting on the
   
   // A table's own row (`span`) is not a line insert.
   const rules = span ? null : rulesGrownOverInsertedLines(sheet, axis, source, n);
-  if (!cells && !nextLineStyles && !sizes && !rules) return sheet;
+  const hidden = span || axis === "row" ? null : insertedColumnsHiddenByDefault(sheet, sizes?.columnWidths ?? sheet.columnWidths, at, n);
+  if (!cells && !nextLineStyles && !sizes && !rules && !hidden) return sheet;
   return {
     ...sheet,
     ...(cells ? { cells } : {}),
     ...(nextLineStyles ? { [field]: nextLineStyles } : {}),
     ...(sizes ?? {}),
     ...(rules ?? {}),
+    ...(hidden ? { manuallyHiddenCols: hidden } : {}),
   };
+}
+
+
+
+
+
+
+
+function insertedColumnsHiddenByDefault(
+  sheet: StructuralSheet,
+  widths: Record<string | number, number> | undefined,
+  at: number,
+  count: number,
+): number[] | null {
+  if (sheet.nativeGrid?.defaultWidth !== 0) return null;
+  const hidden = new Set(sheet.manuallyHiddenCols ?? []);
+  const before = hidden.size;
+  for (let col = at; col < at + count; col += 1) {
+    if (widths?.[String(col)] === undefined) hidden.add(col);
+  }
+  return hidden.size === before ? null : [...hidden].sort((left, right) => left - right);
 }
 
 
@@ -4074,6 +4201,49 @@ function rulesGrownOverInsertedLines(
   };
 }
 
+/** Columns `first` to `last` (0-based, inclusive) of one width, in pixels. */
+export type UnsizedColumnRun = [first: number, last: number, pixels: number];
+
+/** The runs after a column insert (`delta` > 0) or delete at `at`. A column
+ * inserted inside a run is not of it: the file holds no width for it. */
+function remapUnsizedColumnRuns(
+  runs: readonly UnsizedColumnRun[],
+  at: number,
+  delta: number,
+): UnsizedColumnRun[] {
+  const out: UnsizedColumnRun[] = [];
+  for (const run of runs) {
+    if (!Array.isArray(run) || run.length !== 3) continue;
+    const [first, last, pixels] = run;
+    if (delta > 0) {
+      if (first < at) out.push([first, Math.min(last, at - 1), pixels]);
+      if (last >= at && Math.max(first, at) + delta < MAX_GRID_COLUMNS) {
+        out.push([Math.max(first, at) + delta, Math.min(last + delta, MAX_GRID_COLUMNS - 1), pixels]);
+      }
+      continue;
+    }
+    const gone = -delta;
+    const from = first < at ? first : Math.max(first - gone, at);
+    const to = last < at ? last : Math.max(last - gone, at - 1);
+    if (from <= to) out.push([from, to, pixels]);
+  }
+  return out;
+}
+
+/** Whether `col` still stands at a width the file states without customWidth
+ * (a width Excel fitted itself, or a producer wrote bare). A column sized on
+ * the page since -- dragged, typed, AutoFit, pasted -- is custom, as Excel
+ * writes it: its native entry says so by its `profile`, and its pixels by
+ * being others. `window.__xlsxUnsizedColumnsOff` reads none. */
+function columnIsUnsized(sheet: StructuralSheet, col: number): boolean {
+  if ((globalThis as { __xlsxUnsizedColumnsOff?: unknown }).__xlsxUnsizedColumnsOff === true) return false;
+  const run = sheet.unsizedColumnRuns?.find((entry) => Array.isArray(entry) && entry[0] <= col && col <= entry[1]);
+  if (!run) return false;
+  const native = sheet.nativeGrid?.columns?.[String(col)];
+  if (native) return native.profile === undefined && native.pixels === run[2];
+  return sheet.columnWidths?.[String(col)] === run[2];
+}
+
 /** A size map with `source`'s entry copied onto the `count` lines from `at`
  * that state none, or null when nothing changes. */
 function withSourceSize<V>(
@@ -4114,10 +4284,16 @@ function inheritedLineSizes<T extends StructuralSheet>(
     // A column of width 0 to the left (Excel's hidden-by-width) gives the
     // inserted one nothing: Windows Excel leaves it at the default width,
     // shown, while one to the right of a hidden column of a width takes that
-    // width, shown (xlsx-rounds R520-X04 STRUCT, probe night/n115/x04: B
+    
     // inserted right of A, width 0, came out with no <col>; F right of a
     // hidden 18.29 came out 18.29). Copied, the 0 hid the new column.
     if (sheet.nativeGrid?.columns?.[String(source)]?.width === 0) return null;
+    // One whose <col> states a width without customWidth gives none either:
+    // Windows Excel leaves the inserted column at the sheet's standard width
+    // and writes no record for it; after a custom width, and after an AutoFit
+    
+    // night/n295/p2, coord/chk-colwidth-1212).
+    if (columnIsUnsized(sheet, source)) return null;
     const widths = withSourceSize(sheet.columnWidths, source, at, count);
     if (widths) out.columnWidths = widths;
     const columns = sheet.nativeGrid ? withSourceSize(sheet.nativeGrid.columns, source, at, count) : null;

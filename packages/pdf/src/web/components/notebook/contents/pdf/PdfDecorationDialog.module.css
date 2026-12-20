@@ -313,12 +313,6 @@
   font-weight: 600;
 }
 
-.tokenHint {
-  margin: 0;
-  color: var(--sheet-muted, #53635f);
-  font-size: 11px;
-}
-
 .tokenToolbar {
   display: grid;
   grid-template-columns: minmax(92px, 1fr) repeat(3, auto);

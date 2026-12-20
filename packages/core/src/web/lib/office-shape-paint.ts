@@ -443,6 +443,11 @@ export function officeGradientAngleForBox(
 
 
 
+
+
+
+
+
 export const OFFICE_EASED_GRADIENT_STEPS = 16;
 /** How many runs the eased gradient's first and last run are split into. */
 export const OFFICE_EASED_GRADIENT_END_SPLIT = 4;
@@ -478,10 +483,23 @@ export function officeGradientDrawnStops<S extends { position: number; color: st
   const from = officeColorChannelsFromHex(first.color);
   const to = officeColorChannelsFromHex(last.color);
   if (!from || !to || from.every((channel, index) => Math.abs(channel - to[index]) < 1e-9)) return stops;
-  const fromLight = from.map(linearLight);
-  const toLight = to.map(linearLight);
   const alphaStated = first.alpha !== undefined || last.alpha !== undefined;
   const out: S[] = [];
+  const [firstAlpha, lastAlpha] = [first.alpha ?? 1, last.alpha ?? 1];
+  if (firstAlpha < 1 || lastAlpha < 1) {
+    if (Math.abs(firstAlpha - lastAlpha) < 1e-9) return stops;
+    for (let step = 0; step <= OFFICE_EASED_GRADIENT_STEPS; step += 1) {
+      const t = step / OFFICE_EASED_GRADIENT_STEPS;
+      const { source: _source, ...base } = (step === OFFICE_EASED_GRADIENT_STEPS ? last : first) as S & { source?: unknown };
+      const channels = from.map((value, at) => value + (to[at] - value) * t) as [number, number, number];
+      out.push({
+        ...base, position: t, color: officeColorHexFromChannels(channels), alpha: firstAlpha + (lastAlpha - firstAlpha) * t,
+      } as S);
+    }
+    return out;
+  }
+  const fromLight = from.map(linearLight);
+  const toLight = to.map(linearLight);
   const positions = officeEasedGradientPositions();
   for (const [index, t] of positions.entries()) {
     const eased = officeGradientEase(t);
@@ -498,8 +516,8 @@ export function officeGradientDrawnStops<S extends { position: number; color: st
   return out;
 }
 
-const stopCss = (s: OfficeShapeGradientStop) => {
-  const position = `${s.position * 100}%`;
+/** A stop as CSS, at `position` (its own share of the gradient's length). */
+export const officeGradientStopCss = (s: OfficeShapeGradientStop, position = `${s.position * 100}%`) => {
   if (s.alpha === undefined || s.alpha >= 1) return `${s.color} ${position}`;
   const channels = officeColorChannelsFromHex(s.color) ?? [0, 0, 0];
   const rgb = channels.map((c) => Math.round(c * 255)).join(",");
@@ -542,7 +560,7 @@ export function officeGradientCss(
   width?: number,
   height?: number,
 ) {
-  const stops = officeGradientDrawnStops(g.stops).map(stopCss).join(",");
+  const stops = officeGradientDrawnStops(g.stops).map((stop) => officeGradientStopCss(stop)).join(",");
   if (g.path) {
     // From the focus point PowerPoint starts it at (`officePathGradientFocus`).
     const focus = officePathGradientFocus(g.path.fillToRect);

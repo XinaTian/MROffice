@@ -700,6 +700,7 @@ export class PagedDocumentBridge {
       options.session.awareness.on("change", this.scheduleLegacyRoomUpgrade);
     }
     this.readCanonical();
+    this.roomBlockCount = this.fragment.length;
     this.refreshNetworkModel();
     const readMapping = () => this.meta.mapping;
     const binding = { get mapping() { return readMapping(); } };
@@ -786,7 +787,7 @@ export class PagedDocumentBridge {
         // below refuses the transaction, so an editable surface there
         // swallowed keystrokes without a trace (a member who started typing
         // in the second before their room was ready lost those characters).
-        props: { editable: () => this.acceptsInput() && this.filling === null },
+        props: { editable: () => this.acceptsInput() && this.filling === null && !this.awaitsFirstFill() },
         filterTransaction: (tr, state) => {
           if (!tr.docChanged) return true;
           if (tr.getMeta(PAGED_CANONICAL_REMOTE_META)) {
@@ -796,7 +797,7 @@ export class PagedDocumentBridge {
           // While a long document is still being filled in, the view holds
           // only part of the room: an authored edit would publish a document
           // without the rest. Layout and view-only passes go on.
-          if (this.filling !== null && (tr.getMeta("addToHistory") !== false || isImeDeferredUserEdit([tr]))) {
+          if ((this.filling !== null || this.awaitsFirstFill()) && (tr.getMeta("addToHistory") !== false || isImeDeferredUserEdit([tr]))) {
             // One that arrives inside the fill's own dispatch is a normalizer
             // appended to the arriving sheets: applied with the rest, but no
             // Undo step. Replayed as the writer's, the run style an inline
@@ -1235,6 +1236,21 @@ export class PagedDocumentBridge {
     return true;
   }
 
+  
+
+
+
+
+
+
+
+
+
+
+  private awaitsFirstFill(): boolean {
+    return this.fillHeldForReceipt && !firstFillTakesInput();
+  }
+
   private mayPublish(trustedHydration = false, trustedPublication = false): boolean {
     if (!this.acceptsInput()) return false;
     // A view still being filled (fillInChunks) holds only the room's first
@@ -1243,7 +1259,7 @@ export class PagedDocumentBridge {
     // applied once it is complete (fillEdits); no publication goes out
     
     // fill's first 212 blocks across a development reload in mid-open).
-    if (this.filling !== null) return false;
+    if (this.filling !== null || this.awaitsFirstFill()) return false;
     const network = this.options.session.network;
     if (trustedHydration && !this.established) return !network || (network.first === true && !network.hasState && network.writable && network.connected);
     if (trustedPublication) return true;
@@ -1409,6 +1425,7 @@ export class PagedDocumentBridge {
   private onYUpdate = (_bytes: Uint8Array, _origin: unknown, _doc: Y.Doc, transaction: Y.Transaction) => {
     if (!this.publishing && [...transaction.changedParentTypes.keys()].some(type => Object.is(type, this.fragment))) this.originalNormalized = false;
     this.refreshNetworkModel();
+    this.noteRoomBlocks(transaction);
     if (this.closed) return;
     this.noteTouchedElements(transaction);
     // A local publication reads the room back itself right after writing it.
@@ -1611,6 +1628,8 @@ export class PagedDocumentBridge {
       const selectionBefore = this.captureSelection(previous);
       this.publishing = true;
       this.foreignDuringPublish = false;
+      this.meansWholeDocument = state.replacesDocument ||
+        (previous.selection.to - previous.selection.from) * 2 >= previous.doc.content.size;
       try {
         if (seed && state.historical && !state.replacesDocument && before.childCount > 0) {
           // The first edit of a room nobody has seeded yet (a new, empty
@@ -1683,9 +1702,25 @@ export class PagedDocumentBridge {
         this.localHistory.afterDoc = this.canonical;
         // The follow-up is in the step's Undo item: the step is complete.
         if (joinsStep) this.closeOpenStep();
-      } finally { this.publishing = false; this.localHistory = null; this.flushCanonicalRead(); }
+      } finally { this.publishing = false; this.meansWholeDocument = false; this.localHistory = null; this.flushCanonicalRead(); }
       this.publishSelection();
     } catch (error) { this.setIssue("invalid-document", error); }
+  }
+
+  /** The room's top-level blocks after its last update (null: none seen yet). */
+  private roomBlockCount: number | null = null;
+  /** The gesture being published replaces or selected most of the document. */
+  private meansWholeDocument = false;
+
+  /** Counted, never stopped: one write of this view left the room one or two
+   * blocks of five or more, and nobody had the document selected. That is what
+   * a page typed into before its document was in the view looked like
+   * (`awaitsFirstFill`); the bar is zero. No content: the two block counts. */
+  private noteRoomBlocks(transaction: Y.Transaction) {
+    const was = this.roomBlockCount, now = this.fragment.length;
+    this.roomBlockCount = now;
+    if (was === null || was < 5 || now > 2 || !transaction.local || this.meansWholeDocument || transaction.origin === this.undoManager) return;
+    this.reportBridgeEvent("DocsRoomCollapsed", `${was < 20 ? "5-19" : was < 100 ? "20-99" : was < 1000 ? "100-999" : "1000+"}:${now}${this.shownRoomText ? ":shown" : ""}`);
   }
 
   private readonly reportedBridgeEvents = new Set<string>();
@@ -2098,9 +2133,17 @@ export class PagedDocumentBridge {
         if (!this.fillHeldForReceipt) {
           this.fillHeldForReceipt = true;
           setTimeout(() => {
+            const held = this.view?.state.doc;
             this.fillHeldForReceipt = false;
-            if (!this.closed) this.applyCanonical(selection);
+            if (this.closed) return;
+            this.applyCanonical(selection);
+            // Filled (or found to hold the document already): what was asked of
+            // the view meanwhile is applied, as at the end of a fill in chunks.
+            if (this.fillHeldForReceipt) return;
+            if (this.view?.state.doc === held) this.readInputGateAgain();
+            if (this.filling === null) queueMicrotask(() => this.flushFillEdits());
           }, FILL_RECEIPT_POLL_MS);
+          this.readInputGateAgain();
         }
         return;
       }
@@ -2161,7 +2204,7 @@ export class PagedDocumentBridge {
       this.agreedCanonical = this.canonical;
       // A fitted step was proven to project to the canonical content above.
       if (fitted && view.state.doc === tr.doc) this.confirmedPair = { doc: tr.doc, canonical: this.canonical };
-    } catch { this.setIssue("position-unavailable"); }
+    } catch (error) { this.setIssue("position-unavailable", error); }
   }
 
   
@@ -2408,7 +2451,7 @@ export class PagedDocumentBridge {
     if (!fill) return;
     try {
       this.dispatchFill(view, view.state.tr.insert(view.state.doc.content.size, fill.pages.slice(fill.next)));
-    } catch { this.setIssue("position-unavailable"); }
+    } catch (error) { this.setIssue("position-unavailable", error); }
   }
 
   private endFill(view: EditorView | null) {
@@ -2601,6 +2644,11 @@ export class PagedDocumentBridge {
     }
   }
 
+  private showsNothing(view: EditorView): boolean {
+    const shown = projectPagedDocument(view.state.doc);
+    return shown.childCount === 1 && shown.firstChild!.type.name === "paragraph" && shown.firstChild!.content.size === 0;
+  }
+
   
 
 
@@ -2610,6 +2658,16 @@ export class PagedDocumentBridge {
   private reconcileViewIntoRoom(): boolean {
     const view = this.view;
     if (!view || !this.established) { this.explicitSaveRefusal = !view ? "no_view" : "not_established"; return false; }
+    // A view that never showed the room holds only the empty paragraph its
+    // caret stands in: no edit to merge, and showing the room writes nothing,
+    
+    // the page stayed blank and shut; merged, every opening left one more
+    // blank paragraph in the document).
+    if (!this.agreedCanonical && this.canonical.childCount > 0 && this.showsNothing(view)) {
+      this.applyCanonical(null);
+      this.explicitSaveRefusal = this.issue === null ? null : "reconcile_failed";
+      return this.issue === null;
+    }
     if (!this.mayPublish()) { this.explicitSaveRefusal = this.publishRefusal(); return false; }
     try {
       const blocks = PagedDocumentBridge.blocksOf;
@@ -2745,6 +2803,7 @@ export class PagedDocumentBridge {
       if (!network.connected && !network.ready && this.options.durableOriginals !== true) return "room_not_ready";
       if (!network.connected && this.options.canonicalNetworkModel?.() !== true) return "model_not_negotiated";
     }
+    if (this.filling !== null || this.awaitsFirstFill()) return "document_arriving";
     return "write_authority_withheld";
   }
 
@@ -3084,6 +3143,15 @@ export class PagedDocumentBridge {
     return carets;
   }
 
+  /** The view reads whether it takes input (`editable`) on its next update:
+   * at once here, not at the next pause of the keys as `scheduleRefresh`
+   * does -- the hand may be on the keys. */
+  private readInputGateAgain() {
+    queueMicrotask(() => {
+      if (!this.closed && this.view) this.view.dispatch(this.view.state.tr.setMeta(HISTORY_META, true).setMeta("addToHistory", false));
+    });
+  }
+
   private scheduleRefresh = () => {
     if (this.closed || this.refreshQueued || !this.view) return;
     this.refreshQueued = true;
@@ -3255,6 +3323,12 @@ export function describeCanonicalDifference(before: ProseMirrorNode, after: Pros
     b = b.child(index);
   }
   return `at ${path.join(".")}: deeper than 32`;
+}
+
+
+
+function firstFillTakesInput(): boolean {
+  return (globalThis as { __docsFirstFillTakesInputOn?: boolean }).__docsFirstFillTakesInputOn === true;
 }
 
 

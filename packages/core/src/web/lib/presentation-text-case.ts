@@ -555,8 +555,26 @@ export function isLockedFor(
   if (block.locked === false && UNLOCK_CLEARS.has(operation)) return false;
   const source = block.source;
   if (!source || typeof source !== "object" || Array.isArray(source)) return false;
+  if (operation === "editPoints" && nativeOutlinePaintsApart(source as Record<string, unknown>)) return true;
   const locks = (source as Record<string, unknown>)[wholeGroup ? "nativeGroupFrameLocks" : "nativeFrameLocks"];
   return Array.isArray(locks) && locks.includes(LOCK_ATTRIBUTE[operation]);
+}
+
+/**
+ * Whether an imported freeform is several paths painted apart -- an unfilled
+ * outline over an unoutlined body, an arc and its wedge. Edit Points writes
+ * one path, which would paint all of them alike. PURE.
+ */
+export function nativeOutlinePaintsApart(source: Record<string, unknown>): boolean {
+  const drawing = source.nativeShapeDrawing as
+    | { customPathIdentity?: unknown; geometry?: { paths?: unknown } | null }
+    | null
+    | undefined;
+  const paths = drawing?.customPathIdentity ? drawing.geometry?.paths : null;
+  return (
+    Array.isArray(paths) &&
+    new Set(paths.map((path: { fill?: unknown; stroke?: unknown }) => `${path?.fill}|${path?.stroke}`)).size > 1
+  );
 }
 
 /**

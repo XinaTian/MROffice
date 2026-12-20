@@ -50,6 +50,7 @@ import {
   type DocumentThumbnailPage,
   type SpreadsheetThumbnailGrid,
 } from "../../../lib/page-thumbnail-model";
+import { readStoredPageThumbnail, writeStoredPageThumbnail } from "../../../lib/page-thumbnail-store";
 import { readSavedPageHotCache } from "../../../lib/saved-page-hot-cache";
 import { aiDeckCover, isAiDeckSource } from "../../../__cut__/m602d5764f7";
 import { AI_DECK_ENABLED } from "../../../lib/feature-flags";
@@ -256,8 +257,18 @@ function loadSource(page: PageThumbnailPage): Promise<ThumbnailSource | null> {
   const key = keyOf(page);
   const pending = inflight.get(key);
   if (pending) return pending;
-  const promise = scheduled(() => buildSource(page))
+  // what this browser kept of the page at this version (lib/page-thumbnail-store) before the page is read again
+  const promise = readStoredPageThumbnail(page.id, page.content_version)
     .catch(() => null)
+    .then((kept) => {
+      if (kept) return kept.source as ThumbnailSource | null;
+      return scheduled(() => buildSource(page))
+        .catch(() => null)
+        .then((source) => {
+          void writeStoredPageThumbnail(page.id, page.content_version, source);
+          return source;
+        });
+    })
     .then((source) => {
       remember(key, source);
       inflight.delete(key);
@@ -265,6 +276,21 @@ function loadSource(page: PageThumbnailPage): Promise<ThumbnailSource | null> {
     });
   inflight.set(key, promise);
   return promise;
+}
+
+
+
+
+
+
+
+export async function loadKeptPageThumbnail(page: PageThumbnailPage): Promise<boolean> {
+  const key = keyOf(page);
+  if (cache.has(key)) return true;
+  const kept = await readStoredPageThumbnail(page.id, page.content_version).catch(() => null);
+  if (!kept) return false;
+  if (!cache.has(key)) remember(key, kept.source as ThumbnailSource | null);
+  return true;
 }
 
 /* ------------------------------------------------------- first picture */

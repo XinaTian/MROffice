@@ -25,7 +25,8 @@ import {
 } from "@mrnote/core/web/lib/presentation-freeform.ts";
 import { blockClaimsNativeGroup, blockFlag, geometryNumber, isPresentationCameoBlock } from "@mrnote/core/web/lib/presentation-object-buttons.ts";
 import { shapeBlockWithPatch } from "@mrnote/core/web/lib/presentation-shape-buttons.ts";
-import { presentationShapeCatalogEntry } from "@mrnote/core/web/lib/presentation-shape-catalog.ts";
+import { presentationHasNativeShapeDrawing } from "@mrnote/core/web/lib/presentation-native-theme-paint.ts";
+import { presentationShapeBlockTakesFill, presentationShapeCatalogEntry } from "@mrnote/core/web/lib/presentation-shape-catalog.ts";
 import { normalizeShapeKind } from "@mrnote/core/web/lib/presentation-shapes.ts";
 import { asRecord } from "@mrnote/core/web/lib/presentation/deck-model.ts";
 
@@ -55,8 +56,11 @@ export function presentationShapeEditPath(block: PresentationShapeBlock): Office
  * One finished Edit Points edit: the block becomes (or stays) a freeform
  * whose box follows its outline, as Office writes the preset's current
  * outline as `a:custGeom` once Edit Points touches it. An outline that is one
- * open run of straight lines stays an ink line. Null when the path cannot be
- * stored (too many commands, nothing drawn).
+ * open run of straight lines stays an ink line, unless the shape is painted:
+ * a path opened keeps its fill, closed for it by a straight line, as
+ * PowerPoint fills any open path (`openPathFilled`; office-truth probe
+ * lf13-openpath). Null when the path cannot be stored (too many commands,
+ * nothing drawn).
  */
 export function presentationShapeWithEditedPath(
   block: PresentationShapeBlock,
@@ -76,7 +80,13 @@ export function presentationShapeWithEditedPath(
     blockFlag(block, "flipH"),
     blockFlag(block, "flipV"),
   );
-  const openLineOnly = presentationCustomPathIsOpenLineOnly(result.customPath);
+  const filled =
+    !result.customPath.closed &&
+    presentationShapeBlockTakesFill(block as Parameters<typeof presentationShapeBlockTakesFill>[0]) &&
+    // A shape of the file that states no fill has none; one drawn here takes the default.
+    ((block.fill === undefined ? !presentationHasNativeShapeDrawing(block) : block.fill !== "none") ||
+      ["fillGradient", "fillPattern", "fillImage"].some((key) => asRecord(block)?.[key]));
+  const openLineOnly = !filled && presentationCustomPathIsOpenLineOnly(result.customPath);
   // An open line (an "ink" block) carries no fill, so a path opened and
   // closed again came back as a custom geometry with no fill of its own and
   
@@ -89,6 +99,7 @@ export function presentationShapeWithEditedPath(
     shape: openLineOnly ? "ink" : "custom-geometry",
     ...fillPatch,
     customPath: result.customPath,
+    openPathFilled: filled || undefined,
     points: openLineOnly ? (presentationCustomPathToLegacyPoints(result.customPath) ?? undefined) : undefined,
     adjustments: undefined,
     left: Math.round(box.x * 9525),

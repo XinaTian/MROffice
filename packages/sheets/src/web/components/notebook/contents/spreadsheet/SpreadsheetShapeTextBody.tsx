@@ -17,7 +17,7 @@ import { OFFICE_HIT_TEXT_ATTRIBUTE } from "@mrnote/core/web/components/office-ri
 import { officeShapeTextFontCss } from "@mrnote/core/web/lib/office-shape-text-font.ts";
 import { officeTextPaintCss } from "@mrnote/core/web/lib/office-text-paint.ts";
 import { spreadsheetShapeFontStack } from "@mrnote/core/web/lib/spreadsheet/native-typography.ts";
-import { officeSymbolMarker } from "../../../../lib/spreadsheet/office-symbol-fonts";
+import { officeSymbolMarker } from "@mrnote/core/web/lib/spreadsheet/office-symbol-fonts.ts";
 import { cellTextRunCss, cellTextRunsInRange } from "@mrnote/core/web/lib/presentation-cell-rich-text.ts";
 import type { TextRun } from "@mrnote/core/web/lib/presentation-runs.ts";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -821,7 +821,7 @@ export function SpreadsheetShapeTextBody({
       <OfficeTextWarpMarker
         warp={shape.textWarp}
         shadow={shape.textPaint?.shadow ?? null}
-        noWrap={body?.wrap === "none"}
+        frameRect={{ left: inset.left, top: inset.top, right: 1 - inset.right, bottom: 1 - inset.bottom }}
         align={ownAlign ?? (textBox ? "left" : "center")}
       />
       {/* Text Effects > Shadow > Perspective on straight words (shared copy). */}

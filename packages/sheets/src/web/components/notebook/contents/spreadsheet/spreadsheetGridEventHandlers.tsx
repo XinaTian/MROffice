@@ -5,10 +5,12 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import { flushSync } from "react-dom";
 import { spreadsheetDraftSource } from "../../../../lib/spreadsheet/draft-source";
+import { retargetSpreadsheetCellEvent, spreadsheetCellEditorAt, spreadsheetCellKeyAtPoint, spreadsheetGridBareTarget } from "./spreadsheetCellLookup";
 import { SpreadsheetDraftInput, type SpreadsheetDraftExitRequest, type SpreadsheetDraftPublishRequest, type SpreadsheetDraftPublishResult } from "./SpreadsheetDraftInput";
 import { SpreadsheetCellCheckbox } from "./SpreadsheetCellCheckbox";
-import { type Dispatch, type SetStateAction, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { type Dispatch, type SetStateAction, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject, type SyntheticEvent } from "react";
 import { createSpreadsheetCommandRegistry } from "../../../../lib/spreadsheet/command-registry";
 import { type ReferenceStyle } from "@mrnote/core/web/lib/spreadsheet/r1c1.ts";
 import { type ValidationRule } from "@mrnote/core/web/lib/spreadsheet/data-validation.ts";
@@ -805,6 +807,106 @@ export const spreadsheetInertCellHandlers = {
   }) as NonNullable<ComponentProps<typeof SpreadsheetDraftInput>["onDraftDiscard"]>,
 };
 
+/** Where a press on a grid's own table found no cell, until a press that does: the keys after it are not the active cell's. */
+const spreadsheetGridMissedPress = new WeakMap<Element, { x: number; y: number; left: number; top: number }>();
+/** The editor of the cell a press on the grid itself belongs to (spreadsheetCellKeyAtPoint), mounted when it was at rest. */
+function gridBareCell(table: Element, event: { clientX: number; clientY: number; target: EventTarget | null; shiftKey?: boolean }): HTMLElement | null {
+  const rect = event.shiftKey ? undefined : spreadsheetGridEventScopes.get(table)?.current.selRect;
+  const key = spreadsheetCellKeyAtPoint(table, event.clientX, event.clientY, event.target, (name, onTop, onStart) => {
+    const [row, col] = name.split(":").map(Number);
+    return rect !== undefined && row >= rect.r1 && row <= rect.r2 && col >= rect.c1 && col <= rect.c2 &&
+      ((onTop && row === rect.r1) || (onStart && col === rect.c1));
+  });
+  return key ? spreadsheetCellEditorAt<HTMLElement>(table, key) : null;
+}
+/** `handler` on the cell a press, click or double click on the grid itself belongs to, as if it had landed in that cell. */
+function onGridBareCell<E extends SyntheticEvent<HTMLElement>>(handler: (event: E) => void) {
+  return (event: ReactMouseEvent<HTMLTableElement>) => {
+    const table = event.currentTarget;
+    const press = event.type === "pointerdown";
+    if (!spreadsheetGridBareTarget(table, event.target)) {
+      if (press) spreadsheetGridMissedPress.delete(table);
+      return;
+    }
+    if (press && event.defaultPrevented) return;
+    const editor = gridBareCell(table, event);
+    if (press) {
+      const view = table.closest('[data-testid="spreadsheet-grid-viewport"]');
+      if (editor) spreadsheetGridMissedPress.delete(table);
+      else spreadsheetGridMissedPress.set(table, { x: event.clientX, y: event.clientY, left: view?.scrollLeft ?? 0, top: view?.scrollTop ?? 0 });
+    }
+    if (!editor) return;
+    // The line round the entry being typed is that entry's: it stays open.
+    if (editor.dataset.editing === "true") {
+      if (press && event.button === 0) event.preventDefault();
+      return;
+    }
+    handler(retargetSpreadsheetCellEvent(event, editor) as unknown as E);
+  };
+}
+/**
+ * The grid table's own handlers: what lands on the grid where no cell's element lies (a gridline, a bare cell at rest)
+ * is the cell's whose place it is.
+ */
+export const spreadsheetGridBareHandlers = {
+  pointerDown: onGridBareCell(spreadsheetInertCellHandlers.pointerDown),
+  click: onGridBareCell(spreadsheetInertCellHandlers.click),
+  doubleClick: onGridBareCell(spreadsheetInertCellHandlers.doubleClick),
+  contextMenu: ((event) => {
+    if (event.defaultPrevented || !spreadsheetGridBareTarget(event.currentTarget, event.target)) return;
+    const key = gridBareCell(event.currentTarget, event)?.getAttribute("data-cell");
+    if (!key) return;
+    const [row, col] = key.split(":").map(Number);
+    spreadsheetGridEventScopes.get(event.currentTarget)?.current.openContextMenu(event, "cell", row, col);
+  }) as NonNullable<ComponentProps<"table">["onContextMenu"]>,
+};
+/**
+ * A key while the table itself holds the keyboard: the active cell takes it, unless the last press on the grid found no
+ * cell. That press's cell is then selected first; where there is still none, nothing is written and `refused` says so
+ * (the key is not put over the cell that was active before). True when the key went to a cell or was refused.
+ */
+export function handSpreadsheetTableKey(
+  event: ReactKeyboardEvent<HTMLElement> | KeyboardEvent,
+  table: HTMLTableElement,
+  active: { row: number; col: number },
+  refused: () => void,
+): boolean {
+  if (event.defaultPrevented || ["Shift", "Control", "Alt", "Meta", "CapsLock", "Tab", "F6"].includes(event.key)) return false;
+  let key = `${active.row}:${active.col}`;
+  const missed = spreadsheetGridMissedPress.get(table);
+  if (missed) {
+    const view = table.closest('[data-testid="spreadsheet-grid-viewport"]');
+    const still = (view?.scrollLeft ?? 0) === missed.left && (view?.scrollTop ?? 0) === missed.top;
+    const cell = still ? gridBareCell(table, { clientX: missed.x, clientY: missed.y, target: null }) : null;
+    const scope = spreadsheetGridEventScopes.get(table)?.current;
+    const found = cell?.getAttribute("data-cell");
+    if (!found || !scope) {
+      if (event.key.length === 1 || ["Enter", "Backspace", "Delete", "F2"].includes(event.key)) {
+        event.preventDefault();
+        refused();
+        return true;
+      }
+      return false;
+    }
+    spreadsheetGridMissedPress.delete(table);
+    key = found;
+    const [row, col] = found.split(":").map(Number);
+    flushSync(() => { scope.setActiveCell({ row, col }); scope.setSelectionAnchor({ row, col }); });
+  }
+  const resting = spreadsheetCellEditorAt<HTMLElement>(table, key);
+  if (!resting) return false;
+  flushSync(() => resting.focus({ preventScroll: true }));
+  // The cell at rest gave way to its input as it took the keyboard.
+  const editor = spreadsheetCellEditorAt<HTMLElement>(table, key);
+  if (!editor) return false;
+  if (document.activeElement !== editor) editor.focus({ preventScroll: true });
+  selectSpreadsheetCellEntryText(editor as HTMLInputElement);
+  const { key: name, code, shiftKey, ctrlKey, metaKey, altKey, repeat } = event;
+  const taken = !editor.dispatchEvent(new KeyboardEvent("keydown", { key: name, code, shiftKey, ctrlKey, metaKey, altKey, repeat, bubbles: true, cancelable: true }));
+  if (taken) event.preventDefault();
+  return true;
+}
+
 export const spreadsheetGridControlHandlers = {
   nativeCheckboxPointerDown(gridEventBridge: RefObject<SpreadsheetGridEventScope>): NonNullable<ComponentProps<typeof SpreadsheetCellCheckbox>["onPointerDown"]> {
     return event => { const gridEventSnapshot = gridEventBridge.current; return event.stopPropagation(); };
@@ -892,7 +994,11 @@ export const spreadsheetGridControlHandlers = {
 export const spreadsheetGridAuxHandlers = {
   contextMenu(gridEventBridge: RefObject<SpreadsheetGridEventScope>, row: number, col: number): NonNullable<ComponentProps<"td">["onContextMenu"]> {
     return (event) =>
-    { const gridEventSnapshot = gridEventBridge.current; return gridEventSnapshot.openContextMenu(event, "cell", row, col); };
+    {
+      // On the line round the cell: the cell the line is (the table's own handler).
+      const table = event.target === event.currentTarget ? event.currentTarget.closest('table[role="grid"]') : null;
+      if (table && spreadsheetGridEventScopes.has(table)) return;
+      const gridEventSnapshot = gridEventBridge.current; return gridEventSnapshot.openContextMenu(event, "cell", row, col); };
   },
   pickerPointerDown(gridEventBridge: RefObject<SpreadsheetGridEventScope>): NonNullable<ComponentProps<"button">["onPointerDown"]> {
     return (event) => { const gridEventSnapshot = gridEventBridge.current;

@@ -506,6 +506,7 @@ export function wordArtInsertion(state: EditorState, recipe: OfficeWordArtRecipe
   const text = selected.trim() || sampleText;
   return insertDocumentShapeContent(documentWordArtInsertAttrs(recipe, text), {
     replaceSelection: selected.trim() !== "",
+    nameAsTextBox: true,
   });
 }
 

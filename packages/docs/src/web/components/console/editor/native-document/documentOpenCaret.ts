@@ -5,29 +5,90 @@
  */
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, Selection, type Transaction } from "@tiptap/pm/state";
+import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
+import { reportOfficeExperience } from "@mrnote/core/web/lib/office-experience-report.ts";
+
+import { documentHasNoContent } from "./documentWholeSelection";
 import { selectionNearInlineContent } from "@mrnote/core/web/components/console/editor/native-document/safeTextSelection.ts";
 
-const documentOpenCaretKey = new PluginKey("documentOpenCaret");
+/** Whether the whole document or an object is selected because somebody asked
+ * for it: the reader or a command set that selection (and edits have carried
+ * it on since), not a replacement of the content that a caret was mapped
+ * through. */
+interface ObjectSelectionOwner { readonly chosen: boolean }
+const CHOSEN: ObjectSelectionOwner = { chosen: true };
+const NOT_CHOSEN: ObjectSelectionOwner = { chosen: false };
+const documentOpenCaretKey = new PluginKey<ObjectSelectionOwner>("documentOpenCaret");
+
+
+
+
+function openCaretTypeableOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsOpenCaretTypeableOff?: boolean }).__docsOpenCaretTypeableOff === true;
+}
+
+/** The first place of `doc` text can be typed at: a picture, a table of
+ * contents or a shape that comes first is stepped over (Word's caret in a new
+ * document from a template). `Selection.atStart` selects that object, and the
+ * first character typed replaced it. */
+export function firstTypeablePlace(doc: ProseMirrorNode): Selection {
+  return (openCaretTypeableOff() ? null : Selection.findFrom(doc.resolve(0), 1, true)) ?? Selection.atStart(doc);
+}
+
+function selectsObject(selection: Selection): boolean {
+  return selection instanceof AllSelection || selection instanceof NodeSelection;
+}
+
+/** Where what is typed goes when an object, or the whole document, is selected
+ * and nobody selected it: the first place for text after the object (else the
+ * last before it); the document's first. Null: somebody's own selection, or text. */
+function placeForTyping(state: EditorState): Selection | null {
+  const { selection } = state;
+  if (!selectsObject(selection) || openCaretTypeableOff() || documentOpenCaretKey.getState(state)?.chosen !== false) return null;
+  const place = selection instanceof AllSelection ? null
+    : Selection.findFrom(state.doc.resolve(selection.to), 1, true) ?? Selection.findFrom(state.doc.resolve(selection.from), -1, true);
+  return place ?? Selection.findFrom(state.doc.resolve(0), 1, true);
+}
+
+/** Puts the caret at `placeForTyping`, counted (never what was typed): an
+ * order of things that left a selection nobody made. True when it did. */
+function leaveUnchosenSelection(view: EditorView, how: string): boolean {
+  const place = placeForTyping(view.state);
+  if (!place) return false;
+  const { selection } = view.state;
+  const what = selection instanceof NodeSelection ? selection.node.type.name : "all";
+  view.dispatch(view.state.tr.setSelection(place).setMeta("addToHistory", false));
+  const pageId = view.dom.closest<HTMLElement>("[data-page-id]")?.dataset.pageId;
+  if (pageId) reportOfficeExperience("unchosen_selection", { pageId, pageType: "document", code: `${how}.${what}` });
+  return true;
+}
 
 type BlockPlace = { blockId: string; offset: number };
 
-/**
- * Where the caret is while a document opens, as Word has it: at the start,
- * until the reader or a command puts it somewhere.
- *
- * Opening fills the editor by replacing its whole content, and that left the
- * selection at the end of what came in. It stayed there unseen until something
- * focused the editor, which scrolled to it: a contract opened on its last page,
- * and text typed after a click that the still read-only surface had ignored
- * went into the signature table. So during opening a whole replacement leaves
- * the caret at the start, a click on the read-only surface is kept and takes
- * effect when the surface turns editable, and the keyboard reaches the document
- * then if nothing else holds it, without scrolling.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function replacesWholeDocument(transaction: Transaction): boolean {
   if (!transaction.docChanged) return false;
   const before = transaction.docs[0];
@@ -86,8 +147,36 @@ export const DocumentOpenCaret = Extension.create({
     return [
       new Plugin({
         key: documentOpenCaretKey,
+        state: {
+          init: () => NOT_CHOSEN,
+          apply: (transaction, value, _old, state) => {
+            if (!selectsObject(state.selection)) return NOT_CHOSEN;
+            if (transaction.selectionSet && !transaction.getMeta(ySyncPluginKey)) return CHOSEN;
+            // (Carried on through an edit; a replacement of everything carries nothing of it.)
+            return replacesWholeDocument(transaction) && !transaction.getMeta(ySyncPluginKey) ? NOT_CHOSEN : value;
+          },
+        },
         props: {
+          handleTextInput: (view, _from, _to, text) => {
+            if (!leaveUnchosenSelection(view, "text")) return false;
+            const { from, to } = view.state.selection;
+            const insert = () => view.state.tr.insertText(text, from, to);
+            if (!view.someProp("handleTextInput", (handle) => handle(view, from, to, text, insert))) view.dispatch(insert());
+            return true;
+          },
+          handlePaste: (view) => {
+            leaveUnchosenSelection(view, "paste");
+            return false;
+          },
+          handleKeyDown: (view, event) => {
+            if (event.key === "Enter" || event.key === "Backspace" || event.key === "Delete") leaveUnchosenSelection(view, event.key);
+            return false;
+          },
           handleDOMEvents: {
+            compositionstart: (view) => {
+              leaveUnchosenSelection(view, "compose");
+              return false;
+            },
             mousedown: (view, event) => {
               note(view, event);
               return false;
@@ -122,6 +211,12 @@ export const DocumentOpenCaret = Extension.create({
             placed = true;
             return null;
           }
+          // A caret in a document that held nothing yet is no place in the one
+          // put into it: mapped through, it stood at the end of the page, and
+          
+          // ct73y / ct74x: a template's page, its room read in a moment after
+          // the editor had the focus).
+          if (placed && documentHasNoContent(oldState.doc) && !openCaretTypeableOff()) placed = false;
           if (placed) {
             // The room carries the caret across its own replacements.
             if (replacement.getMeta(ySyncPluginKey)) return null;
@@ -129,7 +224,7 @@ export const DocumentOpenCaret = Extension.create({
             const kept = place ? selectionAtPlace(newState.doc, place) : null;
             return kept ? newState.tr.setSelection(kept).setMeta("addToHistory", false) : null;
           }
-          const start = Selection.atStart(newState.doc);
+          const start = firstTypeablePlace(newState.doc);
           if (newState.selection.eq(start)) return null;
           return newState.tr.setSelection(start).setMeta("addToHistory", false);
         },

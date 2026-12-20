@@ -13,6 +13,7 @@
  *
  * Applied by the chart engine to every host's plan, at the picture's size.
  */
+import { calloutTail } from "./callout-tail";
 import { ptToPx } from "../office-units";
 import { chartSupportsDraggedLabelLeaderLines, type ChartBlockAttrsV2 } from "../../components/console/editor/extensions/chartBlockShared";
 
@@ -27,12 +28,17 @@ import {
 import { officeChartAxisRole, officeChartHitSeries, officeChartPieItemPoint, officeChartPieSliceNames } from "./chart-hit";
 import { officeChartTextEChartsStyle } from "./chart-text";
 import {
+  OFFICE_LEGEND_BOX_SLOTS,
   OFFICE_LEGEND_KEY_SIZED,
   OFFICE_LEGEND_KEY_TO_TEXT_PX,
   OFFICE_LEGEND_NAME_SHIFTED,
+  OFFICE_SIDE_LEGEND_BROKEN,
+  OFFICE_WINDOWS_LEGEND_SLOTS,
+  officeBoxedLegendSlots,
   officeLegendKeyPx,
   officeLegendKeyToNamePx,
 } from "./legend-spacing";
+import { optionWithRadarLayout } from "./radar-layout";
 
 type Option = Record<string, unknown>;
 
@@ -56,6 +62,15 @@ export interface ChartPlacement {
   /** The legend's entries shown, by their index in its whole list (a deleted
    * entry is not shown); absent: every entry, in order. */
   legendEntries?: number[];
+}
+
+/** A side legend as it was before its plan broke its names for an automatic legend's room (`OFFICE_SIDE_LEGEND_BROKEN`). */
+function legendUnbroken(legend: Record<string, unknown>): Record<string, unknown> {
+  if (legend[OFFICE_SIDE_LEGEND_BROKEN] !== true) return legend;
+  const { formatter: _formatter, [OFFICE_SIDE_LEGEND_BROKEN]: _broken, ...rest } = legend;
+  if (!record(rest.textStyle)) return rest;
+  const { width: _width, overflow: _overflow, ...textStyle } = rest.textStyle;
+  return { ...rest, textStyle };
 }
 
 /** The series whose legend lists their points (a pie's slices), not themselves. */
@@ -289,7 +304,9 @@ export function optionWithChartPlacement(
   // A worksheet chart's plot area stated by its outer box (`plotAreaOuter`,
   // read only off a workbook's part).
   const outerPlot = normalizeChartElementBox(attrs.format?.plotAreaOuter);
-  if (!layout && !outerPlot && !offsets.length && !hidden.length && !entryFonts.length) return { option, placedAxisTitles };
+  if (!layout && !outerPlot && !offsets.length && !hidden.length && !entryFonts.length) {
+    return { option: size ? optionWithRadarLayout(option, attrs as ChartBlockAttrsV2, size, measure) : option, placedAxisTitles };
+  }
   const next: Option = { ...option };
   // The legend's entries formatted one at a time (`legendEntryFonts`, Office's
   // `c:legendEntry/c:txPr`), before the deleted ones go: each by its place in
@@ -319,7 +336,8 @@ export function optionWithChartPlacement(
   // horizontal legend's entries still wrap into rows at its width, as
   // Office's do.
   if (layout?.legend && next.legend !== undefined)
-    next.legend = withFirst(next.legend, (legend) => {
+    next.legend = withFirst(next.legend, (planned) => {
+      const legend = size !== null && chartElementPlaceIsBox(layout.legend) ? legendUnbroken(planned) : planned;
       const placed: Record<string, unknown> = { ...placedBox(legend, layout.legend!), padding: 0 };
       // Placed by hand, a Top Right legend stays where it was put, not at the
       // plot's top (`officeLegendAtPlotTop`; CDC p31's legend above its plot).
@@ -334,6 +352,37 @@ export function optionWithChartPlacement(
       // as one row in Word), wrapping at the box's width.
       const box = layout.legend;
       const wide = size !== null && box.w * size.width >= 2 * box.h * size.height;
+      // A chart Windows Office drew: every entry at the place Windows gives it (the drawing moves the engine's items
+      // there, `boxedLegendAtItsSlots`). Names of several lines or sizes, or wider than the box, go on below.
+      if (size !== null && legend[OFFICE_WINDOWS_LEGEND_SLOTS] === true && !entryFonts.length && legend.align !== "right") {
+        const names = legendNames(next);
+        const textStyle = record(legend.textStyle) ? legend.textStyle : {};
+        const chartText = record(next.textStyle) ? next.textStyle : {};
+        const fontPx = typeof textStyle.fontSize === "number" ? textStyle.fontSize : typeof chartText.fontSize === "number" ? chartText.fontSize : 12;
+        const family = [textStyle.fontFamily, chartText.fontFamily].find((face) => typeof face === "string" && face) ?? "Calibri";
+        const keyPx = typeof legend.itemWidth === "number" ? legend.itemWidth : 25;
+        const plain =
+          legend.formatter === undefined && typeof textStyle.width !== "number" && typeof textStyle.rich !== "object" && names.some((name) => name !== "") &&
+          names.every((name) => !name.includes("\n"));
+        const frame = { x: box.x * size.width, y: box.y * size.height, width: box.w * size.width, height: box.h * size.height };
+        const slots = plain
+          ? officeBoxedLegendSlots({
+              names: names.map((name) => measure(name, `${String(textStyle.fontWeight ?? "normal")} ${fontPx}px ${String(family)}`)),
+              keyPx,
+              keyToNamePx: officeLegendKeyToNamePx(keyPx, legend[OFFICE_LEGEND_KEY_SIZED] === "lined"),
+              fontPx,
+              family,
+              box: frame,
+              chartWidth: size.width,
+            })
+          : null;
+        if (slots) {
+          placed.orient = slots.columns === 1 && names.length > 1 ? "vertical" : "horizontal";
+          delete placed.height;
+          placed[OFFICE_LEGEND_BOX_SLOTS] = { slots: slots.slots, box: { ...frame, x: Math.max(0, Math.min(frame.x, size.width - frame.width)) } };
+          return placed;
+        }
+      }
       // A column of entries in a box sized by hand is spread down it, each
       // entry in the middle of an equal share of the box's height
       // (PowerPoint, CDC TB deck p36: four 18pt entries 27.8pt apart in a
@@ -431,6 +480,18 @@ export function optionWithChartPlacement(
         const wrap = (name: string) => shown(name).split("\n").map(wrapLine).join("\n");
         if (legendNames(next).some((name) => wrap(name) !== shown(name))) placed.formatter = wrap;
       };
+      // A word wider than the box is broken in it, as the plan's own breaking does for an automatic legend's room.
+      const breakLongWords = (placed: Record<string, unknown>) => {
+        if (size === null || planned[OFFICE_SIDE_LEGEND_BROKEN] !== true) return;
+        const textStyle = record(placed.textStyle) ? placed.textStyle : record(legend.textStyle) ? legend.textStyle : {};
+        const fontSize = typeof textStyle.fontSize === "number" ? textStyle.fontSize : 12;
+        const room = box.w * size.width - (typeof legend.itemWidth === "number" ? legend.itemWidth : 25) - 5;
+        const font = `${String(textStyle.fontWeight ?? "normal")} ${fontSize}px ${String(textStyle.fontFamily ?? "Calibri")}`;
+        const shown = (name: string) =>
+          typeof placed.formatter === "function" ? String((placed.formatter as (name: string) => unknown)(name)) : name;
+        if (room > 0 && legendNames(next).some((name) => shown(name).split("\n").some((line) => measure(line, font) > room)))
+          placed.textStyle = { ...textStyle, width: room, overflow: "break" };
+      };
       if (legend.orient === "vertical" && wide) {
         placed.orient = "horizontal";
         delete placed.height;
@@ -448,6 +509,7 @@ export function optionWithChartPlacement(
           if (room > textStyle.width) placed.textStyle = { ...textStyle, width: room };
         } else {
           wrapInBox(placed);
+          breakLongWords(placed);
         }
         spreadColumn(placed);
       }
@@ -703,7 +765,8 @@ export function optionWithChartPlacement(
 
   // A data label dragged by hand: its offset from where the chart puts it,
   // a fraction of the chart (`c:dLbl/c:layout/c:manualLayout`, factor mode).
-  if (offsets.length && size && Array.isArray(next.series)) {
+  // (A radar's are placed with its others, spoke by spoke: `optionWithRadarLayout`.)
+  if (offsets.length && size && attrs.chartType !== "radar" && Array.isArray(next.series)) {
     const drawn = next.series.slice();
     // The label's drawn place: its series by name (a hidden series is not
     // drawn, a namesake carries the planner's mark), its point among the
@@ -838,7 +901,13 @@ export function optionWithChartPlacement(
             const near: [number, number] | null = arc
               ? [Math.min(Math.max(arc[0], left), left + box.width), Math.min(Math.max(arc[1], top), top + box.height)]
               : null;
-            const { officeArc: _arc, ...rest } = layout;
+            const { officeArc: _arc, officeCallout, ...rest } = layout as typeof layout & { officeCallout?: { width: number; height: number } };
+            if (officeCallout && arc) {
+              // A callout keeps its tail to its slice (c85callout).
+              const x = Math.min(Math.max(layout.x + shift[0] - officeCallout.width / 2, 0), size.width - officeCallout.width);
+              const y = Math.min(Math.max(layout.y + shift[1], 0), size.height - officeCallout.height);
+              return { ...rest, x: x + officeCallout.width / 2, y, labelLinePoints: calloutTail({ x, y, ...officeCallout }, arc) };
+            }
             return {
               ...rest,
               x: left + box.width / 2,
@@ -856,7 +925,11 @@ export function optionWithChartPlacement(
     }
     next.series = drawn;
   }
-  return { option: next, placedAxisTitles, ...(legendEntries ? { legendEntries } : {}) };
+  return {
+    option: size ? optionWithRadarLayout(next, attrs as ChartBlockAttrsV2, size, measure) : next,
+    placedAxisTitles,
+    ...(legendEntries ? { legendEntries } : {}),
+  };
 }
 
 /**

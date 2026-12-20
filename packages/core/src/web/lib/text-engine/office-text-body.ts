@@ -528,7 +528,7 @@ function fillLines(
     if (glyphs[index - 1].kind === "tab" && glyphs[index].kind !== "space") opportunities[index] = true;
   }
   // PowerPoint's hanging punctuation (readings row 1001; PowerPoint for
-  // Windows, look-fit hang13): a mark of its run language's hang set that does
+  
   // not fit, right after a character, hangs whole past the line's end -- into
   // a right indent, past the box where there is none -- and the line ends
   // after it, unless `hangingPunct` is 0 or the character after it is another
@@ -606,7 +606,7 @@ function fillLines(
         // slide's icon in PowerPoint's PDF; the tab hung at the line's end
         // and the word started at the margin, under the icon).
         // A run of tabs before the word that does not fit (PowerPoint for
-        // Windows, look-fit truth-probes lookfit-tabrun / -tabrun2 / -tabrun3,
+        
         
         // in, a stop 0.05-0.48 in past the line's end): the tabs whose stop is
         // within the line stay on it, the rest go down with the word -- the
@@ -745,7 +745,7 @@ function lineVerticals(
     // the single line under the baseline -- above it at most 0.8 of it --
     // whatever the face's own descent share. Measured on PowerPoint for
     // Mac's print only (the Windows print of the same probe is to confirm
-    // it, and Meiryo's 0.022 em): look-fit truth-probes/lookfit-cjk-faces-
+    
     // probe.pptx, only the boxes whose PDF embeds the face named (Malgun
     // Gothic, Batang and Gulim were replaced on the Mac and are left out):
     // 24 pt ideographs' first baseline 0.96 em under the top in
@@ -804,7 +804,7 @@ function lineVerticals(
   // (Calibri and MS PGothic, a Calibri mark) as a 1.2 em line, its baseline
   // 0.356 em under the box's middle like the Japanese-only labels around it
   // (eight boxes 0.352-0.360), where Calibri's 0.269 em put it 0.016-0.033 em
-  // high (look-fit 13th, lookfit ea13/center.py).
+  
   if (ideographicLine) descent = Math.max(0, Math.min(descent, singleHeight - single));
   // A cell's line ends the cell as its single spaced line does (`restBelow`).
   const singlePitch = OFFICE_SINGLE_LINE * size;

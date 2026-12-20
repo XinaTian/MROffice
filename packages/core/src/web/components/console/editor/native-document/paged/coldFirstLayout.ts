@@ -142,3 +142,11 @@ export function firstLayoutHoldsFaces(root: HTMLElement, run: () => void, name: 
   waiting.add(run);
   return true;
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates.
+
+/** The page id of the editor an import's first pages are drawn in while the page itself is made. */
+export function isImportFirstPages(pageId: string | null | undefined): boolean {
+  return Boolean(pageId?.startsWith("first-pages-"));
+}

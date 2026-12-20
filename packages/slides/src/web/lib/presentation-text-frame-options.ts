@@ -41,6 +41,7 @@ import type {
 } from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
 import {
   effectiveAutofitMode,
+  inheritedAutofitMode,
   nativeAutofitStated,
   textBoxIsOfTheFile,
   type AutofitMode,
@@ -134,7 +135,8 @@ export function presentationTextFrameOptions(
   return {
     anchor: centered ? (`${vertical}-centered` as PresentationTextFrameAnchor) : vertical,
     direction: normalizeWritingMode(style.writingMode) ?? "horizontal-tb",
-    autofit: effectiveAutofitMode(block),
+    // What the AutoFit options show: the box's own, else the one its layout's placeholder gives it (row 1443).
+    autofit: inheritedAutofitMode(block) ?? effectiveAutofitMode(block),
     insets: frameInsets(block) ?? { ...DEFAULT_PRESENTATION_TEXT_INSETS },
     wrap: style.textWrap !== false,
     columnCount: normalizeColumnCount((block as { columnCount?: unknown }).columnCount),

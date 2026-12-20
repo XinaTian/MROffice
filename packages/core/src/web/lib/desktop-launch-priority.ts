@@ -125,8 +125,12 @@ export function holdReadsWhileDocumentOpens(name: string | null, longestMs = OPE
   opening = made;
 }
 
-if (IS_DESKTOP_CLASSIC && typeof window !== "undefined") {
-  window.addEventListener(OPEN_FILES_EVENT, (event) => {
+// (Read off globalThis: a build folds `typeof window` in a worker's chunk too,
+// and the PDF workers load this module through lib/api --
+
+const launchWindow = IS_DESKTOP_CLASSIC ? (globalThis as { window?: Window }).window : undefined;
+if (launchWindow) {
+  launchWindow.addEventListener(OPEN_FILES_EVENT, (event) => {
     const files = (event as CustomEvent<unknown>).detail;
     const first = Array.isArray(files) ? files[0] : null;
     if (!first) return;
@@ -160,6 +164,100 @@ export function whileDocumentOpens(): Promise<void> {
   return opening ? opening.promise : Promise.resolve();
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const SITE_DEFERRED_WHILE_OPENING = /^\/api\/v1\/(notebooks|notebooks\/[^/?]+\/(pages|members))(\?|$)/;
+export const SITE_OPENING_HOLD_MS = 1_500;
+/** The session's renewal (lib/api refreshAuthSession: answered within 15 s or
+ * given up): the requests sent again after it wait for nothing, so no hold is
+ * on, and none is made, while one may be in flight. */
+const SESSION_REFRESH_REQUEST = /^\/api\/v1\/auth\/refresh(\?|$)/;
+const SITE_QUIET_AFTER_REFRESH_MS = 20_000;
+/** What stands in the front window for a Word document while its page is
+ * made and taken over (DocxFirstPagesPreview, ImportPreviewWindow): its words
+ * are an editor's too, and are not the page shown. */
+const SITE_STAND_IN = '[data-testid="docx-first-pages-preview"], [data-testid="import-preview-window"]';
+
+let siteOpening: Hold | null = null;
+let siteRefreshSeenAt = Number.NEGATIVE_INFINITY;
+
+/** A/B and roll-out switch, off by default: `window.__siteOpeningHoldOn = true`,
+ * or localStorage `mrai.siteOpeningHold` = "1". */
+export function siteOpeningHoldEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  if ((window as { __siteOpeningHoldOn?: boolean }).__siteOpeningHoldOn === true) return true;
+  try {
+    return window.localStorage?.getItem("mrai.siteOpeningHold") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function siteDocumentShown(name: string | null): boolean {
+  if (document.querySelector(".wm-window--focused")?.querySelector(SITE_STAND_IN)) return false;
+  return documentShown(document, name);
+}
+
+/** The website's import of the document titled `name` has answered (its page
+ * made): hold the notebook's four background reads while its window opens.
+ * A hold already on is left as it is: its limit is counted from the first. */
+export function holdReadsWhileSiteImportOpens(name: string | null): void {
+  if (IS_DESKTOP_CLASSIC || typeof window === "undefined" || openingHoldOff() || !siteOpeningHoldEnabled()) return;
+  if (siteOpening || Date.now() - siteRefreshSeenAt < SITE_QUIET_AFTER_REFRESH_MS) return;
+  let release: () => void = () => undefined;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const made: Hold = { promise, release: () => undefined };
+  const deadline = Date.now() + SITE_OPENING_HOLD_MS;
+  const from = window.location.pathname;
+  const letGo = () => made.release();
+  const timer = window.setInterval(() => {
+    if (Date.now() >= deadline || window.location.pathname !== from || pageSpeaks() || siteDocumentShown(name)) made.release();
+  }, OPENING_CHECK_MS);
+  window.addEventListener(PRESENTATION_FIRST_SLIDE_PAINTED_EVENT, letGo);
+  window.addEventListener("pagehide", letGo);
+  made.release = () => {
+    window.clearInterval(timer);
+    window.removeEventListener(PRESENTATION_FIRST_SLIDE_PAINTED_EVENT, letGo);
+    window.removeEventListener("pagehide", letGo);
+    if (siteOpening === made) siteOpening = null;
+    release();
+  };
+  siteOpening = made;
+}
+
+function siteOpeningWait(path: string, method: string): Promise<void> | null {
+  if (IS_DESKTOP_CLASSIC) return null;
+  if (SESSION_REFRESH_REQUEST.test(path)) {
+    siteRefreshSeenAt = Date.now();
+    siteOpening?.release();
+    return null;
+  }
+  if (!siteOpening) return null;
+  const verb = method.toUpperCase();
+  if (verb === "GET" ? SITE_DEFERRED_WHILE_OPENING.test(path) : verb === "POST" && DEFERRED_POST_WHILE_OPENING.test(path)) {
+    return siteOpening.promise;
+  }
+  return null;
+}
+
 function openingWait(path: string, method: string): Promise<void> | null {
   if (!opening) return null;
   const verb = method.toUpperCase();
@@ -177,6 +275,8 @@ function openingWait(path: string, method: string): Promise<void> | null {
 export function launchPriorityWait(path: string, method: string): Promise<void> | null {
   const whileOpening = openingWait(path, method);
   if (whileOpening) return whileOpening;
+  const whileSiteOpening = siteOpeningWait(path, method);
+  if (whileSiteOpening) return whileSiteOpening;
   const current = currentHold();
   if (!current) return null;
   const bare = path.split("?")[0];
@@ -195,4 +295,7 @@ export function forgetLaunchPriorityForTests(): void {
   done = false;
   opening?.release();
   opening = null;
+  siteOpening?.release();
+  siteOpening = null;
+  siteRefreshSeenAt = Number.NEGATIVE_INFINITY;
 }

@@ -65,6 +65,8 @@ export interface SpreadsheetManualRecalculationInputs {
    * calculation reads them (CELL("filename"), X-194). */
   workbookName?: string;
   workbookFolder?: string;
+  /** The page holds reading row 1431 (`pageReadsNameSpaceParenIntersects`). */
+  nameSpaceParenIntersects?: boolean;
 }
 
 /** Moved verbatim from SpreadsheetWindow (called at the same position, so hook order is unchanged). */
@@ -98,6 +100,7 @@ export function useSpreadsheetManualRecalculation({
   workbookDateSystemRef,
   workbookName,
   workbookFolder,
+  nameSpaceParenIntersects,
 }: SpreadsheetManualRecalculationInputs) {
   // An explicit calculation answers the rule formulas on screen in the same
   // pass as the cells and publishes them with its results (live audit
@@ -174,7 +177,7 @@ export function useSpreadsheetManualRecalculation({
       coordinates: entries.map(({ sheetId, sheetName, row, col }) => ({ sheetId, sheetName, row, col })),
       formulaResultSeed: { snapshot: new Map(seed), frozenSheets: formulaDataSheets.map((candidate) => candidate.name || candidate.id),
         onMissing: "error", evaluate: new Set(entries.map((entry) => entry.key)) },
-      date1904: excelDateSystemArg(workbookDateSystemRef.current), workbookName, workbookFolder,
+      date1904: excelDateSystemArg(workbookDateSystemRef.current), workbookName, workbookFolder, nameSpaceParenIntersects,
       // The reports as of the last calculation (Manual mode settles them at F9).
       pivots: deriveCalculationPivots?.(manualEntryBindings, seed) ?? null,
       getAuthorityToken: backgroundCalculation.getCurrentToken,
@@ -184,7 +187,7 @@ export function useSpreadsheetManualRecalculation({
       if (!controller.signal.aborted && calcLedgerRef.current === ledger) publish(answer.results);
     }, () => undefined);
     return () => controller.abort();
-  }, [calcState.mode, formulaDataSheets, manualEntryBindings, manualEntryKeys, deriveCalculationPivots, backgroundCalculation.getCurrentToken, pageId, workbookName, workbookFolder]);
+  }, [calcState.mode, formulaDataSheets, manualEntryBindings, manualEntryKeys, deriveCalculationPivots, backgroundCalculation.getCurrentToken, pageId, workbookName, workbookFolder, nameSpaceParenIntersects]);
   const walkedCoordinatesRef = useRef<{ sheets: ReadonlyArray<SheetModel>; coordinates: ReturnType<typeof worksheetCalculationFormulaCoordinates> } | null>(null);
   const formulaCoordinates = useMemo(
     () => {
@@ -245,7 +248,7 @@ export function useSpreadsheetManualRecalculation({
       await yieldCalculationTask();
       const rules = calculationRuleRequests;
       const answer = await runSpreadsheetCalculation({ bindings: formulaSource.bindings, token: calculation.token, coordinates: formulaCoordinates,
-        rules, date1904: excelDateSystemArg(workbookDateSystemRef.current), workbookName, workbookFolder, ...explicitCalculationPivots(),
+        rules, date1904: excelDateSystemArg(workbookDateSystemRef.current), workbookName, workbookFolder, nameSpaceParenIntersects, ...explicitCalculationPivots(),
         externalData: spreadsheetExternalDataFor(pageId).data,
         getAuthorityToken: backgroundCalculation.getCurrentToken, signal: controller.signal });
       if (answer.externalRequests?.length) requestSpreadsheetExternalData(pageId, answer.externalRequests);
@@ -313,6 +316,7 @@ export function useSpreadsheetManualRecalculation({
     filterVisibility.wait,
     workbookName,
     workbookFolder,
+    nameSpaceParenIntersects,
   ]);
 
   const recalculateNow = useCallback(async () => {
@@ -409,7 +413,7 @@ export function useSpreadsheetManualRecalculation({
       const rules = calculationRuleRequests;
       const answer = await runSpreadsheetCalculation({ bindings: formulaSource.bindings, token: calculation.token,
         coordinates: uniqueRequested, formulaResultSeed: { snapshot: new Map(frozenResultSnapshot), frozenSheets, onMissing: "throw" },
-        rules, date1904: excelDateSystemArg(workbookDateSystemRef.current), workbookName, workbookFolder, ...explicitCalculationPivots(frozenResultSnapshot),
+        rules, date1904: excelDateSystemArg(workbookDateSystemRef.current), workbookName, workbookFolder, nameSpaceParenIntersects, ...explicitCalculationPivots(frozenResultSnapshot),
         externalData: spreadsheetExternalDataFor(pageId).data,
         getAuthorityToken: backgroundCalculation.getCurrentToken, signal: controller.signal });
       if (answer.externalRequests?.length) requestSpreadsheetExternalData(pageId, answer.externalRequests);
@@ -480,6 +484,7 @@ export function useSpreadsheetManualRecalculation({
     filterVisibility.wait,
     workbookName,
     workbookFolder,
+    nameSpaceParenIntersects,
   ]);
   useInsertionEffect(() => {
     explicitCalculationAfterVisibilityRef.current = {workbook:captureWorkbookCalculation, sheet:recalculateActiveSheetNow};

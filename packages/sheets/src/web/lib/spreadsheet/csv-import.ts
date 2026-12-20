@@ -643,7 +643,7 @@ export function classifyDelimitedImportCell(
   raw = raw.replace(/\r\n?/g, "\n");
   // An equals sign alone is not a formula: Excel keeps it as the text "=".
   // Stored bare, the page read it as an empty formula and the saved file
-  // held nothing there (xlsx-rounds WALK R288-X24: Text to Columns over
+  
   // "a = b" at spaces left "=" cells that read back empty).
   if (raw.trim() === "=") {
     return { value: raw, kind: "text", literalText: true };

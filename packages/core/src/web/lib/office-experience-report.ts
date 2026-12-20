@@ -17,7 +17,8 @@
 import { isDoNotTrackEnabled, sendErrorBeacon } from "./errors/report-beacon";
 
 export type OfficeExperienceKind = "save_failure" | "partial" | "smartart_kept" | "pdf_long_way" | "layout_twitch"
-  | "room_durable_stalled" | "save_surface_stalled" | "first_editable" | "editable_stall";
+  | "room_durable_stalled" | "save_surface_stalled" | "first_editable" | "editable_stall" | "unchosen_selection" | "input_caught"
+  | "handover_keys_kept";
 
 const NAMES: Readonly<Record<OfficeExperienceKind, string>> = {
   save_failure: "OfficeSaveFailureShown",
@@ -45,6 +46,20 @@ const NAMES: Readonly<Record<OfficeExperienceKind, string>> = {
   // and whether it was just imported (lib/docs-first-editable-report).
   first_editable: "DocsFirstEditable",
   editable_stall: "DocsEditableStall",
+  // Typing that would have replaced an object, or the whole document, nobody
+  // had selected (documentOpenCaret leaveUnchosenSelection), by how it came and
+  // what was selected. The bar is zero.
+  unchosen_selection: "DocsUnchosenSelectionTyped",
+  // Typing only the read-only shield's last catch kept for the page: no hold
+  // listened for it (lib/editor/held-keys holdInputStoppedByShield). The bar is
+  // zero; the code says how many and the state they came in, never what.
+  input_caught: "DocsInputCaughtByShield",
+  // Typing a document's handover held and never typed, kept in the notice
+  
+  // (not typed within HANDOVER_KEYS_KEEP_MS), `stop` (its view unmounted or
+  // read again), `left` (the whole view's wait ran out), with how many keys.
+  
+  handover_keys_kept: "DocsHandoverKeysKept",
 };
 
 const FORMATS: Readonly<Record<string, string>> = {

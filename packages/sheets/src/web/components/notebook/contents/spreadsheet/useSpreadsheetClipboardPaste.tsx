@@ -5,6 +5,7 @@
  * Copyright (C) 2026 MRNote. SPDX-License-Identifier: AGPL-3.0-only
  * Licensed under the GNU AGPL v3 with the additional terms in NOTICE.md.
  */
+import type { ImportPasteUnderway } from "../../../../lib/spreadsheet/import-held-typing";
 import { writeLineBlanksIn } from "@mrnote/core/web/lib/spreadsheet/line-styles.ts";
 import { nativeOfficeOwnsFocus } from "@mrnote/core/web/lib/native-office-focus.ts";
 import { cssPixelsToEmu } from "../../../../lib/spreadsheet/drawing-buttons";
@@ -13,6 +14,7 @@ import { crossSheetCutConditionalFormats, cutConditionalFormatFileCopy, sameShee
 import { flashFillPlan, flashFillRequestFromResolved } from "../../../../lib/spreadsheet/fill-buttons";
 import { nativeColumnCssClamp, editNativeColumns } from "@mrnote/core/web/lib/spreadsheet/native-typography.ts";
 import { useCallback, useEffect, useRef, type ClipboardEvent as ReactClipboardEvent, type RefObject, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { spreadsheetCellKeyAtPoint } from "./spreadsheetCellLookup";
 import { useTranslations } from "@mrnote/core/host/next-intl.tsx";
 import { toast } from "@mrnote/core/web/hooks/use-toast.ts";
 import { type SpreadsheetDateSystem } from "@mrnote/core/web/lib/spreadsheet/excel-1900-calendar.ts";
@@ -51,6 +53,9 @@ import { type ResolvedNativeGrid } from "../../../../lib/spreadsheet/row-column-
 import { type GridRect } from "../../../../lib/spreadsheet/grid-nav";
 import { type Dispatch, type SetStateAction } from "react";
 import { excelDateSystemArg } from "@mrnote/core/web/lib/spreadsheet/excel-1900-calendar.ts";
+
+/** How far a press on the selection's border must travel before it moves the selection (Windows SM_CXDRAG, 4 px). */
+const SELECTION_MOVE_DRAG_START_PX = 4;
 
 /** What useSpreadsheetClipboardPaste reads from SpreadsheetWindow's render scope. */
 export interface SpreadsheetClipboardPasteInputs {
@@ -102,6 +107,9 @@ export interface SpreadsheetClipboardPasteInputs {
   replaceActiveSheet: (nextSheet: SheetModel, nextTitle?: string, calculationMutation?: "content" | "coordinate", sheetViewMutation?: SheetViewMappedCellMutation | SheetViewMappedDrawingMutation | SheetViewMappedLineMutation | SheetViewMappedPageMutation, followOnOtherSheets?: (candidate: SheetModel) => SheetModel) => SheetModel[];
   richClipboardRef: RefObject<RichClipboard | null>;
   rootRef: RefObject<HTMLDivElement | null>;
+  
+
+  pasteUnderwayRef?: { current: ImportPasteUnderway | null };
   writeOpenEntryTextRef: RefObject<((row: number, col: number, input: HTMLInputElement | null, text: string, caret?: number) => void) | null>;
   selectionMoveDrag: { src: { r1: number; r2: number; c1: number; c2: number; }; target: { row: number; col: number; }; copy: boolean; } | null;
   selectionMoveDragRef: RefObject<{ src: { r1: number; r2: number; c1: number; c2: number; }; grab: { row: number; col: number; }; pointerId: number; sourceSheet: SheetModel; sourceWorkbook: SheetModel[]; target: { row: number; col: number; }; copy: boolean; clientX: number; clientY: number; } | null>;
@@ -222,6 +230,7 @@ export function useSpreadsheetClipboardPaste({
   replaceActiveSheet,
   richClipboardRef,
   rootRef,
+  pasteUnderwayRef,
   writeOpenEntryTextRef,
   selectionMoveDrag,
   selectionMoveDragRef,
@@ -1130,11 +1139,19 @@ export function useSpreadsheetClipboardPaste({
       selectionMoveDragRef.current = null;
       setSelectionMoveDrag(null);
     };
+    // Where the border was pressed: a press let go before the pointer has travelled the system's drag distance moves
+    // nothing (Windows SM_CXDRAG / SM_CYDRAG, 4 px), as in Excel; the drop is only ever where the pointer was taken to.
+    const pressedAt = selectionMoveDragRef.current
+      ? { x: selectionMoveDragRef.current.clientX, y: selectionMoveDragRef.current.clientY }
+      : null;
+    let travelled = false;
     const onMove = (event: PointerEvent) => {
       const drag = selectionMoveDragRef.current;
       if (!drag || event.pointerId !== drag.pointerId) return;
       drag.clientX = event.clientX;
       drag.clientY = event.clientY;
+      if (!travelled && pressedAt && Math.abs(event.clientX - pressedAt.x) < SELECTION_MOVE_DRAG_START_PX && Math.abs(event.clientY - pressedAt.y) < SELECTION_MOVE_DRAG_START_PX) return;
+      travelled = true;
       if (
         drag.sourceWorkbook !== liveSheetsRef.current ||
         drag.sourceSheet !==
@@ -1144,11 +1161,13 @@ export function useSpreadsheetClipboardPaste({
         cancel();
         return;
       }
-      // A gridline is the cell's own box (data-range-cell), as for the fill handle.
+      // A gridline is a cell's as a press on it is (spreadsheetCellKeyAtPoint: the upper or the left one's), not the
+      
       const element = document
         .elementFromPoint(event.clientX, event.clientY)
         ?.closest<HTMLElement>("[data-cell], [data-range-cell]");
-      const attr = element?.getAttribute("data-cell") ?? element?.getAttribute("data-range-cell");
+      const grid = element && !element.hasAttribute("data-cell") ? element.closest('table[role="grid"]') : null;
+      const attr = element?.getAttribute("data-cell") ?? (grid ? spreadsheetCellKeyAtPoint(grid, event.clientX, event.clientY, element) : element?.getAttribute("data-range-cell"));
       if (!attr || !rootRef.current?.contains(element!)) return;
       const [rowPart, colPart] = attr.split(":");
       const under = { row: Number(rowPart), col: Number(colPart) };
@@ -1339,7 +1358,7 @@ export function useSpreadsheetClipboardPaste({
     [noteClipboardPaste, pasteGridIntoCells],
   );
 
-  const handleCellPaste = useCallback(
+  const handleCellPasteNow = useCallback(
     (
       event: ReactClipboardEvent<HTMLInputElement>,
       row: number,
@@ -1393,7 +1412,9 @@ export function useSpreadsheetClipboardPaste({
         event.preventDefault();
         return;
       }
-      if (calculationPendingRef.current && (text.includes("\t") || text.includes("\n") || html)) {
+      // A value pasted into a cell that is not being edited is written to the
+      
+      if (calculationPendingRef.current && (text.includes("\t") || text.includes("\n") || html || (text && event.currentTarget.dataset.editing !== "true"))) {
         const target = event.currentTarget;
         const replay = { currentTarget: target, target, clipboardData: { getData: (type: string) => type === "text/html" ? html : text }, preventDefault() {}, stopPropagation() {} } as unknown as ReactClipboardEvent<HTMLInputElement>;
         if (deferComputedActionRef.current("handleCellPaste", [replay, row, col])) { event.preventDefault(); return; }
@@ -1477,13 +1498,17 @@ export function useSpreadsheetClipboardPaste({
         Boolean(foreignHtml) &&
         (foreignHtml!.rows.length > 1 ||
           Math.max(0, ...foreignHtml!.rows.map((line) => line.length)) > 1);
-      if (
+      const plainSingleValue =
         singleValue &&
         !(cutArmed && isOwnPayload) &&
         !ownSingleCellGridPaste &&
         !htmlHasMultipleCells &&
-        !foreignHtml?.hasRichMetadata
-      ) {
+        !foreignHtml?.hasRichMetadata;
+      // Only an open entry takes a plain single value natively. A cell that
+      // is not being edited takes it at once, as Excel does: left to the
+      // native input it was only a draft, which a sheet switch or a closed
+      
+      if (plainSingleValue && cellTextEditing) {
         return;
       }
       // Lines of text pasted into an open entry are the entry's text, line
@@ -1537,7 +1562,7 @@ export function useSpreadsheetClipboardPaste({
         cutRangeRef.current = null;
         setCutRange((prev) => (prev ? null : prev));
       }
-      if (foreignHtml) {
+      if (foreignHtml && !plainSingleValue) {
         if (foreignHtml.truncated) announcePasteTruncated();
         pasteForeignHtml(row, col, foreignHtml);
         return;
@@ -1573,6 +1598,48 @@ export function useSpreadsheetClipboardPaste({
       pasteOwnRichClipboard,
       showProtectNotice,
     ],
+  );
+  // While the workbook is being imported, a paste its gate refuses is held as
+  
+  // paste is stopped: the paste is the window's to put in once it is done.
+  const handleCellPaste = useCallback(
+    (
+      event: ReactClipboardEvent<HTMLInputElement>,
+      row: number,
+      col: number,
+    ) => {
+      if (!pasteUnderwayRef) {
+        handleCellPasteNow(event, row, col);
+        return;
+      }
+      let text = "";
+      let html = "";
+      try {
+        text = event.clipboardData.getData("text/plain");
+        html = event.clipboardData.getData("text/html");
+      } catch {
+        text = "";
+        html = "";
+      }
+      const outer = pasteUnderwayRef.current;
+      const several = selRect.r1 !== selRect.r2 || selRect.c1 !== selRect.c2;
+      const underway: ImportPasteUnderway = {
+        row,
+        col,
+        text,
+        html,
+        ...(several ? { rect: { r1: selRect.r1, c1: selRect.c1, r2: selRect.r2, c2: selRect.c2 } } : {}),
+        held: false,
+      };
+      pasteUnderwayRef.current = underway;
+      try {
+        handleCellPasteNow(event, row, col);
+      } finally {
+        pasteUnderwayRef.current = outer;
+      }
+      if (underway.held) event.preventDefault();
+    },
+    [handleCellPasteNow, pasteUnderwayRef, selRect],
   );
 
   // Programmatic paste from the INTERNAL (rich) clipboard at the active cell —

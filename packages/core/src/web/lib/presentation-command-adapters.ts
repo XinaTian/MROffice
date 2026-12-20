@@ -3263,20 +3263,47 @@ export function hasResettablePresentationPictureAndSize(
   if (!block) return false;
   const extents = presentationPictureResetExtents(block, bounds);
   if (!extents) return false;
+  return pictureResetAndSizeChanges(block, extents);
+}
+
+type PictureCropFractions = { readonly x?: unknown; readonly y?: unknown };
+
+function pictureCropFractions(block: object): PictureCropFractions | null {
+  const crop = (block as { cropRect?: unknown }).cropRect;
+  return crop && typeof crop === "object" ? (crop as PictureCropFractions) : null;
+}
+
+/** Whether Reset Picture & Size changes the picture; false where a lock keeps
+ * its size, its crop or its turn. */
+function pictureResetAndSizeChanges(
+  block: SizedPresentationPictureBlock,
+  extents: Readonly<{ width: number; height: number }>,
+): boolean {
+  const cropped = pictureCropFractions(block) !== null;
+  const turned = Boolean(block.rotation) || block.flipH === true || block.flipV === true;
+  const sized = block.width !== extents.width || block.height !== extents.height;
+  if ((cropped && isLockedFor(block, "crop")) || (sized && isLockedFor(block, "resize")) || (turned && isLockedFor(block, "rotate"))) {
+    return false;
+  }
   return (
-    block.width !== extents.width ||
-    block.height !== extents.height ||
+    sized ||
+    cropped ||
+    turned ||
     imageHasResettableFormatting(
       block as Parameters<typeof imageHasResettableFormatting>[0],
     )
   );
 }
 
-/**
- * PowerPoint's distinct Reset Picture & Size leaf: clear picture formatting
- * and crop, restore an authenticated original size, and preserve every other
- * field. Missing/malformed provenance and no-op requests fail closed.
- */
+
+
+
+
+
+
+
+
+
 export function resetPresentationPictureAndSize<
   TBlock extends SizedPresentationPictureBlock,
 >(
@@ -3286,11 +3313,7 @@ export function resetPresentationPictureAndSize<
   const extents = presentationPictureResetExtents(block, bounds);
   if (
     !extents ||
-    (block.width === extents.width &&
-      block.height === extents.height &&
-      !imageHasResettableFormatting(
-        block as Parameters<typeof imageHasResettableFormatting>[0],
-      ))
+    !pictureResetAndSizeChanges(block, extents)
   ) {
     return null;
   }
@@ -3299,12 +3322,21 @@ export function resetPresentationPictureAndSize<
   ) as TBlock;
   // Back at the original size the crop frame is no longer the baseline.
   const source = withoutPictureCropFrameBaseline(reset.source);
-  return {
+  const crop = pictureCropFractions(reset);
+  const share = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  const next = {
     ...reset,
     ...(source !== reset.source ? { source } : {}),
+    ...(crop && typeof reset.left === "number" ? { left: Math.round(reset.left - share(crop.x) * extents.width) } : {}),
+    ...(crop && typeof reset.top === "number" ? { top: Math.round(reset.top - share(crop.y) * extents.height) } : {}),
     width: extents.width,
     height: extents.height,
-  };
+  } as { -readonly [K in keyof TBlock]: TBlock[K] } & { cropRect?: unknown; rotation?: number; flipH?: boolean; flipV?: boolean };
+  delete next.cropRect;
+  delete next.rotation;
+  delete next.flipH;
+  delete next.flipV;
+  return next;
 }
 
 function resizedPictureExtents(

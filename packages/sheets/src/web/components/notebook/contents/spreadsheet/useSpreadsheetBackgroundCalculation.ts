@@ -121,6 +121,8 @@ export function useSpreadsheetBackgroundCalculation(options: {
   workbookName?: string;
   /** The folder of the workbook's location (CELL("filename"), X-194). */
   workbookFolder?: string;
+  /** The page holds reading row 1431 (`pageReadsNameSpaceParenIntersects`). */
+  nameSpaceParenIntersects?: boolean;
   /** Enable iterative calculation and its limits (calcPr@iterate); a change
    * advances the token's topology like the date system. */
   iteration?: { readonly maxIterations: number; readonly maxChange: number; readonly seeds?: ReadonlyArray<readonly [string, number, number, number]> };
@@ -252,7 +254,7 @@ export function useSpreadsheetBackgroundCalculation(options: {
           const advanced = adapterRef.current.advance(token, candidate.bindings, optionsRef.current.journal);
           if (advanced.ok) { client.applyDelta(advanced.delta); requested = advanced.coordinates; }
           else {
-            const reset = adapterRef.current.reset(token, candidate.bindings, { name: optionsRef.current.workbookName, folder: optionsRef.current.workbookFolder }, optionsRef.current.date1904, optionsRef.current.iteration);
+            const reset = adapterRef.current.reset(token, candidate.bindings, { name: optionsRef.current.workbookName, folder: optionsRef.current.workbookFolder, nameSpaceParenIntersects: optionsRef.current.nameSpaceParenIntersects }, optionsRef.current.date1904, optionsRef.current.iteration);
             if (!reset.ok) throw new Error(reset.reason);
             client.reset(reset.snapshot); requested = reset.coordinates;
             optionsRef.current.journal.clear();
@@ -526,7 +528,7 @@ export function useSpreadsheetBackgroundCalculation(options: {
     const token = candidate.token;
     if (!token || candidate.bindings.some((binding) => binding.input.options?.resolvePivotData)) return null;
     const host = new BackgroundCalculationHost();
-    const prepared = host.reset(token, candidate.bindings, undefined, optionsRef.current.date1904, optionsRef.current.iteration);
+    const prepared = host.reset(token, candidate.bindings, optionsRef.current.nameSpaceParenIntersects ? { nameSpaceParenIntersects: true } : undefined, optionsRef.current.date1904, optionsRef.current.iteration);
     host.clear();
     if (!prepared.ok) return null;
     const client = new BackgroundCalculationClient({ getCurrentToken: () => sourceIsCurrent(candidate) ? token : null });

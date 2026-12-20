@@ -102,6 +102,22 @@ export function placePdfNativeTextSourceHandoffCanvas(canvas: HTMLCanvasElement,
 
 
 
+
+
+
+
+
+export function pdfNativeTextHandoffAlreadyShown(
+  handoff: Pick<PdfNativeTextSourceHandoff, "url">,
+  loaded: Readonly<{ url: string }> | null | undefined,
+  /** The page has been painted from the loaded document, its text up. */
+  textUp: boolean,
+): boolean {
+  return textUp && loaded?.url === handoff.url;
+}
+
+
+
 export const PDF_NATIVE_TEXT_HANDOFF_UNCONSUMED_MS = 10_000;
 
 
@@ -154,6 +170,12 @@ export function createPdfNativeTextSourceHandoffWatch(
       if (!handoff.active) return null;
       const since = seenAt.get(handoff);
       if (since === undefined) { seenAt.set(handoff, now); return null; }
+      
+      // says it was painted from is read off it.
+      const host = handoff.canvas.closest<HTMLElement>("[data-pdf-painted-source]");
+      const painted = host?.dataset.pdfPaintedSource;
+      if (host && painted && !passedAt.has(handoff) && (painted === tokenOf(handoff.url) || readAfter.get(handoff)?.has(painted) ||
+        host.dataset.pdfPaintedSha === handoff.sha256)) passedAt.set(handoff, now);
       const passed = passedAt.get(handoff);
       if (passed !== undefined && now - passed >= PDF_NATIVE_TEXT_HANDOFF_PASSED_MS) return "passed";
       const onPage = handoff.canvas.isConnected && Boolean(root?.contains(handoff.canvas));

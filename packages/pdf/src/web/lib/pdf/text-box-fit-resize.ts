@@ -10,7 +10,9 @@ import {
   resizeBox,
   type BoxRect,
   type ResizeHandle,
+  type TurnedBoxOnPage,
 } from "@mrnote/core/web/lib/pdf/text-box-geometry.ts";
+import { normalizeBoxAngle, turnedBoxReshaped, turnedBoxRoom, type BoxRoom } from "@mrnote/core/web/lib/pdf/rotated-box.ts";
 import { PDF_TEXTBOX_LINE_HEIGHT_RATIO } from "./text-run-layout";
 
 /**
@@ -43,16 +45,36 @@ export function resizeTextBoxToFitContent<T extends BoxRect>(
   dx: number,
   dy: number,
   contentHeight: TextBoxContentHeight,
+  /** The box turned on its page: pulled in its own axes, the side that is
+   * not pulled kept where it stands on the page. */
+  turned?: TurnedBoxOnPage,
 ): T {
+  if (turned && normalizeBoxAngle(turned.angle) !== 0) {
+    const { angle, pageWidth, pageHeight } = turned;
+    return turnedBoxReshaped(box, resizeWithin(box, handle, dx, dy, contentHeight,
+      turnedBoxRoom(box, angle, pageWidth, pageHeight)), angle, pageWidth, pageHeight);
+  }
+  return resizeWithin(box, handle, dx, dy, contentHeight, undefined);
+}
+
+function resizeWithin<T extends BoxRect>(
+  box: T,
+  handle: ResizeHandle,
+  dx: number,
+  dy: number,
+  contentHeight: TextBoxContentHeight,
+  room: Readonly<BoxRoom> | undefined,
+): T {
+  const foot = room?.bottom ?? 1;
   const horizontal = horizontalPart(handle);
   const vertical = verticalPart(handle);
 
   // Rule 1: the horizontal part always applies, on its own axis.
-  const widened = horizontal ? resizeBox(box, horizontal, dx, 0) : box;
+  const widened = horizontal ? resizeBox(box, horizontal, dx, 0, room) : box;
   const minHeight = contentHeight(widened.width);
   if (minHeight === null || !Number.isFinite(minHeight)) {
     // Nothing to fit against: plain geometry, exactly as before.
-    return resizeBox(box, handle, dx, dy);
+    return resizeBox(box, handle, dx, dy, room);
   }
   const required = Math.max(MIN_BOX_FRACTION, minHeight);
 
@@ -61,11 +83,11 @@ export function resizeTextBoxToFitContent<T extends BoxRect>(
   // jumping back to the height it started with.
   let next: T = widened;
   if (vertical) {
-    const candidate = resizeBox(widened, vertical, 0, dy);
+    const candidate = resizeBox(widened, vertical, 0, dy, room);
     if (candidate.height + BOX_RECT_EPSILON >= required) {
       next = candidate;
     } else {
-      const height = Math.min(required, Math.max(MIN_BOX_FRACTION, 1 - widened.y));
+      const height = Math.min(required, Math.max(MIN_BOX_FRACTION, foot - widened.y));
       // A top edge pulled down stops above the text: the bottom edge stays.
       const y = vertical === "n" ? widened.y + widened.height - height : widened.y;
       next = { ...widened, y, height };
@@ -74,7 +96,7 @@ export function resizeTextBoxToFitContent<T extends BoxRect>(
 
   // Rules 1 and 4: never shorter than the content, never snapped back to it.
   if (next.height + BOX_RECT_EPSILON < required) {
-    const height = Math.min(required, Math.max(MIN_BOX_FRACTION, 1 - next.y));
+    const height = Math.min(required, Math.max(MIN_BOX_FRACTION, foot - next.y));
     next = { ...next, height };
   }
   return next;

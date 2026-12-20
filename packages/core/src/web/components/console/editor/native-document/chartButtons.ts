@@ -36,6 +36,7 @@ import {
   type ChartColorPaletteId,
 } from "../../../../lib/office-charts/chart-color-palettes";
 import { normalizeChartNativeLook } from "../../../../lib/office-chart-native-look";
+import { chartWithSubtypeOfItsMarkers } from "../../../../lib/office-charts/series-marker";
 import { documentThemeColorsForExport } from "../../../../lib/office-table-style-word";
 
 export interface LiveDocumentChartTarget {
@@ -525,10 +526,14 @@ export function setLiveDocumentChartAreaStyle(
     (format as Record<string, unknown>)[area] = normalized;
     if (area === "dataLabelStyle") format.dataLabels = true;
   }
-  const next: ChartBlockAttrsV2 = { ...target.attrs, format };
+  // A series' marker names the line's subtype (`chartWithSubtypeOfItsMarkers`).
+  const next: ChartBlockAttrsV2 = seriesMatch
+    ? chartWithSubtypeOfItsMarkers({ ...target.attrs, format })
+    : { ...target.attrs, format };
   if (
     !validateChartBlockAttrsV2(next).valid ||
-    JSON.stringify(target.attrs.format ?? {}) === JSON.stringify(format)
+    (JSON.stringify(target.attrs.format ?? {}) === JSON.stringify(next.format ?? {}) &&
+      target.attrs.chartSubtype === next.chartSubtype)
   ) {
     return false;
   }

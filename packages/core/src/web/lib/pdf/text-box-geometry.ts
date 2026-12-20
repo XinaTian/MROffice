@@ -9,6 +9,8 @@
  * testing; the overlay applies these to pointer deltas.
  */
 
+import { normalizeBoxAngle, rotatedBoundingBox, type BoxRoom } from "./rotated-box";
+
 export interface BoxRect {
   x: number;
   y: number;
@@ -47,10 +49,15 @@ export function boxRectContains(
   );
 }
 
+/** The turn of a box and the page it is on, as shown (any one unit). */
+export type TurnedBoxOnPage = Readonly<{ angle: number; pageWidth: number; pageHeight: number }>;
+
 /** Resize handle directions (corners + edges), like WPS selection handles. */
 export type ResizeHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
 export const MIN_BOX_FRACTION = 0.01;
+
+const PAGE_ROOM: Readonly<BoxRoom> = Object.freeze({ left: 0, top: 0, right: 1, bottom: 1 });
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -60,7 +67,18 @@ function clamp(value: number, min: number, max: number): number {
  * A box that already reaches past the page (a rotated arXiv stamp, a frame
  * drawn to the edge) is not pulled onto it: it moves by the delta, and only
  * further out than it stands is refused. */
-export function moveBox<T extends BoxRect>(box: T, dx: number, dy: number): T {
+export function moveBox<T extends BoxRect>(box: T, dx: number, dy: number, turned?: TurnedBoxOnPage): T {
+  // A turned box is held to the page by what it covers there, not by its
+  // upright frame: a long line turned a quarter stopped half its length
+  // from the page's side.
+  if (turned && normalizeBoxAngle(turned.angle) !== 0 && turned.pageWidth > 0 && turned.pageHeight > 0) {
+    const covered = rotatedBoundingBox({ x: box.x * turned.pageWidth, y: box.y * turned.pageHeight,
+      width: box.width * turned.pageWidth, height: box.height * turned.pageHeight }, turned.angle);
+    const shown = { x: covered.x / turned.pageWidth, y: covered.y / turned.pageHeight,
+      width: covered.width / turned.pageWidth, height: covered.height / turned.pageHeight };
+    const moved = moveBox(shown, dx, dy);
+    return { ...box, x: box.x + moved.x - shown.x, y: box.y + moved.y - shown.y };
+  }
   const width = clamp(box.width, MIN_BOX_FRACTION, 1);
   const height = clamp(box.height, MIN_BOX_FRACTION, 1);
   return {
@@ -72,31 +90,33 @@ export function moveBox<T extends BoxRect>(box: T, dx: number, dy: number): T {
 
 /**
  * Resize a box by dragging a handle. Edge handles move one side; corner handles
- * move two. The box stays within [0,1] and never shrinks below MIN_BOX_FRACTION.
+ * move two. The box stays within `room` (the page; a turned box's own:
+ * `turnedBoxRoom`) and never shrinks below MIN_BOX_FRACTION.
  */
 export function resizeBox<T extends BoxRect>(
   box: T,
   handle: ResizeHandle,
   dx: number,
   dy: number,
+  room: Readonly<BoxRoom> = PAGE_ROOM,
 ): T {
   let { x, y, width, height } = box;
   const right = x + width;
   const bottom = y + height;
 
   if (handle.includes("e")) {
-    width = clamp(width + dx, MIN_BOX_FRACTION, 1 - x);
+    width = clamp(width + dx, MIN_BOX_FRACTION, room.right - x);
   }
   if (handle.includes("w")) {
-    const nextX = clamp(x + dx, 0, right - MIN_BOX_FRACTION);
+    const nextX = clamp(x + dx, room.left, right - MIN_BOX_FRACTION);
     width = right - nextX;
     x = nextX;
   }
   if (handle.includes("s")) {
-    height = clamp(height + dy, MIN_BOX_FRACTION, 1 - y);
+    height = clamp(height + dy, MIN_BOX_FRACTION, room.bottom - y);
   }
   if (handle.includes("n")) {
-    const nextY = clamp(y + dy, 0, bottom - MIN_BOX_FRACTION);
+    const nextY = clamp(y + dy, room.top, bottom - MIN_BOX_FRACTION);
     height = bottom - nextY;
     y = nextY;
   }

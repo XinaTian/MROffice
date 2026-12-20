@@ -48,11 +48,12 @@ export function normalizeColumnCount(value: unknown): number {
 }
 
 /**
- * The CSS to layer onto the text-body CONTENT wrapper for the resolved column
- * count. A single column (the default) returns an EMPTY object so the historical
- * render stays byte-stable; 2–8 columns return `columnCount` + a comfortable
- * gap so the body text flows newspaper-style. `columnFill: "balance"` keeps the
- * columns roughly even (PowerPoint balances column content).
+ * The columns a body flows in, as PowerPoint lays them out
+ * (`a:bodyPr@numCol/@spcCol`, ECMA-376 §21.1.2.1.1): each filled before the
+ * next ("overflow containers"), the block's own gap between them, else the
+ * imported body's, else none -- as the file says it, a spacing nobody chose
+ * being written as none. An empty object for one column. A body without a
+ * height of its own has nothing to fill a column to: its host balances it.
  */
 export function textColumnsCss(
   value: unknown,
@@ -62,31 +63,80 @@ export function textColumnsCss(
   const count = normalizeColumnCount(value);
   if (count <= 1) return {};
   const stated = normalizeColumnSpacing(spacingEmu);
-  const imported =
-    stated !== undefined ? stated / EMU_PER_PX : nativeTextColumnSpacingPx(native);
-  // Right-to-left column order (`a:bodyPr@rtlCol`): the first column is the
-  // rightmost and overflow moves left. It "in no way determines the direction
-  // of text" (ECMA-376 §21.1.2.1.1), so the rows inside state their own
-  // (`textColumnsRowDirection`).
-  const order: CSSProperties = nativeTextColumnsRightToLeft(native) ? { direction: "rtl" } : {};
-  if (imported !== undefined) {
-    // An imported body's columns as PowerPoint lays them out
-    // (`a:bodyPr@numCol/@spcCol`, ECMA-376 §21.1.2.1.1): the stated gap, and
-    // each column filled before the next ("overflow containers"); a column
-    // box with no height of its own still balances (CSS multicol).
-    return {
-      columnCount: count,
-      columnGap: `${imported}px`,
-      columnFill: "auto",
-      ...order,
-    };
-  }
   return {
     columnCount: count,
-    columnGap: "1.5em",
-    columnFill: "balance",
-    ...order,
+    columnGap: `${stated !== undefined ? stated / EMU_PER_PX : (nativeTextColumnSpacingPx(native) ?? 0)}px`,
+    columnFill: "auto",
+    // A paragraph runs from one column into the next by any one line, as
+    
+    orphans: 1,
+    widows: 1,
+    // Right-to-left column order (`a:bodyPr@rtlCol`): the first column is the
+    // rightmost and overflow moves left. It "in no way determines the direction
+    // of text" (ECMA-376 §21.1.2.1.1), so the rows inside state their own
+    // (`textColumnsRowDirection`).
+    ...(nativeTextColumnsRightToLeft(native) ? { direction: "rtl" as const } : {}),
   };
+}
+
+/** The columns a text box's or a shape label's words flow in: its count, its own gap, else the imported body's, and their order. */
+export function blockTextColumnsCss(block: {
+  readonly columnCount?: unknown;
+  readonly columnSpacing?: unknown;
+  readonly source?: unknown;
+}): CSSProperties {
+  return textColumnsCss(
+    block.columnCount,
+    (block.source as { nativeTextColumns?: unknown } | null | undefined)?.nativeTextColumns,
+    block.columnSpacing,
+  );
+}
+
+/** A CSS length in px, or null for one stated any other way (a share of the type size). */
+function spacePx(value: unknown): number | null {
+  if (value === undefined || value === 0 || value === "0") return 0;
+  if (typeof value === "number") return value;
+  const stated = typeof value === "string" ? /^(-?[0-9.]+)px$/.exec(value) : null;
+  return stated ? Number(stated[1]) : null;
+}
+
+
+
+
+
+
+
+
+
+
+
+export function columnRowSpacingCss(
+  rows: readonly { readonly paddingTop?: unknown; readonly paddingBottom?: unknown }[],
+): (CSSProperties | null)[] {
+  const spaces = rows.map((row) => [spacePx(row.paddingTop), spacePx(row.paddingBottom)] as const);
+  if (spaces.some(([before, after]) => before === null || after === null)) return rows.map(() => null);
+  return spaces.map(([before], index) => {
+    if (index === 0) return { margin: 0, paddingBottom: 0 };
+    const above = (spaces[index - 1][1] ?? 0) + (before ?? 0);
+    return { margin: `${above}px 0 0`, paddingTop: 0, paddingBottom: 0 };
+  });
+}
+
+
+
+
+
+
+
+
+
+export function labelColumnsBodyCss(columns: CSSProperties, align: unknown): CSSProperties {
+  if (columns.columnFill !== "auto") return columns;
+  const anchored = anchorCssForColumns(
+    { display: "flex", flexDirection: "column", justifyContent: typeof align === "string" ? align : "center" },
+    columns,
+  );
+  return { ...columns, ...anchored, height: "100%" };
 }
 
 /**

@@ -529,7 +529,9 @@ export function bgGradientCss(g: BgGradient): string {
   const stops = officeGradientDrawnStops(g.stops ?? [{ color: g.from, position: 0 }, { color: g.to, position: 1 }])
     .map((stop) => `${stop.color} ${Number((stop.position * 100).toFixed(3))}%`)
     .join(", ");
-  if (g.path?.kind === "rect") return rectPathGradientBackground(g);
+  
+  
+  if (g.path?.kind === "rect" || g.path?.kind === "shape") return rectPathGradientBackground(g);
   if (g.path) {
     // A path gradient spreads from its focus to the slide's edges, out to
     

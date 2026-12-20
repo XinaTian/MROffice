@@ -85,7 +85,22 @@ function wholePointCss(look: ChartTextLook, words: string | undefined): CSSPrope
   return { fontSize: whole.fontSize, ...(spacing ? { letterSpacing: spacing } : {}) };
 }
 
-function lookCss(look: ChartTextLook | undefined, painted: boolean, wraps = false, shown = false, words?: string): CSSProperties {
+/** The underline and strikethrough of a run, as the picture draws them (`titlesDecorated`): under the letters that hang below the line too. */
+function linesCss(look: ChartTextLook, paintColor: string | undefined): CSSProperties {
+  if (look.underline === undefined && look.strike === undefined) return {};
+  const color = look.underlineColor ?? paintColor;
+  const kind = look.underline ?? "";
+  const style = /^dotted/i.test(kind) ? "dotted" : /^(dash|dot)/i.test(kind) ? "dashed" : /^wav/i.test(kind) ? "wavy" : kind === "double" || (!kind && look.strike === "double") ? "double" : "solid";
+  return {
+    textDecorationLine: [look.underline !== undefined ? "underline" : "", look.strike !== undefined ? "line-through" : ""].filter(Boolean).join(" "),
+    textDecorationStyle: style,
+    textDecorationSkipInk: "none",
+    ...(color ? { textDecorationColor: color } : {}),
+    ...(/heavy/i.test(kind) ? { textDecorationThickness: "0.12em" } : {}),
+  };
+}
+
+function lookCss(look: ChartTextLook | undefined, painted: boolean, wraps = false, shown = false, words?: string, paintColor?: string): CSSProperties {
   // Every run keeps its line breaks and spaces (a page's span rules, such
   // as the deck's `nowrap`, would fold a new line into a space); a text the
   // drawing wrapped (`ChartTextFrame.wrapWidth`) also wraps at its spaces.
@@ -104,6 +119,7 @@ function lookCss(look: ChartTextLook | undefined, painted: boolean, wraps = fals
     ...(look.caps === "small" ? (shown ? {} : { fontVariantCaps: "small-caps" }) : look.caps === "all" ? { textTransform: "uppercase" } : {}),
     // WordArt paints every run from the text box itself.
     ...(painted ? {} : { color: look.color }),
+    ...linesCss(look, paintColor),
     ...wholePointCss(look, words),
   };
 }
@@ -137,6 +153,12 @@ function paintCss(paint: Record<string, unknown> | undefined): CSSProperties | n
   }
 }
 
+/** The colour of a WordArt title's letters, its lines' too: the words themselves are transparent over the paint. */
+function paintInk(frame: ChartTextFrame): string | undefined {
+  const fill = frame.paint?.fill;
+  return typeof fill === "string" && fill !== "none" ? fill : undefined;
+}
+
 /** The runs as the frame lays them out, with each run's look by its index. */
 function runLooks(frame: ChartTextFrame): Map<number, ChartTextLook> {
   const looks = new Map<number, ChartTextLook>();
@@ -155,7 +177,7 @@ function fillHost(host: HTMLElement, pieces: { text: string; run: number }[], fr
     if (!piece.text) continue;
     span = doc.createElement("span");
     span.setAttribute(CHART_TEXT_RUN_ATTRIBUTE, String(piece.run));
-    Object.assign(span.style, domCss(lookCss(looks.get(piece.run) ?? fallback, painted, Boolean(frame.wrapWidth), false, piece.text)));
+    Object.assign(span.style, domCss(lookCss(looks.get(piece.run) ?? fallback, painted, Boolean(frame.wrapWidth), false, piece.text, paintInk(frame))));
     // A line break as a `<br>`, the one a browser edits (chart-text-editing).
     piece.text.split("\n").forEach((line, index) => {
       if (index > 0) span!.appendChild(doc.createElement("br"));
@@ -470,7 +492,7 @@ function ChartTextBox({
     const looks = Array.from(host.querySelectorAll<HTMLElement>(`[${CHART_TEXT_RUN_ATTRIBUTE}]`)).map((span) => span.style.cssText);
     const next = current.runs.map((run) => {
       const probe = host.ownerDocument.createElement("span");
-      Object.assign(probe.style, domCss(lookCss(run.look, Boolean(painted), Boolean(current.wrapWidth), false, run.text)));
+      Object.assign(probe.style, domCss(lookCss(run.look, Boolean(painted), Boolean(current.wrapWidth), false, run.text, paintInk(current))));
       return probe.style.cssText;
     });
     if (sameRuns && looks.length === next.length && looks.every((css, index) => css === next[index])) return;
@@ -514,7 +536,8 @@ function ChartTextBox({
         suppressContentEditableWarning
         spellCheck={false}
         style={{
-          ...lookCss(firstLook, Boolean(painted)),
+          // (Its lines are the runs' own: on the box they would run under every one.)
+          ...lookCss(firstLook && { ...firstLook, underline: undefined, strike: undefined }, Boolean(painted)),
           ...(painted ?? {}),
           // A title the drawing wrapped at its spaces wraps the same way.
           whiteSpace: frame.wrapWidth ? "pre-wrap" : "pre",
@@ -610,7 +633,7 @@ function ChartTextBox({
           ? null
           : shownRuns.map((run, index) =>
               run.text ? (
-                <span key={index} data-chart-run={run.run} style={lookCss(run.look, Boolean(painted), Boolean(frame.wrapWidth), true, frame.stacked ? undefined : run.text)}>
+                <span key={index} data-chart-run={run.run} style={lookCss(run.look, Boolean(painted), Boolean(frame.wrapWidth), true, frame.stacked ? undefined : run.text, paintInk(frame))}>
                   {/* Stacked: Excel stands each word in a column of its own
                       ("Vertical" beside "Title", O13); a line break is the
                       next column in vertical writing. */}

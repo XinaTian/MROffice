@@ -18,23 +18,47 @@ import { MAX_GRID_COLUMNS, MAX_GRID_ROWS } from "./grid-sizing";
 
 /** Regex source of a character that may start a bare sheet name (`u` flag). */
 export const BARE_NAME_START_CLASS = "\\p{L}_";
-/**
- * Regex source of a character that may follow the first one (`u` flag):
- * letters with their combining marks (Devanagari and Arabic spell words with
- * them), digits, `_` and `.`.
- */
-export const BARE_NAME_PART_CLASS = "\\p{L}\\p{M}\\p{N}_.";
-/**
- * A defined name may also start with a backslash, or with a number that is no
- * digit (Unicode Nl / No): workbooks Excel saved define `Ⅲ１図基礎表` and
- * `³_Unknown_value…` (xlsx-rounds R274-X10, R204-X10). A sheet name written
- * bare keeps the letter rule above.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export const BARE_NAME_PART_CLASS = "\\p{L}\\p{M}\\p{N}_.\\u00A7\\u00B0\\u00B6\\u00B7\\u00D7\\u00F7\\u2010\\u2015\\u201C\\u2026\\u203B\\u2103\\u2190\\u2191\\u2192\\u2193\\u25A0\\u25A1\\u25B2\\u25B3\\u25C6\\u25CB\\u25CE\\u25CF\\u2605\\u266A\\u3002\\u3003\\u3008\\u3009\\u300A\\u300B\\u300C\\u300D\\u3010\\u3011\\u3012\\u3014\\u3015\\u30FB\\u3231\\uFF0A\\uFF1A\\uFF1F\\uFF3F\\uFF65\\uFFE3";
+
+
+
+
+
+
+
+
+
+export const BARE_SHEET_NAME_MARK_START_CLASS = BARE_NAME_PART_CLASS.slice(
+  "\\p{L}\\p{M}\\p{N}_.".length,
+).replace("\\u3002", "");
+/** Regex source of a character that may start a sheet name written bare (`u` flag). */
+export const BARE_SHEET_NAME_START_CLASS = `${BARE_NAME_START_CLASS}${BARE_SHEET_NAME_MARK_START_CLASS}`;
+
+
+
+
+
+
 export const DEFINED_NAME_START_CLASS = `${BARE_NAME_START_CLASS}\\p{Nl}\\p{No}\\\\`;
 const DEFINED_NAME_NUMBER_START_RE = /^[\p{Nl}\p{No}]$/u;
 
 const BARE_NAME_START_RE = new RegExp(`^[${BARE_NAME_START_CLASS}]$`, "u");
 const BARE_NAME_PART_RE = new RegExp(`^[${BARE_NAME_PART_CLASS}]$`, "u");
+const BARE_SHEET_NAME_MARK_START_RE = new RegExp(`^[${BARE_SHEET_NAME_MARK_START_CLASS}]$`, "u");
 
 /** The code point at `src[i]` as a string (two UTF-16 units for an astral one). */
 export function characterAt(src: string, i: number): string {
@@ -65,12 +89,24 @@ export function isBareNameCharacter(character: string, first: boolean): boolean 
     : BARE_NAME_PART_RE.test(character);
 }
 
+/**
+ * Whether one character may appear in a sheet name written WITHOUT quotes, at
+ * its start or later: {@link isBareNameCharacter}, and at the start also the
+ * marks of {@link BARE_SHEET_NAME_MARK_START_CLASS} Excel writes bare there.
+ */
+export function isBareSheetNameCharacter(character: string, first: boolean): boolean {
+  return (
+    isBareNameCharacter(character, first) ||
+    (first && BARE_SHEET_NAME_MARK_START_RE.test(character))
+  );
+}
+
 /** Whether `name` is spelled entirely in the unquoted sheet-name set. */
 export function isBareNameSpelling(name: string): boolean {
   if (name === "") return false;
   for (let i = 0; i < name.length; ) {
     const character = characterAt(name, i);
-    if (!isBareNameCharacter(character, i === 0)) return false;
+    if (!isBareSheetNameCharacter(character, i === 0)) return false;
     i += character.length;
   }
   return true;
@@ -151,12 +187,12 @@ const DEFINED_NAME_CJK_MARKS = ["\u3010", "\u3011", "\u300C", "\u300D", "\u30FB"
 /** Regex source (`u` flag) of the marks a defined name may hold after its first character. */
 export const DEFINED_NAME_LATER_MARK_CLASS = "?\\\\\\u3010\\u3011\\u300C\\u300D\\u30FB\\uFF3F";
 
-/**
- * Characters Excel itself stores in a defined name after its first one, beyond
- * the documented set: a question mark and a backslash (a workbook Excel saved
- * defines `Profile?_YES_NO_filter`, xlsx-rounds R268-X15). Neither is an
- * operator anywhere in a formula, so a name holding one reads as one token.
- */
+
+
+
+
+
+
 const DEFINED_NAME_LATER_MARKS = new Set(["?", "\\", ...DEFINED_NAME_CJK_MARKS]);
 
 /**
@@ -198,18 +234,18 @@ export function isDefinedNameSpelling(name: string): boolean {
   return name !== "" && definedNameEnd(name, 0) === name.length;
 }
 
-/**
- * Whether `name` reads as a cell reference, which Excel refuses as a name
- * ("Names can't be the same as a cell reference, such as Z$100 or R1C1", and
- * "C", "c", "R" and "r" are the Name Box's row / column shorthands). The A1
- * test is deliberately the formula tokenizer's shape — one to three letters and
- * up to seven digits — so a name is never one that a formula would read as a
- * cell. Letters and digits past Excel's grid are no cell, to Excel and to the
- * formula reader (`cellRefInGrid`): workbooks Excel saved define `a0`, `Mar00`
- * (row 0), `qtr1201314` (row 1,201,314) and `YTD1415` (column 17,424)
- * (xlsx-rounds R202-X04). The R1C1 test covers `R`, `C`, `RC`, `R2`, `C3` and
- * `R2C3`.
- */
+
+
+
+
+
+
+
+
+
+
+
+
 export function looksLikeCellReference(name: string): boolean {
   const a1 = /^\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$/.exec(name);
   if (a1) {

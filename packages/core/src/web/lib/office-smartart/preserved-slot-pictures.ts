@@ -64,6 +64,12 @@ export interface PreservedSlotPicture {
    * mirrored as the tile says, by the shared `officePictureFillPattern`.
    */
   readonly tile?: OfficePictureFillTile;
+  /**
+   * The two colours the picture is drawn between (`a:duotone`, the Recolor a
+   * picture layout gives its pictures; reading row 1353):
+   * {@link slotPictureInDuotone}.
+   */
+  readonly duotone?: readonly [string, string];
 }
 
 const ZERO_RECT: SlotPictureRect = { l: 0, t: 0, r: 0, b: 0 };
@@ -100,10 +106,14 @@ export function readPreservedSlotPicture(value: unknown): PreservedSlotPicture |
   if (!fillRect || !srcRect) return null;
   const tile = record.tile === undefined ? undefined : normalizeOfficePictureFillTile(record.tile);
   if (tile === null) return null;
+  const duotone = record.duotone;
   return {
     embed,
     fillRect,
     srcRect,
+    ...(Array.isArray(duotone) && duotone.length === 2 && duotone.every((colour) => /^#[0-9a-f]{6}$/.test(String(colour)))
+      ? { duotone: [String(duotone[0]), String(duotone[1])] as const }
+      : {}),
     ...(record.cropToFill === true ? { cropToFill: true as const } : {}),
     ...(tile ? { tile } : {}),
   };
@@ -153,6 +163,44 @@ export function preservedSmartArtSlotPictures(view: unknown): {
   if (!slots.size) return null;
   const address = smartArtSlotMediaAddress(view);
   return address ? { address, slots } : null;
+}
+
+const duotoneCache = new Map<string, Promise<string>>();
+
+/**
+ * A slot's picture between its two colours: its Rec. 709 luminance runs from
+ * the first to the second, as PowerPoint draws a duotone and as the print does
+ * (`office_duotone.duotone_picture`). The picture itself where it cannot be
+ * drawn over (no canvas).
+ */
+export function slotPictureInDuotone(url: string, [first, second]: readonly [string, string]): Promise<string> {
+  const key = `${first}${second}${url}`;
+  const made = duotoneCache.get(key);
+  if (made) return made;
+  const drawing = (async () => {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return url;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const ends = [1, 3, 5].map((at) => [parseInt(first.slice(at, at + 2), 16), parseInt(second.slice(at, at + 2), 16)]);
+    for (let at = 0; at < pixels.data.length; at += 4) {
+      const light = (0.2126 * pixels.data[at] + 0.7152 * pixels.data[at + 1] + 0.0722 * pixels.data[at + 2]) / 255;
+      ends.forEach(([from, to], channel) => {
+        pixels.data[at + channel] = Math.round(from + (to - from) * light);
+      });
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL(url.startsWith("data:image/png") ? "image/png" : "image/jpeg", 0.9);
+  })().catch(() => url);
+  if (duotoneCache.size >= MEDIA_CACHE_LIMIT) duotoneCache.clear();
+  duotoneCache.set(key, drawing);
+  return drawing;
 }
 
 const MEDIA_CACHE_LIMIT = 32;

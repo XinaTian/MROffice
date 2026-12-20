@@ -30,6 +30,7 @@
 import {
   callEngine,
   canonicalJson,
+  engineCallerInFlightLimit,
   EngineUnavailableError,
 } from "../engine-host/client";
 import {
@@ -58,6 +59,9 @@ const BATCH_WINDOW_MS = 16;
 const MEMORY_ENTRIES = 96;
 const MEMORY_CHARS = 12_000_000;
 const MAX_BUSY_WAIT_MS = 2_000;
+/** How long a call the engine answers "busy" is asked again before it is
+ * given up (the caller then shows that the chart was not drawn). */
+const MAX_BUSY_TOTAL_MS = 30_000;
 
 const abortError = () => new DOMException("The operation was aborted", "AbortError");
 
@@ -237,21 +241,78 @@ class Batcher<Q, T> {
   }
 }
 
-/** One engine call, asked once more when the server says it is busy. */
-async function engineWithRetry<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+// The engine host takes only so many calls of one caller at once and refuses
+// the rest "busy" (engineCallerInFlightLimit: the server names the number in
+// its answers). A page with more charts than fit in that many batches sent
+// them all in one frame: R291-D02's print (66 charts, a guest, two at once)
+// had two batches of 32 in flight and the third refused, asked once more
+// 0.66 s later, refused again and given up -- its chart stayed on the
+// loading card for good, and the print waited on that card's endless
+
+// of this page wait their turn here instead: the next goes out when one comes
+// back.
+let callsOnTheWire = 0;
+const turns: Array<() => void> = [];
+function passTurn(): void {
+  while (turns.length && callsOnTheWire < engineCallerInFlightLimit()) {
+    callsOnTheWire += 1;
+    turns.shift()!();
+  }
+}
+async function inTurn<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw abortError();
+  if (callsOnTheWire < engineCallerInFlightLimit() && !turns.length) callsOnTheWire += 1;
+  else {
+    await new Promise<void>((resolve, reject) => {
+      const turn = () => {
+        signal.removeEventListener("abort", left);
+        resolve();
+      };
+      const left = () => {
+        const at = turns.indexOf(turn);
+        if (at < 0) return;
+        turns.splice(at, 1);
+        reject(abortError());
+      };
+      turns.push(turn);
+      signal.addEventListener("abort", left, { once: true });
+    });
+  }
   try {
     return await call();
-  } catch (error) {
-    if (!(error instanceof EngineUnavailableError) || error.reason !== "busy" || signal.aborted) throw error;
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, Math.min(MAX_BUSY_WAIT_MS, error.retryAfterMs ?? 1000));
-      signal.addEventListener("abort", () => {
-        clearTimeout(timer);
-        reject(abortError());
-      }, { once: true });
-    });
-    return call();
+  } finally {
+    callsOnTheWire -= 1;
+    passTurn();
   }
+}
+
+
+
+
+async function engineWithRetry<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  return inTurn(async () => {
+    const giveUpAt = Date.now() + MAX_BUSY_TOTAL_MS;
+    for (;;) {
+      try {
+        return await call();
+      } catch (error) {
+        if (!(error instanceof EngineUnavailableError) || error.reason !== "busy" || signal.aborted) throw error;
+        const wait = Math.max(50, Math.min(MAX_BUSY_WAIT_MS, error.retryAfterMs ?? 1000));
+        if (Date.now() + wait > giveUpAt) throw error;
+        await new Promise<void>((resolve, reject) => {
+          const left = () => {
+            clearTimeout(timer);
+            reject(abortError());
+          };
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", left);
+            resolve();
+          }, wait);
+          signal.addEventListener("abort", left, { once: true });
+        });
+      }
+    }
+  }, signal);
 }
 
 const pictures = new Batcher<ChartRenderRequest, ChartRenderPicture>(

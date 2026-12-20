@@ -28,6 +28,7 @@ import { holdDownloadsBehind } from "@mrnote/core/web/lib/download-file.ts";
 import type { PageItem } from "@mrnote/core/web/lib/notebook-sdk.ts";
 import type { ResourceRead, ResourceVersionRead } from "@mrnote/core/web/lib/resources-sdk.ts";
 import type { UseWorkspaceMeResult, WorkspaceMe } from "@mrnote/core/web/lib/use-workspace-me.ts";
+import type { ClassicPdfWork } from "@mrnote/core/web/lib/classic-start/stash.ts";
 import type { PdfWorkingRecovery } from "../../../../../lib/pdf/native-working-session";
 import { GUEST_PDF_SIGN_UP_SENTENCE } from "../../../../../lib/pdf/reader-refusal-text";
 import { rememberPdfSourceBytes } from "../../../../../lib/pdf/source-bytes-memo";
@@ -50,6 +51,16 @@ export interface PdfGuestSource {
   /** A command that needs the server or an account (OCR, translation,
    * version history, an upload, sharing). */
   readonly onFeatureRequest?: () => void;
+  /** Given a reader of the visitor's work as the window opens, and null as it
+   * closes (its last reading taken just before): what goes with them when
+   * they sign up (lib/guest-work). */
+  readonly onWorkReader?: (reader: GuestPdfWorkReader | null) => void;
+}
+
+export interface GuestPdfWorkReader {
+  readonly read: () => ClassicPdfWork | null;
+  /** The line being typed put into the file, as Save puts it, before `read`. */
+  readonly finish: () => Promise<void>;
 }
 
 /** The notebook a visitor's windows belong to (no server notebook). */
@@ -249,6 +260,8 @@ export function createGuestPdfLocalApi(input: {
    * source-risk store's requests (which name the sample by its digest, not
    * by an id) are its too: a visitor has no session for them. */
   readonly isOpen: () => boolean;
+  /** Where the annotation rows are kept (the window's reader reads them). */
+  readonly rows?: Map<string, GuestAnnotationRow>;
 }): LocalApiAnswerer {
   const { pageId, dataItemId, source, isOpen } = input;
   const item = escapeRegExp(dataItemId);
@@ -281,7 +294,7 @@ export function createGuestPdfLocalApi(input: {
       return false;
     }
   };
-  const rows = new Map<string, GuestAnnotationRow>();
+  const rows = input.rows ?? new Map<string, GuestAnnotationRow>();
   let sequence = 0;
   const rowOut = (row: GuestAnnotationRow) => ({
     ...row,
@@ -328,13 +341,15 @@ export function createGuestPdfLocalApi(input: {
       });
     }
     if (listed && method === "POST") {
-      const request = (body ?? {}) as { type?: unknown; payload_json?: unknown };
+      const request = (body ?? {}) as { id?: unknown; type?: unknown; payload_json?: unknown };
       if (typeof request.type !== "string" || !request.payload_json || typeof request.payload_json !== "object") {
         return Promise.reject(guestRefusal());
       }
       sequence += 1;
       const row: GuestAnnotationRow = {
-        id: `${dataItemId}-annotation-${sequence}`,
+        // the reader names its own row, and the page's object for it by the same
+        // id: under another, one highlight was listed and drawn twice
+        id: typeof request.id === "string" && request.id ? request.id : `${dataItemId}-annotation-${sequence}`,
         type: request.type,
         payload_json: structuredClone(request.payload_json as Record<string, unknown>),
         created_at: new Date().toISOString(),
@@ -429,7 +444,8 @@ export function guestPdfUploadUrl(id: string): string | null {
 }
 
 /** Per visitor page: its sample, and how many of its windows are open now. */
-const guestLocalApis = new Map<string, { open: number; source: PdfGuestSource }>();
+const guestLocalApis = new Map<string, {
+  open: number; source: PdfGuestSource; rows: Map<string, GuestAnnotationRow> }>();
 
 /**
  * Claim the visitor's sample requests for this browser before anything of
@@ -439,13 +455,14 @@ const guestLocalApis = new Map<string, { open: number; source: PdfGuestSource }>
  */
 export function ensureGuestPdfLocalApi(pageId: string, source: PdfGuestSource): void {
   if (guestLocalApis.has(pageId)) return;
-  const state = { open: 0, source };
+  const state = { open: 0, source, rows: new Map<string, GuestAnnotationRow>() };
   guestLocalApis.set(pageId, state);
   registerLocalApiAnswerer(createGuestPdfLocalApi({
     pageId,
     dataItemId: guestPdfDataItemId(pageId),
     source,
     isOpen: () => state.open > 0,
+    rows: state.rows,
   }));
 }
 
@@ -461,6 +478,50 @@ export function openGuestPdfWindow(pageId: string): () => void {
   return () => {
     state.open = Math.max(0, state.open - 1);
     releaseDownloads();
+  };
+}
+
+/** Keys that say whose page it is: the imported page has its own. */
+const HELD_IDENTITY_KEYS = new Set(["type", "source", "dataItemId", "data_item_id"]);
+const heldNothing = (value: unknown): boolean => value === null || value === undefined ||
+  (typeof value === "object" && Object.keys(value as object).length === 0);
+
+/** The held keys the visitor changed: a held edit names every key of the page
+ * it was made on, the untouched ones as "nothing before, empty after". */
+export function guestHeldKeys(keys: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(keys).filter(([key, delta]) => {
+    const { kind, before, after } = delta as { kind?: unknown; before?: unknown; after?: unknown };
+    return !HELD_IDENTITY_KEYS.has(key) && !(kind === "value" && heldNothing(before) && heldNothing(after));
+  }));
+}
+
+/**
+ * A visitor's work on a PDF, for after they sign up: what the window holds
+ * (`editedBytes`, the file with its native edits in it; the held records),
+ * with the annotation rows and the held files kept here. Null: nothing was done.
+ */
+export function readGuestPdfWork(pageId: string, held: {
+  readonly editedBytes: Uint8Array | null;
+  readonly heldContent: string | null;
+  readonly heldBoxes: string | null;
+}): ClassicPdfWork | null {
+  const state = guestLocalApis.get(pageId);
+  if (!state) return null;
+  const rows = [...state.rows.values()].map((row) => ({
+    id: row.id, type: row.type, payload_json: structuredClone(row.payload_json),
+  }));
+  if (!held.editedBytes && !held.heldContent && !held.heldBoxes && rows.length === 0) return null;
+  const named = `${held.heldContent ?? ""}${held.heldBoxes ?? ""}${JSON.stringify(rows)}`;
+  return {
+    dataItemId: guestPdfDataItemId(pageId),
+    ...(held.editedBytes
+      ? { edited: new File([held.editedBytes as unknown as BlobPart], state.source.filename, { type: "application/pdf" }) }
+      : {}),
+    rows,
+    ...(held.heldContent ? { held: held.heldContent } : {}),
+    ...(held.heldBoxes ? { boxes: held.heldBoxes } : {}),
+    uploads: [...guestUploads].filter(([id]) => new RegExp(`${id}(?!\\d)`).test(named))
+      .map(([id, upload]) => ({ id, file: upload.file })),
   };
 }
 
@@ -504,6 +565,27 @@ function mergeDraft(previous: PageDocumentDraft | null, next: PageDocumentDraft)
     ...previous,
     ...next,
     content_json: { ...(previous.content_json ?? {}), ...(next.content_json ?? {}) },
+  };
+}
+
+
+
+
+
+
+
+
+function guestAuthorSession() {
+  let current = true;
+  return {
+    isCurrent: () => current,
+    renew: () => current,
+    release: () => {
+      const was = current;
+      current = false;
+      return was;
+    },
+    capture: () => null,
   };
 }
 
@@ -578,6 +660,7 @@ export function useGuestPdfAutosave(
       isCachedPreview: false,
       isLocalAuthorityPending: false,
       authorOperationHeld: false,
+      beginAuthorOperationSession: guestAuthorSession,
       pageDraftDirty: pending !== null,
       reloadNonce,
       queueSave,

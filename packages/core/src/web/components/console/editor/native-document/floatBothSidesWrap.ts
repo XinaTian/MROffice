@@ -30,6 +30,13 @@ import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import { normalizeFloatAnchor, floatWrapDistancesPx } from "../../../../lib/office-float-anchor";
+import { laidOutScaleOf } from "../../../../lib/css-zoom";
+
+
+
+function docsFloatWrapExactScaleOff(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __docsFloatWrapExactScaleOff?: boolean }).__docsFloatWrapExactScaleOff === true;
+}
 
 export const FLOAT_BOTH_SIDES_ATTR = "data-float-both";
 /** A strip narrower than this holds no text in Word either (it needs room
@@ -191,7 +198,7 @@ function obstacles(view: EditorView): Obstacle[] {
     }
     const rect = element.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return;
-    const scale = rect.width / (element.offsetWidth || rect.width);
+    const scale = docsFloatWrapExactScaleOff() ? rect.width / (element.offsetWidth || rect.width) : laidOutScaleOf(element);
     found.push({
       left: rect.left - distances.leftPx * scale,
       right: rect.right + distances.rightPx * scale,

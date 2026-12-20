@@ -354,11 +354,18 @@ export async function smartArtSceneMedia(input: {
   readonly docPictures?: NativeSmartArtDocPictures | null;
   /** Injectable for tests; the app never passes it. */
   readonly fetchMedia?: (request: SmartArtSlotMediaRequest) => Promise<SmartArtSlotMedia | null>;
-}): Promise<{ readonly images?: SmartArtSlotMedia } | null> {
+}): Promise<{ readonly images?: SmartArtSlotMedia }> {
   if (!input.outline.some((point) => point.imageRelId) && !Object.keys(input.docPictures ?? {}).length) return {};
   const displaySide = smartArtDisplaySide(input.frameEmu);
-  const media = await smartArtConversionMedia({ ...input, ...(displaySide !== undefined ? { displaySide } : {}) });
-  return media.ok ? (media.images ? { images: media.images } : {}) : null;
+  const request = { ...input, ...(displaySide !== undefined ? { displaySide } : {}) };
+  const media = await smartArtConversionMedia(request);
+  if (media.ok) return media.images ? { images: media.images } : {};
+  // The diagram is only drawn: what its layout has no slot for fills the shape
+  // it stands on, and a picture that cannot come leaves the rest to be drawn
+  
+  const address = (media.reason === "picture-unplaced" || media.reason === "incomplete") && typeof input.pageId === "string" && input.pageId ? smartArtSlotMediaAddress(input.view) : null;
+  const fetched = address ? await (input.fetchMedia ?? fetchSmartArtSlotMedia)({ pageId: input.pageId as string, ...address, ...(displaySide !== undefined ? { displaySide } : {}) }) : null;
+  return fetched ? { images: fetched } : {};
 }
 
 /** Device pixels per CSS pixel a displayed slot picture is drawn with (the 859 rule: supersampled). */

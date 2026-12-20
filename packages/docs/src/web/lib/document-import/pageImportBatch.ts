@@ -23,6 +23,27 @@ const DEFAULT_RECOVERY_DELAY_MS = 250;
 /** The wait before the one automatic retry of an import the server could not
  * read just now (503 ``source_reading_interrupted``, retryable). */
 const READING_INTERRUPTED_RETRY_DELAY_MS = 5_000;
+
+
+
+
+
+
+
+const DATABASE_BUSY_RETRIES = 2;
+const DATABASE_BUSY_RETRY_DELAY_MS = 2_000;
+
+function isDatabaseBusy(error: unknown): boolean {
+  return isApiRequestError(error) && error.status === 503 && error.code === "database_busy";
+}
+
+function databaseBusyRetryDelayMs(error: unknown, override: number | undefined): number {
+  if (override !== undefined) return Math.max(0, Math.min(10_000, override));
+  const seconds = isApiRequestError(error) ? Number(error.details?.retry_after) : Number.NaN;
+  return Number.isFinite(seconds) && seconds >= 0
+    ? Math.min(10_000, Math.round(seconds * 1000))
+    : DATABASE_BUSY_RETRY_DELAY_MS;
+}
 /** How long a probe waits on a batch the server is still converting. A long
  * document's conversion outlives the request that started it (a proxy cuts
  * the connection, the server carries on and commits); the page is waited
@@ -180,6 +201,9 @@ interface SubmitPageImportBatchInput {
   /** Test seam: the wait before the automatic retry of a reading the server
    * could not finish just now; production waits 5 s. */
   readingRetryDelayMs?: number;
+  /** Test seam: the wait before an import the server was too busy to commit
+   * is sent again (the answer's Retry-After otherwise). */
+  busyRetryDelayMs?: number;
 }
 
 
@@ -1037,11 +1061,16 @@ export async function submitPageImportBatch(
 
   let lastError: unknown;
   let readingRetried = false;
+  let busyRetries = 0;
+  /** The same PUT sent again after a busy answer: its observers were told already. */
+  let resending = false;
   try {
     let putAttempt = 0;
     while (putAttempt < 2) {
       try {
-        if (putAttempt === 0 && input.onSubmitting) {
+        const again = resending;
+        resending = false;
+        if (putAttempt === 0 && !again && input.onSubmitting) {
           try { input.onSubmitting(effectiveBatchId); } catch { /* an observer never stops the import */ }
         }
         const body = await buildMultipart(manifestJson, input.files);
@@ -1054,7 +1083,7 @@ export async function submitPageImportBatch(
           },
           { contentType: "" },
         );
-        if (putAttempt === 0 && input.onSent) {
+        if (putAttempt === 0 && !again && input.onSent) {
           const sent = input.onSent;
           setTimeout(() => { try { sent(); } catch { /* an observer never stops the import */ } }, 0);
         }
@@ -1086,6 +1115,17 @@ export async function submitPageImportBatch(
           if (input.signal?.aborted) throw error;
           replaceRecoveredBatchId();
           putAttempt = 0;
+          continue;
+        }
+        if (isDatabaseBusy(error) && busyRetries < DATABASE_BUSY_RETRIES && !input.signal?.aborted) {
+          // The server answered: too busy to commit, nothing written, send it
+          // again. The same id, manifest and bytes after its Retry-After (a
+          // server that did commit before answering replays its receipt for
+          // them; one that recorded the attempt failed takes the id again).
+          busyRetries += 1;
+          await wait(databaseBusyRetryDelayMs(error, input.busyRetryDelayMs));
+          if (input.signal?.aborted) throw error;
+          resending = true;
           continue;
         }
         if (

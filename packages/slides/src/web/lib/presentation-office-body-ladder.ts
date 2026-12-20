@@ -7,6 +7,7 @@ import { ptToPxRounded } from "@mrnote/core/web/lib/office-units.ts";
 import { designPxToPoints } from "@mrnote/core/web/lib/presentation/text-units.ts";
 import { officeTransformedHex } from "@mrnote/core/web/lib/office-color-transform.ts";
 import { POWERPOINT_DEFAULT_BULLET_GLYPH_BY_LEVEL } from "@mrnote/core/web/lib/office-list-catalog.ts";
+import { presentationTextPaintOwnsShadow } from "./presentation/text-layout-css";
 import {
   officeBodyLadder,
   officeSlotGeometry,
@@ -375,6 +376,49 @@ export function withPlaceholderInheritedTextShadow<T extends BlockLike & { style
         direction: shadow.dir / 60_000,
         ...(["tl", "t", "tr", "l", "ctr", "r", "bl", "b", "br"].includes(shadow.algn) ? { align: shadow.algn } : {}),
       },
+    },
+  };
+}
+
+
+
+
+
+
+
+
+
+export function withUnfilledBoxTextShadow<T extends BlockLike & { style?: unknown }>(block: T): T {
+  const own = block as unknown as Record<string, unknown>;
+  if (block.type !== "text" && block.type !== "shape") return block;
+  if (own.fill !== "none" && (block.type === "shape" || own.fill !== undefined)) return block;
+  if (own.fillTo !== undefined || own.fillGradient || own.fillImage || own.fillPattern) return block;
+  const style = (block.style && typeof block.style === "object" ? block.style : {}) as Record<string, unknown>;
+  if ((style.textShadow !== undefined && style.textShadow !== true) || presentationTextPaintOwnsShadow(own.textPaint)) return block;
+  const effects = own.shapeEffects as { shadow?: Record<string, unknown> } | undefined;
+  const shadow = effects && typeof effects === "object" ? effects.shadow : undefined;
+  if (!shadow || typeof shadow !== "object" || shadow.inner === true) return block;
+  
+  
+  if (shadow.kx || shadow.ky || [shadow.sx, shadow.sy].some((scale) => typeof scale === "number" && scale !== 100_000)) return block;
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const [blur, distance, direction, alpha] = [number(shadow.blurRad), number(shadow.dist), number(shadow.dir), number(shadow.alpha)];
+  if (typeof shadow.color !== "string" || !/^#[0-9a-f]{6}$/i.test(shadow.color) || blur === null || distance === null) return block;
+  const effect = {
+    color: shadow.color,
+    blur: blur / 9525,
+    distance: distance / 9525,
+    opacity: alpha === null ? 1 : alpha / 100_000,
+    direction: (direction ?? 0) / 60_000,
+    ...(typeof shadow.algn === "string" ? { align: shadow.algn } : {}),
+  };
+  return {
+    ...block,
+    style: {
+      ...style,
+      ...(style.textShadow === true
+        ? { shapeShadowUnderText: effect }
+        : { textShadow: true, textShadowFromShape: true, textShadowEffect: effect }),
     },
   };
 }

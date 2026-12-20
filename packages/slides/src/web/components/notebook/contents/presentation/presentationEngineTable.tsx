@@ -40,11 +40,12 @@
  */
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { SMALL_CAPITAL_SHARE } from "@mrnote/core/web/lib/office-small-capitals.ts";
 import { officeTextPaintFlatFill, officeTextSvgFill } from "@mrnote/core/web/lib/office-text-paint.ts";
 import type { PresentationTableBlock, PresentationTableCell } from "@mrnote/core/web/components/console/editor/native-document/documentCommands.ts";
 import { layoutOfficeTextBody, type OfficeParagraphInput, type OfficeTextBodyLayout, type OfficeTextFont } from "@mrnote/core/web/lib/text-engine/office-text-body.ts";
 import { pageOfficeTextMeasurer } from "@mrnote/core/web/lib/text-engine/office-text-measurer.ts";
-import { powerPointLineLanguage } from "@mrnote/core/web/lib/text-engine/powerpoint-east-asian.ts";
+import { powerPointLineLanguage, powerPointSpaceHoldLanguage } from "@mrnote/core/web/lib/text-engine/powerpoint-east-asian.ts";
 import { nativeBulletGlyphIsGuess, normalizeParagraphEastAsianLines, type ParagraphEastAsianLines } from "@mrnote/core/web/lib/presentation-paragraphs.ts";
 import { presentationNativeMarkerFace } from "./presentationParagraphRows";
 import { onTextEngineChange, textEngineEpoch } from "@mrnote/core/web/lib/text-engine/measure.ts";
@@ -52,6 +53,7 @@ import { forgetLayout, keepLayout, touchLayout } from "@mrnote/core/web/lib/text
 import { engineSnapFramePlace, engineSnapReference, engineSnapWordShift } from "@mrnote/core/web/lib/text-engine/svg-root-snap.ts";
 import { textEngineOn } from "@mrnote/core/web/lib/text-engine/page-adapter.ts";
 import { cellCharacterRuns, presentationCellTextRunCss } from "@mrnote/core/web/lib/presentation-cell-rich-text.ts";
+import { tableCellRunsInDisplayFaces } from "@mrnote/core/web/lib/presentation-run-script-faces.ts";
 import { officeRowsUnderMerges } from "@mrnote/core/web/lib/office-table-merged-rows.ts";
 import { normalizeCellStyle } from "@mrnote/core/web/lib/presentation-table-style.ts";
 import { powerPointWindowsLineEndFace } from "@mrnote/core/web/lib/office-fonts/windows-office-faces.ts";
@@ -203,7 +205,10 @@ function cellInput(
     ...Object.fromEntries(Object.entries(visual).filter(([, value]) => value !== undefined)),
   };
   const baseSizePx = lengthPx(base.fontSize ?? 24, 16);
-  const runs = cellCharacterRuns(String(cell.text ?? ""), (cell as { runs?: unknown }).runs);
+  const runs = [...tableCellRunsInDisplayFaces(
+    cellCharacterRuns(String(cell.text ?? ""), (cell as { runs?: unknown }).runs),
+    (cell as { scriptFaces?: unknown }).scriptFaces,
+  )];
   const plainSplit = presentationTableCellRunParagraphs(runs);
   // Readings row 1042: a receipt said of these paragraphs (an edit that adds or
   // removes one leaves the cell's lines to its words' faces).
@@ -222,12 +227,16 @@ function cellInput(
   const breakStyles = presentationTableCellParagraphBreakStyles(runs);
   const lineHeight = typeof base.lineHeight === "number" ? base.lineHeight : 1.2;
   const align = base.textAlignLast === "justify" ? "dist" : base.textAlign === "center" ? "ctr" : base.textAlign === "right" ? "r" : base.textAlign === "justify" ? "just" : "l";
+  // A paragraph in an alignment of its own (readings row 1350), else the cell's.
+  const alignOf = (spaced: { align?: string } | undefined): typeof align =>
+    spaced?.align === undefined
+      ? align
+      : spaced.align === "center" ? "ctr" : spaced.align === "right" ? "r" : spaced.align === "left" ? "l" : spaced.align === "justify" ? "just" : "dist";
   const fontOf = (css: CSSProperties): OfficeTextFont => {
     // A cell that states no face (an empty one, words inheriting the
     // table's) takes the face the table's words are in.
     const stack = css.fontFamily ?? base.fontFamily ?? tableFace;
     if (typeof stack !== "string" || !stack.trim()) throw new Unsupported("no face");
-    if (css.fontVariantCaps === "small-caps") throw new Unsupported("small capitals");
     const sizePt = Math.round(lengthPx(css.fontSize ?? base.fontSize ?? 24, baseSizePx) * PT_PER_PX * 100) / 100;
     return {
       stack,
@@ -241,6 +250,11 @@ function cellInput(
   // The empty last paragraph's line is its end mark's size, two thirds of it
   // raised or lowered (`presentationTableCellTrailingParagraphStyle`).
   const trailing = presentationTableCellTrailingParagraphStyle(table, cell);
+  // The cell's last words end in a line break: their last line is the mark's
+  // too, read as an empty last paragraph's is (readings rows 478 / 1004).
+  const brokenEnd = typeof cell.text === "string" && cell.text.endsWith("\v")
+    ? presentationTableCellTrailingParagraphStyle(table, { ...cell, text: `${cell.text.slice(0, -1)}\n` })
+    : null;
   const trailingFont = trailing
     ? fontOf({ ...base, ...presentationCellTextRunCss(trailing, base, { superscript: style.superscript, subscript: style.subscript }) })
     : null;
@@ -287,10 +301,13 @@ function cellInput(
       runs: paragraph.map((run, index) => ({
         text: run.text,
         font: fonts[index],
-        ...(css[index].textTransform === "uppercase" ? { allCaps: true } : {}),
+        ...(css[index].textTransform === "uppercase" ? { allCaps: true } : css[index].fontVariantCaps === "small-caps" ? { smallCaps: true } : {}),
         ...(typeof css[index].letterSpacing === "string"
           ? { letterSpacingPt: Math.round(lengthPx(css[index].letterSpacing, 16) * PT_PER_PX * 100) / 100 }
           : {}),
+        ...((spaceHoldLanguage) => (spaceHoldLanguage ? { spaceHoldLanguage } : {}))(
+          powerPointSpaceHoldLanguage(run.style?.proofingLanguage ?? lines?.lang, run.style?.alternateLanguage ?? lines?.altLang),
+        ),
         ...(lines
           ? {
               lineLanguage: powerPointLineLanguage(
@@ -304,12 +321,21 @@ function cellInput(
       // An empty paragraph stands on its end mark, the size its closing
       // break carries (readings row 807); else the cell's.
       endFont:
+        // Words that end in a line break leave a last line of their own, as
+        
+        // 10 pt words, a 14 pt mark).
+        (paragraph[paragraph.length - 1]?.text.endsWith("\v")
+          ? ((mark) =>
+              mark?.fontSize !== undefined
+                ? fontOf({ ...base, ...presentationCellTextRunCss(mark, base, { superscript: style.superscript, subscript: style.subscript }) })
+                : null)(paragraphIndex === split.length - 1 ? brokenEnd : breakStyles[paragraphIndex])
+          : null) ??
         fonts[fonts.length - 1] ??
         (trailingFont && paragraphIndex === split.length - 1 ? trailingFont : null) ??
         (breakStyles[paragraphIndex]
           ? fontOf({ ...base, ...presentationCellTextRunCss(breakStyles[paragraphIndex], base, { superscript: style.superscript, subscript: style.subscript }) })
           : endFont),
-      align,
+      align: alignOf(spaced),
       marginLeftPt: spaced?.marginLeftPt ?? 0,
       // A cell paragraph's right indent (readings row 1028), else none.
       marginRightPt: spaced?.marginRightPt ?? 0,
@@ -346,8 +372,8 @@ function cellInput(
    * and face by `presentationNativeMarkerFace` (the package's `a:buFont`
    * glyph where it is drawn, its stand-in, PowerPoint's fallback face), its
    * size `a:buSzPts`, else `a:buSzPct` of the first run's, else the first
-   * run's (`a:buSzTx`), its weight, slant and colour the first run's unless
-   * `a:buClr` (`a:buFontTx` / `a:buClrTx`), hung at marL + indent in a box
+   * run's (`a:buSzTx`), its colour the first run's unless `a:buClr`
+   * (`a:buFontTx` / `a:buClrTx`), a number's weight and slant too, hung at marL + indent in a box
    * as wide as the hang. Never a guess: a symbol face's character with no
    * drawn face or measured stand-in, or a marker that moves with centred or
    * right-aligned words, leaves the table to the browser.
@@ -357,12 +383,12 @@ function cellInput(
     paragraph: TextRun[],
     css: CSSProperties[],
     fonts: OfficeTextFont[],
-    spaced: { marginLeftPt: number; indentPt: number },
+    spaced: { marginLeftPt: number; indentPt: number; align?: string },
   ): { input: NonNullable<OfficeParagraphInput["marker"]>; text: string; font: OfficeTextFont; color?: string } | undefined {
     const firstIndex = paragraph.findIndex((run) => run.text.length > 0);
     // PowerPoint draws no marker for an empty paragraph (`officeTextLayoutLines` states none).
     if (firstIndex < 0) return undefined;
-    if (align !== "l" && align !== "just") throw new Unsupported("marker that moves with its text");
+    if (alignOf(spaced) !== "l" && alignOf(spaced) !== "just") throw new Unsupported("marker that moves with its text");
     const firstFont = fonts[firstIndex];
     const native = stated.bullet ? { char: stated.bullet.char, ...(stated.bullet.typeface !== undefined ? { typeface: stated.bullet.typeface } : {}) } : null;
     const face = presentationNativeMarkerFace(native, firstFont.stack, paragraph[firstIndex].style?.fontFamily, {});
@@ -370,8 +396,9 @@ function cellInput(
     const sizePt = stated.sizePt ?? (stated.scale !== undefined ? firstFont.sizePt * stated.scale : firstFont.sizePt);
     const font: OfficeTextFont = {
       stack: typeof face.fontFamily === "string" && face.fontFamily.trim() ? face.fontFamily : firstFont.stack,
-      weight: firstFont.weight,
-      italic: firstFont.italic,
+      // A bullet is upright and regular whatever its words wear, as a text box's is; a number wears theirs.
+      weight: native ? 400 : firstFont.weight,
+      italic: native ? false : firstFont.italic,
       sizePt: Math.round(sizePt * 100) / 100,
     };
     const text = face.glyph?.text ?? stated.text;
@@ -1118,7 +1145,7 @@ function engineCellNodes(cell: EngineTableCell, links: PresentationEngineLinks |
         const caps = css.textTransform === "uppercase";
         const paint: CSSProperties = {
           fontFamily: font.stack,
-          fontSize: Math.round(font.sizePt * PX_PER_PT * 1000) / 1000,
+          fontSize: Math.round(font.sizePt * (segment.small ? SMALL_CAPITAL_SHARE : 1) * PX_PER_PT * 1000) / 1000,
           fontWeight: font.weight,
           fontStyle: font.italic ? "italic" : "normal",
           textDecorationLine: css.textDecorationLine,
@@ -1258,7 +1285,7 @@ function engineVerticalCellNodes(cell: EngineTableCell, vertical: NonNullable<En
         segment.glyphs.forEach((glyph, glyphIndex) => {
           // Drawn at the run's size from where the engine put it (P4-vert-win:
           // a 10.5 pt column's glyphs 10.5 pt, 10.5 pt apart).
-          const drawnPt = verticalGlyphSizePt(font.sizePt);
+          const drawnPt = verticalGlyphSizePt(font.sizePt * (segment.small ? SMALL_CAPITAL_SHARE : 1));
           const y = glyph.x;
           spans.push(
             <tspan key={`${segmentIndex}-${glyphIndex}`} x={x} y={Math.round(y * PX_PER_PT * 1000) / 1000} style={{ ...cellRunPaint(css, font), fontSize: Math.round(drawnPt * PX_PER_PT * 1000) / 1000 }}>

@@ -107,6 +107,18 @@ const HYPERLINK_STYLE_FONT_KEYS = [
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
 export function withHyperlinkCellStyle(
   style: SpreadsheetCell["style"] | undefined,
   hyperlinkColor: string,
@@ -115,8 +127,10 @@ export function withHyperlinkCellStyle(
   const next: NonNullable<SpreadsheetCell["style"]> = { ...(style ?? {}) };
   const own = next as Record<string, unknown>;
   for (const key of HYPERLINK_STYLE_FONT_KEYS) delete own[key];
-  const gridFont = (nativeGrid as { font?: { themeRole?: unknown } } | null | undefined)?.font;
-  if (gridFont?.themeRole === "major") next.themeFontRole = "heading";
+  const grid = nativeGrid as { font?: { themeRole?: unknown }; metricsFont?: { themeRole?: unknown } } | null | undefined;
+  const normalFont = grid?.metricsFont ?? grid?.font;
+  if (normalFont?.themeRole === "major") next.themeFontRole = "heading";
+  else if (normalFont?.themeRole === "minor" && grid?.font?.themeRole !== "minor") next.themeFontRole = "body";
   next.color = hyperlinkColor;
   next.themeColors = {
     ...(next.themeColors ?? {}),
@@ -126,23 +140,23 @@ export function withHyperlinkCellStyle(
   return next;
 }
 
-/**
- * Set or clear a cell's hyperlink (Excel/WPS parity). A non-null href is stored
- * verbatim after the caller validates an external URL or canonicalizes an
- * internal workbook target. Optional display/ScreenTip details share the same
- * atomic cell rewrite: plain cells use their value as the visible link text,
- * while a formula remains intact and may carry the XLSX display attribute.
- * A cell that had no link takes the Hyperlink cell style when the caller
- * passes the theme's `hyperlinkColor`; editing an existing link leaves the
- * cell's look alone. Clearing prunes a now-metadata-less, valueless cell so
- * the no-link path stays byte-identical.
- *
- * Under a link the sheet holds over a large area (`hyperlinkAreas`, reading
- * 948) the command acts as Excel's does (xlsx-rounds probe/n35-p948/a):
- * clearing deletes every link over the cell, the area's whole; a new address
- * goes to the first link over the cell, the whole area's when the cell has
- * no link of its own before it.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function updateCellHyperlink<S extends CellButtonsSheet>(
   sheet: S,
   row: number,

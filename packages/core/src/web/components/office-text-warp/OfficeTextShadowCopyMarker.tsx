@@ -18,42 +18,25 @@ import { useEffect, useRef, type ReactElement } from "react";
 import { normalizeOfficeTextWarp } from "../../lib/office-text-warp";
 import { attachOfficeTextShadowCopy, officeTextShadowTransformed } from "../../lib/office-text-shadow-copy";
 import type { TextWarpShadow } from "../../lib/office-text-warp-render";
+import { officeTextCopyPlace } from "./officeTextCopyPlace";
 
 export function OfficeTextShadowCopyMarker({
   shadow,
   warp,
+  eachLine = false,
 }: {
   shadow: TextWarpShadow | null | undefined;
   warp?: unknown;
+  /** PowerPoint's: a copy under each line of words, not one of them all. */
+  eachLine?: boolean;
 }): ReactElement | null {
   const ref = useRef<HTMLSpanElement | null>(null);
   const drawn = officeTextShadowTransformed(shadow) && !normalizeOfficeTextWarp(warp) ? shadow : null;
   const key = JSON.stringify(drawn);
   useEffect(() => {
     if (!drawn) return;
-    // The nearest ancestor that has a box (a `display: contents` wrapper --
-    // a WordArt paint scope -- is part of its parent's box).
-    let source = ref.current?.parentElement ?? null;
-    while (source && source.ownerDocument.defaultView?.getComputedStyle(source).display === "contents") {
-      source = source.parentElement;
-    }
-    const host = source?.parentElement;
-    if (!source || !host) return;
-    // The text box is the frame when the words are shrink-wrapped inside its
-    // padding (the show, the thumbnails), the words' element otherwise.
-    const hostStyle = host.ownerDocument.defaultView?.getComputedStyle(host);
-    const hostInner =
-      host.clientHeight -
-      (Number.parseFloat(hostStyle?.paddingTop ?? "") || 0) -
-      (Number.parseFloat(hostStyle?.paddingBottom ?? "") || 0);
-    const shrinkWrapped = hostInner > source.offsetHeight + 1;
-    return attachOfficeTextShadowCopy({
-      source,
-      host,
-      shadow: drawn,
-      frame: shrinkWrapped ? host : source,
-      insetsFromPadding: true,
-    });
+    const place = officeTextCopyPlace(ref.current);
+    return place ? attachOfficeTextShadowCopy({ ...place, shadow: drawn, eachLine }) : undefined;
     // `key` stands for every input the copy is built from.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

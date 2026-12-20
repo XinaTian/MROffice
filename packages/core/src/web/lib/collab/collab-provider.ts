@@ -101,6 +101,7 @@ export type WebsocketProviderFactory = (args: {
   pageJsonCausalModel?: boolean;
   pageJsonCausalEpoch?: number;
   pageJsonTextModel?: boolean;
+  quietStartupRetry?: () => boolean;
 }) => CollabNetworkProvider;
 
 export interface CreateCollabSessionOptions {
@@ -114,6 +115,10 @@ export interface CreateCollabSessionOptions {
   /** The room stores collaborative text as Y.Text (json-crdt.ts): join only
    * when the server acknowledges keeping older clients out of it. */
   pageJsonTextModel?: boolean;
+  /** Asked when the room was not reached at startup: true has it asked for
+   * again quietly (ws-provider QUIET_RETRY_DELAYS_MS) instead of failed at
+   * once. Only for a window that is edited and saved without its room. */
+  quietStartupRetry?: () => boolean;
   /**
    * Explicit room name shared by all peers editing the same doc. When omitted
    * the session is LOCAL-ONLY even if a providerUrl is supplied, because a room
@@ -240,6 +245,7 @@ export function createCollabSession(
       ...(options.pageJsonCausalModel ? { pageJsonCausalModel: true } : {}),
       ...(options.pageJsonCausalEpoch ? { pageJsonCausalEpoch: options.pageJsonCausalEpoch } : {}),
       ...(options.pageJsonTextModel ? { pageJsonTextModel: true } : {}),
+      ...(options.quietStartupRetry ? { quietStartupRetry: options.quietStartupRetry } : {}),
     });
   } else if (kind === "webrtc") {
     provider = createWebrtcProvider({

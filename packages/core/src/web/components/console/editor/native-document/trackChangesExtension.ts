@@ -2103,9 +2103,12 @@ export interface TrackedRange {
 
 function nodeIsDeletedObject(node: ProseMirrorNode): boolean {
   return (
-    trackedObjectKind(node) !== null &&
-    (node.attrs[OBJECT_DELETION_REVISION_ATTR] != null ||
-      node.attrs[OBJECT_INSERTION_REVISION_ATTR] != null)
+    (trackedObjectKind(node) !== null &&
+      (node.attrs[OBJECT_DELETION_REVISION_ATTR] != null ||
+        node.attrs[OBJECT_INSERTION_REVISION_ATTR] != null)) ||
+    // A cover page inserted with Track Changes on (docx reading 591): an
+    // inserted object only, its bar spans its box as any object's.
+    (OBJECT_INSERTION_NODE_KINDS.has(node.type.name) && node.attrs[OBJECT_INSERTION_REVISION_ATTR] != null)
   );
 }
 
@@ -2819,7 +2822,7 @@ function stepTouchesObjects(transaction: Transaction): boolean {
     if (!slice) return false;
     let found = false;
     slice.content.descendants((node) => {
-      if (trackedObjectKind(node)) found = true;
+      if (trackedObjectKind(node) || OBJECT_INSERTION_NODE_KINDS.has(node.type.name)) found = true;
       return !found;
     });
     return found;

@@ -217,6 +217,8 @@ function CanonicalThreeDimensionalChart({
             labels={{
               loading: t("block.chart.v2.loading"),
               renderError: t("block.chart.v2.renderError"),
+              unavailable: t("pdf.chart.unavailable"),
+              retry: t("importStatus.retry"),
               threeDimensionalProjection: t("charts.picture.projection"),
             }}
           />

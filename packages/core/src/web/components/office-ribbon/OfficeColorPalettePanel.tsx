@@ -86,6 +86,14 @@ export interface OfficeColorPalettePanelProps {
    */
   swatchSet?: "theme" | "highlighter";
   /**
+   * The `highlighter` set's swatches when the host's colours are a fixed
+   * list of its own (a PDF's five translucent text-markup colours, its note
+   * colours): the same grid and cells, in the order given. A value that is
+   * not a hex colour (`rgba(...)`) is matched as written. Absent, Office's
+   * fifteen highlighter colours.
+   */
+  swatches?: readonly Readonly<{ color: string; name?: string }>[];
+  /**
    * Live Preview: which text property a swatch under the pointer or the
    * keyboard focus shows on the host editor's selection. Omitted for fills,
    * borders and every other palette, which do not preview.
@@ -309,6 +317,7 @@ export function OfficeColorPalettePanel({
   selectedThemeOccurrenceId,
   footer,
   swatchSet = "theme",
+  swatches,
   formatPreview,
 }: OfficeColorPalettePanelProps) {
   const previewApi = useOfficeFormatPreview();
@@ -404,7 +413,9 @@ export function OfficeColorPalettePanel({
     const highlightEntry = (index: number, color: string) =>
       ({ kind: "standard", occurrenceId: `highlight-${index}`, color }) as const;
     // Office's menu: the fifteen swatches first, No Color under them.
-    const noColorRow = Math.ceil(OFFICE_HIGHLIGHT_COLORS.length / 5);
+    const highlightSwatches: readonly Readonly<{ color: string; name?: string }>[] =
+      swatches ?? OFFICE_HIGHLIGHT_COLORS;
+    const noColorRow = Math.ceil(highlightSwatches.length / 5);
     return (
       <div
         ref={panelRef}
@@ -423,8 +434,8 @@ export function OfficeColorPalettePanel({
           role="grid"
           aria-label={labels.themeColors}
         >
-          {OFFICE_HIGHLIGHT_COLORS.map(({ color }, index) => {
-            const name = colorNames?.highlight?.[index];
+          {highlightSwatches.map(({ color, name: ownName }, index) => {
+            const name = swatches ? ownName : colorNames?.highlight?.[index];
             const entry = highlightEntry(index, color);
             return (
               <button
@@ -432,7 +443,7 @@ export function OfficeColorPalettePanel({
                 type="button"
                 role="gridcell"
                 aria-label={name || color}
-                aria-selected={!noFillSelected && current === color}
+                aria-selected={!noFillSelected && (current === color || (swatches !== undefined && value === color))}
                 title={name || color}
                 disabled={disabled}
                 className={styles.colorCell}

@@ -24,6 +24,7 @@ import {
   prepareMraiNativeContentStreamTransaction,
   readMraiNativeManagedOutline,
   readMraiNativePdfXrefSectionCount,
+  rebaseMraiNativeRevision,
   squashMraiNativeRevisions,
   verifyMraiNativeContentStreamCandidate,
 } from "./engine/native/content-stream-transaction";
@@ -118,6 +119,7 @@ export const PDF_NATIVE_BROWSER_PLANNERS: Readonly<Record<string, Entry>> = Obje
   prepareMraiNativeContentStreamTransaction,
   readMraiNativeManagedOutline,
   readMraiNativePdfXrefSectionCount,
+  rebaseMraiNativeRevision,
   squashMraiNativeRevisions,
   verifyMraiNativeContentStreamCandidate,
   planMraiNativeListTextHistoryReplacement,

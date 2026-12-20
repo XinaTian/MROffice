@@ -90,11 +90,11 @@ function drawnUnderlineMark(rects:readonly {x:number;width:number;top:number;thi
 
 export function SpreadsheetNativeParagraph({parts,style,dpi,scale=1,wrap=true,layoutWidth,alignmentBox,boxStyle,drawSingleRun=false,spread,distributed=false,officeBaseline,officePrintedPage,officeWrap,linkHref,clipRoom,drawnUnderlines}: {
   parts:readonly NativeTextPart[];style:CSSProperties;dpi:number;scale?:number;wrap?:boolean;layoutWidth?:number;alignmentBox?:NativeTextAlignmentBox;
-  /** Printed, the address the cell's link goes to: each line's text is an
-   * anchor in its own line, which the printed PDF carries as a link over
-   * that line's text (Excel's Save As PDF writes one a printed line,
-   * xlsx-rounds XC-204). The anchor is an inline box in the line's own font
-   * and colour: nothing moves and nothing is drawn for it. */
+  
+
+
+
+
   linkHref?:string;
   /** Vertical Justify / Distributed: the lines spread over the paragraph's
    * box, which fills the cell (the page's text box; lookwin probe p22). Lines

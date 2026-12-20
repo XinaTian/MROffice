@@ -32,7 +32,7 @@
 
 import {
   BARE_NAME_PART_CLASS,
-  BARE_NAME_START_CLASS,
+  BARE_SHEET_NAME_START_CLASS,
   DEFINED_NAME_LATER_MARK_CLASS,
   DEFINED_NAME_START_CLASS,
 } from "@mrnote/core/web/lib/spreadsheet/name-syntax.ts";
@@ -63,7 +63,7 @@ interface Token {
 
 // A bare sheet name and a defined name are spelled with the formula engine's
 // own character set (./name-syntax): a letter of any script, `回款!C4`, `金额`.
-const BARE_SHEET_NAME = `[${BARE_NAME_START_CLASS}][${BARE_NAME_PART_CLASS}]*`;
+const BARE_SHEET_NAME = `[${BARE_SHEET_NAME_START_CLASS}][${BARE_NAME_PART_CLASS}]*`;
 const REFERENCE_RE = new RegExp(
   `^(?:'[^']*'|${BARE_SHEET_NAME})!\\$?[A-Za-z]{1,3}\\$?[0-9]{1,7}(?::\\$?[A-Za-z]{1,3}\\$?[0-9]{1,7})?`,
   "u",
@@ -71,8 +71,8 @@ const REFERENCE_RE = new RegExp(
 const LOCAL_REFERENCE_RE =
   /^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}(?::\$?[A-Za-z]{1,3}\$?[0-9]{1,7})?/;
 // A defined name's later characters include the `?` and `\` Excel stores and
-// the CJK marks it takes (./name-syntax isDefinedNameCharacter; xlsx-rounds
-// R268-X15, evidence/xprobe-namechars).
+
+
 const NAME_RE = new RegExp(
   `^[${DEFINED_NAME_START_CLASS}][${BARE_NAME_PART_CLASS}${DEFINED_NAME_LATER_MARK_CLASS}]*`,
   "u",

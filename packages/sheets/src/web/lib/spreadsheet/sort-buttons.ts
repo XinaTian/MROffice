@@ -21,6 +21,7 @@ import type { SortFormatPlacement, SortLevel, SortOn } from "./multi-sort";
 import { parseA1Range } from "@mrnote/core/web/lib/spreadsheet/print-settings.ts";
 import { normalizeManualHidden } from "@mrnote/core/web/lib/spreadsheet/manual-hidden.ts";
 import { hiddenRowsFromGroups, type OutlineGroup } from "@mrnote/core/web/lib/spreadsheet/outline-groups.ts";
+import { dropUnderAreaMarksOutside } from "@mrnote/core/web/lib/spreadsheet/hyperlink-areas.ts";
 import { relocateSortedCell } from "./sort";
 import { tablesWithRowIdsPermuted } from "@mrnote/core/web/lib/spreadsheet/data-table.ts";
 import { chartsAfterRowSort, objectsAfterRowSort, type SortObjectsGrid } from "./sort-objects";
@@ -162,7 +163,7 @@ export function remapRowSortMergesFailClosed(
   }
   // A cell of its own beside them is a cell of another size: a block with a
   // merged title row and plain rows under it is refused, as Excel refuses it
-  // (measured: evidence/xprobe-misc4, A3:D3 merged in A3:D7; xlsx-rounds
+  
   // R98-X07 UI C had moved the title among the data).
   if (insideSize !== null && insideArea !== (lastSortedRow - firstDestinationRow + 1) * (columns.c2 - columns.c1 + 1)) {
     return null;
@@ -170,13 +171,13 @@ export function remapRowSortMergesFailClosed(
   return out;
 }
 
-/**
- * A blank in the first row of a one-cell sort's current region, between its first
- * and last columns. Excel's header guess takes no header then, whatever else the
- * row holds, bold or text over numbers; a blank in the first or last column does
- * not count (measured on 56 sorts: evidence/xprobe-headblank and xprobe-headblank2,
- * 11 blank patterns over five columns under four key columns, and narrower regions).
- */
+
+
+
+
+
+
+
 export function regionFirstRowHasInnerBlank(
   isBlank: (column: number) => boolean,
   region: { c1: number; c2: number },
@@ -216,8 +217,8 @@ export function regionHasHeaderRow(
     if (top === "string" && below === "number") return true;
     // A blank on either side tells nothing, its format neither: R533-X51's
     // houe0006 heading A4:E4 (top border) over blank A5:E5 (none), sorted from
-    // A5, is sorted as data by Windows Excel (xlsx-rounds night/n140/x51/truth,
-    // Range.Sort Header:=xlGuess). The xlsx-rounds oracle skips such columns too.
+    
+    
     if (top === "empty" || below === "empty") continue;
     if (formatAt && formatAt(region.r1, column) !== formatAt(region.r1 + 1, column)) return true;
   }
@@ -232,13 +233,13 @@ export function headerGuessFormatKey(style: Readonly<Record<string, unknown>> | 
   return keys.length ? JSON.stringify(keys.map((key) => [key, style[key]])) : "";
 }
 
-/**
- * A merge in the first row of a one-cell sort's current region. Excel's header
- * guess refuses such a region whatever is under it, where a stated header sorts
- * the rows below (measured: evidence/xprobe-sortmerge, A1:B1 merged over data,
- * and R121-X30's "Cities Data"): the row is no header to step past, and the sort
- * then meets the merge and refuses.
- */
+
+
+
+
+
+
+
 export function regionFirstRowHoldsMerge(
   merges: readonly MergeSpan[] | undefined,
   region: { r1: number; c1: number; c2: number },
@@ -342,7 +343,7 @@ export function actualSortTypeForCell(
   // "100" sort among the words instead of being re-read as numbers.
   // Text sorts on the text itself, never its display (Excel's Sort on Cell
   // Values): a word under an accounting format's text section (_-@_-) shows
-  // padded, and the padding sorted it before every other word (xlsx-rounds
+  
   // R431-X34 E10: "United Kingdom" held at the top of B6:K23).
   if (typeof value === "string" && value !== "") return { valueType: "text", value };
   return null;
@@ -787,12 +788,12 @@ function shownOver(layer: Record<string, unknown>, cell: AreaLinkCell | undefine
   return layer;
 }
 
-/** Whether a cell's own link is listed in the file before the area's over the
- *  place it lands on: the first link over a cell is the one it reads, and
- *  Excel's sort keeps the links' order (Windows Excel, xlsx-rounds
- *  probe/night9/x35). A link with no place in the file is new: the save writes
- *  it before the area's (as it always has); one of a page imported before the
- *  places were read is over the area's too. */
+
+
+
+
+
+
 function ownReadsFirst(own: LinkLayer, area: LinkLayer): boolean {
   const ownRank = own.hyperlinkRank;
   const areaRank = area.hyperlinkRank;
@@ -892,24 +893,9 @@ function ownLinksUnderHeldAreas(areas: unknown, after: CellMap, r1: number, r2: 
   }
   // A cell the sort took out from under every held area follows no area any
   // more: its own link is the one over its place, and the mark it carried
-  // from its old place goes. Left on, the page said "under an area" of a cell
-  // the file it writes lists under none, and the written file read back
   
-  // E9: D217, D220, D720, D722 and D733, sorted out of D412:D437 and its
-  // neighbours).
-  for (const key in after) {
-    const cell = after[key] as { hyperlinkUnderArea?: boolean } | undefined;
-    if (!cell || cell.hyperlinkUnderArea !== true) continue;
-    const at = key.indexOf(":");
-    const row = Number(key.slice(0, at));
-    const col = Number(key.slice(at + 1));
-    if (at <= 0 || !Number.isInteger(row) || !Number.isInteger(col)) continue;
-    if (row < r1 || row > r2 || col < c1 || col > c2) continue;
-    if (over.some((other) => row >= other.r1 && row <= other.r2 && col >= other.c1 && col <= other.c2)) continue;
-    const next = { ...cell } as Record<string, unknown>;
-    delete next.hyperlinkUnderArea;
-    after[key] = next as unknown as SpreadsheetCell;
-  }
+  // D720, D722 and D733, sorted out of D412:D437 and its neighbours).
+  dropUnderAreaMarksOutside(after as Record<string, object | undefined>, over, { r1, r2, c1, c2 });
   if (over.length === 0) return;
   for (const area of over) {
     for (let row = Math.max(r1, area.r1); row <= Math.min(r2, area.r2); row += 1) {
@@ -932,19 +918,19 @@ function ownLinksUnderHeldAreas(areas: unknown, after: CellMap, r1: number, r2: 
   }
 }
 
-/**
- * A row format stays on its row number and a cell moves with its row, so a
- * position with no cell shows something else once its row is sorted. Excel
- * writes it an explicit cell in what the row brought: the source's own row or
- * column format, or none at all (Excel 16 Mac, xlsx-rounds evidence/
- * xprobe-sortrowfmt and xprobe-sortrowfmt2), as the tiled sort does
- * (workbook_tiles/row_sort `_line_format_blanks`). The blanks a sheet's line
- * formats were opened into move as cells already; past the opening's budget
- * (R378-X08: 43 formatted rows across 16,384 columns) the column formats were
- * not, and a blank under column R's left line read its new row's format. The
- * sorted map stays the pure reorder it is recorded as; the blanks are an edit
- * of it.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
 function withSortedLineFormatBlanks(
   sheet: SortButtonSheet,
   sorted: CellMap,

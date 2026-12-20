@@ -210,6 +210,7 @@ import {
   moveBox,
   type BoxRect,
   type ResizeHandle,
+  type TurnedBoxOnPage,
   turnedRectBounds,
 } from "@mrnote/core/web/lib/pdf/text-box-geometry.ts";
 import { resizeTextBoxToFitContent } from "../../../../lib/pdf/text-box-fit-resize";
@@ -499,6 +500,17 @@ export interface PdfNativeListTextEditDialogProps {
    * read yet, a rule was asked of text the page already rules. */
   readonly standingRulesPending?: boolean;
   readonly onRetainUnsavedDraft?: (text: string) => void;
+  
+
+
+
+
+
+
+
+
+  readonly onTypedDuringCommit?: (typed: Readonly<{ committedText: string; value: string; selectionStart: number;
+    selectionEnd: number; left: boolean; pageNumber: number; filePage: number; at: Readonly<{ x: number; y: number }> }>) => void;
   
 
 
@@ -859,6 +871,10 @@ export type PdfNativeListTextEditorController = Readonly<{
   /** Where the frame stands now (page fractions, its angle in degrees): where
    * a move left on the line puts it. Null before the frame is placed. */
   readFrame?: () => Readonly<{ x: number; y: number; width: number; height: number; angle: number }> | null;
+  /** The box as it is drawn round the words (`readFrame` is the line's own
+   * frame, which of a box handed over is its first letter's): as wide as the
+   * box they were typed in, as tall as their rows. */
+  readBoxFrame?: () => Readonly<{ x: number; y: number; width: number; height: number; angle: number }> | null;
   /**
    * Close the line with its draft thrown away: nothing is finished, written
    * or kept for the line (Leave finishes a dirty draft, as Escape does). For
@@ -2153,6 +2169,7 @@ function PdfNativeListTextInlineEditor({
   heldRibbonActionsTakenOver = false,
   standingRulesPending = false,
   onRetainUnsavedDraft,
+  onTypedDuringCommit,
   onDetachFinish,
   onDeferLayoutFinish,
   onExitContentEditMode,
@@ -2276,6 +2293,72 @@ function PdfNativeListTextInlineEditor({
     Boolean(initialLayout?.selectObject) && !userTextInputStartedRef.current && openingDoublePress === null);
   const objectSelectedRef = useRef(objectSelected);
   objectSelectedRef.current = objectSelected;
+  /** The patches of blocks being deleted (coverBlockBeingDeleted): taken
+   * away a moment after this editor goes, whatever the page has said. */
+  const deleteCoversRef = useRef(new Set<() => void>());
+  /** Lays a patch of the page's colour over the block and hides its frame
+   * (a delete on its way); returns what takes both away again. The patch
+   * also goes by itself once the page is drawn from another source, or after
+   * twelve seconds. */
+  const coverBlockBeingDeleted = (): (() => void) => {
+    const frame = layoutFrameRef.current;
+    const host = frame?.closest<HTMLElement>(".pdf-viewer__page") ?? inputRef.current?.closest<HTMLElement>(".pdf-viewer__page") ?? null;
+    const box = (frame ?? inputRef.current)?.getBoundingClientRect();
+    const on = host?.getBoundingClientRect();
+    if (!host || !box || !on || !(on.width > 0) || !(on.height > 0) || !(box.width > 0) || !(box.height > 0)) return () => undefined;
+    // The page's colour beside the block: the commonest of the pixels at the
+    // frame's corners and edges, read off the page's own canvas (white where
+    // it cannot be read).
+    let colour = "#ffffff";
+    try {
+      const canvas = host.querySelector<HTMLCanvasElement>("canvas[data-pdf-page]");
+      const context = canvas?.getContext("2d", { willReadFrequently: true });
+      const at = canvas?.getBoundingClientRect();
+      if (canvas && context && at && at.width > 0 && at.height > 0) {
+        const counts = new Map<string, number>();
+        for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]] as const) {
+          const x = Math.round((box.left + box.width * fx - at.left) / at.width * canvas.width + (fx === 0 ? -2 : fx === 1 ? 2 : 0));
+          const y = Math.round((box.top + box.height * fy - at.top) / at.height * canvas.height + (fy === 0 ? -2 : fy === 1 ? 2 : 0));
+          if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) continue;
+          const [r, g, b, alpha] = context.getImageData(x, y, 1, 1).data;
+          if (alpha < 250) continue;
+          const key = `rgb(${r}, ${g}, ${b})`;
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+        const commonest = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
+        if (commonest) colour = commonest[0];
+      }
+    } catch { /* the page's canvas cannot be read: white */ }
+    const patch = host.ownerDocument.createElement("div");
+    patch.setAttribute("data-pdf-native-text-delete-cover", "true");
+    patch.setAttribute("aria-hidden", "true");
+    Object.assign(patch.style, { position: "absolute", pointerEvents: "none", zIndex: "4", background: colour,
+      left: `${(box.left - on.left) / on.width * 100}%`, top: `${(box.top - on.top) / on.height * 100}%`,
+      width: `${box.width / on.width * 100}%`, height: `${box.height / on.height * 100}%` });
+    host.appendChild(patch);
+    const hiddenFrame = frame ? [frame, frame.style.opacity] as const : null;
+    if (frame) frame.style.opacity = "0";
+    markPdfTextLatency("delete.block-covered", { colour });
+    const painted = host.getAttribute("data-pdf-painted-sha");
+    let done = false;
+    const watcher = new MutationObserver(() => {
+      if (host.getAttribute("data-pdf-painted-sha") !== painted) uncover();
+    });
+    const timer = window.setTimeout(() => uncover(), 12_000);
+    const uncover = () => {
+      if (done) return;
+      done = true;
+      watcher.disconnect();
+      window.clearTimeout(timer);
+      patch.remove();
+      if (hiddenFrame && hiddenFrame[0].isConnected) hiddenFrame[0].style.opacity = hiddenFrame[1];
+    };
+    watcher.observe(host, { attributes: true, attributeFilter: ["data-pdf-painted-sha"] });
+    deleteCoversRef.current.add(uncover);
+    return uncover;
+  };
+  /** The block's delete (deleteSelectedBlock), for the keys of its frame. */
+  const deleteSelectedBlockRef = useRef<() => void>(() => undefined);
   const keyboardInputStartsEditing = usePdfTextKeyboardInput();
   const compositionOriginalTextRef = useRef<string | null>(null);
   const unverifiedNativeSource = !acceptedSourceText.verified && !initialLayout?.promoted;
@@ -2781,17 +2864,32 @@ function PdfNativeListTextInlineEditor({
       initialLayout.pageWidthPx - matrix[4]) / matrix[0] * 1e4) / 1e4;
     return Number.isFinite(right) ? right : null;
   }, [initialLayout]);
+  const [layoutRect, setLayoutRect] = useState<BoxRect | null>(() =>
+    initialLayout
+      ? {
+          x: initialLayout.box.x,
+          y: initialLayout.box.y,
+          width: initialLayout.box.width,
+          height: initialLayout.box.height,
+        }
+      : null,
+  );
   // The text box the line was typed into (wrapFrameRight): its right edge,
   // points of the page, the frame the paragraph is set in -- written by the
   // paragraph rewrite in that frame, as a frame the reader drew. Written
   // without it, the words typed ran on one row to the page's margin, far
   // past the box they were typed in.
+  // (Moved, or its left edge pulled, the box is the frame on the screen: its
+  // edge where it was opened kept, a box dragged left grew by the drag.)
+  const standingWrapRight = wrapFrameRight !== null && layoutRect && initialLayout &&
+    Math.abs(layoutRect.x - initialLayout.box.x) > BOX_RECT_EPSILON
+    ? layoutRect.x + layoutRect.width : wrapFrameRight;
   const handoffFrameRight = useMemo(() => {
     const matrix = initialLayout?.pdfToCssTransform;
-    if (wrapFrameRight === null || !initialLayout || matrix?.length !== 6 || !(matrix[0] > 0)) return null;
-    const right = Math.round((wrapFrameRight * initialLayout.pageWidthPx - matrix[4]) / matrix[0] * 1e4) / 1e4;
+    if (standingWrapRight === null || !initialLayout || matrix?.length !== 6 || !(matrix[0] > 0)) return null;
+    const right = Math.round((standingWrapRight * initialLayout.pageWidthPx - matrix[4]) / matrix[0] * 1e4) / 1e4;
     return Number.isFinite(right) ? right : null;
-  }, [initialLayout, wrapFrameRight]);
+  }, [initialLayout, standingWrapRight]);
   // The words the paragraph already stands in that box's frame with: the
   // writer answered that setting them in it again changes nothing (its
   // preview's refusal, below). The box's frame is then no request of these
@@ -3302,16 +3400,6 @@ function PdfNativeListTextInlineEditor({
   const measureLayoutRef = useRef<(() => void) | null>(null);
   const [editingSurfaceStatus, setEditingSurfaceStatus] =
     useState<NativeTextEditingSurfaceStatus>("pending");
-  const [layoutRect, setLayoutRect] = useState<BoxRect | null>(() =>
-    initialLayout
-      ? {
-          x: initialLayout.box.x,
-          y: initialLayout.box.y,
-          width: initialLayout.box.width,
-          height: initialLayout.box.height,
-        }
-      : null,
-  );
   const [layoutAngle, setLayoutAngle] = useState(() =>
     normalizeBoxAngle(initialLayout?.box.angle),
   );
@@ -3376,6 +3464,7 @@ function PdfNativeListTextInlineEditor({
     null,
   );
   const shownFrameRef = useRef<Readonly<BoxRect & { angle: number }> | null>(null);
+  const boxFrameRef = useRef<Readonly<BoxRect & { angle: number }> | null>(null);
   shownFrameRef.current = layoutRect ? { ...layoutRect, angle: normalizeBoxAngle(layoutAngle) } : null;
   // The line taken over on another revision of the page (opened while an edit
   // of it was being written, adopted on the revision that has it): the frame
@@ -3914,11 +4003,12 @@ function PdfNativeListTextInlineEditor({
   // The line of a text box is at least as wide as the box (wrapFrameRight):
   // its words wrap at the box's edge, its rows grow the frame down.
   const effectiveLayoutRect = useMemo<BoxRect | null>(() =>
-    unframedLayoutRect && wrapFrameRight !== null && paragraphFrameRight === null &&
-      wrapFrameRight > unframedLayoutRect.x + unframedLayoutRect.width
-      ? { ...unframedLayoutRect, width: Math.min(1 - unframedLayoutRect.x, wrapFrameRight - unframedLayoutRect.x) }
+    unframedLayoutRect && standingWrapRight !== null && paragraphFrameRight === null &&
+      standingWrapRight > unframedLayoutRect.x + unframedLayoutRect.width
+      ? { ...unframedLayoutRect, width: Math.min(1 - unframedLayoutRect.x, standingWrapRight - unframedLayoutRect.x) }
       : unframedLayoutRect,
-  [unframedLayoutRect, wrapFrameRight, paragraphFrameRight]);
+  [unframedLayoutRect, standingWrapRight, paragraphFrameRight]);
+  boxFrameRef.current = effectiveLayoutRect ? { ...effectiveLayoutRect, angle: normalizeBoxAngle(layoutAngle) } : null;
   // A superscript or subscript is written natively as a `Ts` rise, so the
   // taller draft box it measures must not promote the run to a managed text
   // box. Only the rise and the size it carries may differ from the source.
@@ -4293,7 +4383,7 @@ function PdfNativeListTextInlineEditor({
   const rewrapMinimumWidthRef = useRef(0);
   const holdRewrapWidth = useCallback(
     (start: BoxRect, next: BoxRect, mode: ResizeHandle, dy: number,
-      contentHeightFor: (widthFraction: number) => number): BoxRect => {
+      contentHeightFor: (widthFraction: number) => number, turned?: TurnedBoxOnPage): BoxRect => {
       const minimum = rewrapMinimumWidthRef.current;
       if (!nativeRewrapEligible || !(minimum > 0) || next.width >= minimum ||
         Math.abs(next.x - start.x) > BOX_RECT_EPSILON) return next;
@@ -4302,7 +4392,7 @@ function PdfNativeListTextInlineEditor({
       // the frame narrows to it and the paragraph re-wraps there. (Clamped
       // at zero, the drag was a no-op: the frame stayed as wide as it was
       // and nothing re-wrapped.) A frame already narrower widens to it.
-      return resizeTextBoxToFitContent(start, mode, minimum - start.width, dy, contentHeightFor);
+      return resizeTextBoxToFitContent(start, mode, minimum - start.width, dy, contentHeightFor, turned);
     },
     [nativeRewrapEligible],
   );
@@ -5609,6 +5699,22 @@ function PdfNativeListTextInlineEditor({
   // ...and whether it goes without its exact preview: then no candidate of
   // an earlier draft (the box before its resize) is put up as its bridge.
   const finishWithoutPreviewRef = useRef(false);
+  // Words typed while a commit is on its way (onTypedDuringCommit): whether
+  // the reader also left the line meanwhile, and whether this editor has gone.
+  const leftDuringCommitRef = useRef(false);
+  const editorGoneRef = useRef(false);
+  useEffect(() => {
+    editorGoneRef.current = false;
+    const covers = deleteCoversRef.current;
+    return () => {
+      editorGoneRef.current = true;
+      // (The page is drawn without the block by the time the editor has
+      // gone, or within the moment after.)
+      for (const uncover of covers) window.setTimeout(uncover, 1_500);
+    };
+  }, []);
+  const onTypedDuringCommitRef = useRef(onTypedDuringCommit);
+  onTypedDuringCommitRef.current = onTypedDuringCommit;
   const requestApply = useCallback(async (): Promise<boolean> => {
     // An emptied line is saved by being deleted (requestFinish), as WPS
     // takes an emptied box away when it is left: over an empty text Save
@@ -5620,6 +5726,22 @@ function PdfNativeListTextInlineEditor({
     if (finishActionUnavailableRef.current || applyingRef.current) return false;
     setCommitError(null);
     applyingRef.current = true;
+    leftDuringCommitRef.current = false;
+    // Where the line stands (read now: the commit may take the editor away).
+    const lineAt = (() => {
+      const input = inputRef.current;
+      const host = input?.closest<HTMLElement>(".pdf-viewer__page[data-page-number]") ?? null;
+      const pageBox = host?.getBoundingClientRect();
+      const lineBox = input?.getBoundingClientRect();
+      const pageNumber = Number(host?.dataset.pageNumber);
+      // (The file's page it draws, where the reader's numbering differs.)
+      const filePage = Number(host?.dataset.filePageNumber ?? host?.dataset.pageNumber);
+      if (!pageBox || !lineBox || !(pageBox.width > 0) || !(pageBox.height > 0) || !Number.isInteger(pageNumber) ||
+        !Number.isInteger(filePage)) return null;
+      return Object.freeze({ pageNumber, filePage, at: Object.freeze({
+        x: (lineBox.left + Math.min(8, lineBox.width / 2) - pageBox.left) / pageBox.width,
+        y: (lineBox.top + lineBox.height / 2 - pageBox.top) / pageBox.height }) });
+    })();
     setSubmitting(true);
     // The frame below is measured from the draft: in the PDF's own East
     // Asian face, not the system face shown while it loads (first use only;
@@ -5833,6 +5955,28 @@ function PdfNativeListTextInlineEditor({
       );
       if (accepted !== false) changeAppliedRef.current = true;
       markPdfTextLatency("finish.applied", { accepted: accepted !== false });
+      // The editor takes keys while its commit is on its way. Taken, the
+      // commit closes it, and what was typed meanwhile was in neither: the
+      // window opens the line again with it (onTypedDuringCommit).
+      const typedMeanwhile = draftStateRef.current.replacementText;
+      if (accepted !== false && typedMeanwhile !== replacementText && lineAt && onTypedDuringCommitRef.current) {
+        const left = leftDuringCommitRef.current;
+        let after = 0;
+        while (after < typedMeanwhile.length && after < replacementText.length &&
+          typedMeanwhile[typedMeanwhile.length - 1 - after] === replacementText[replacementText.length - 1 - after]) after += 1;
+        const caret = typedMeanwhile.length - after;
+        void (async () => {
+          // (An editor the commit leaves open still holds its words.)
+          for (let waited = 0; waited < 40 && !editorGoneRef.current; waited += 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 16));
+          }
+          markPdfTextLatency("commit.typed-meanwhile", { gone: editorGoneRef.current, left,
+            chars: typedMeanwhile.length - replacementText.length });
+          if (!editorGoneRef.current) return;
+          onTypedDuringCommitRef.current?.(Object.freeze({ committedText: replacementText, value: typedMeanwhile,
+            selectionStart: caret, selectionEnd: caret, left, ...lineAt }));
+        })();
+      }
       if (accepted === false) {
         uncarryLift?.();
         setCommitError(saveFailedMessage);
@@ -7906,7 +8050,12 @@ function PdfNativeListTextInlineEditor({
   const requestFinish = useCallback(() => {
     markPdfTextLatency("finish.request", { submitting, applying: applyingRef.current, composing: composingRef.current,
       queued: queuedRibbonActionsRef.current.length, dirty: draftDirty, busy });
-    if (submitting || applyingRef.current || composingRef.current) return;
+    if (submitting || applyingRef.current || composingRef.current) {
+      // Left while its commit is on its way: words typed since go with the
+      // leave once that commit is taken (onTypedDuringCommit).
+      if (submitting || applyingRef.current) leftDuringCommitRef.current = true;
+      return;
+    }
     if (finishHandedOverRef.current === finishHandedOverKey() &&
       // Off only for a probe of what follows a failed queued edit.
       !(globalThis as { __mraiPdfDoubleFinish?: boolean }).__mraiPdfDoubleFinish) {
@@ -7966,6 +8115,7 @@ function PdfNativeListTextInlineEditor({
       !pdfNativeTextInEditorFinishPending(inEditorFinishRef.current, nextTextTargetRef.current, replacementText)) {
       // The proof failed for good and this finish was already refused once
       // (the reader saw why): close, and keep the typed text for this line.
+      markPdfTextLatency("finish.kept-draft", { why: "proof-failed" });
       onRetainUnsavedDraft?.(replacementText);
       onCancel();
       settleNextTextTarget(true);
@@ -7977,6 +8127,13 @@ function PdfNativeListTextInlineEditor({
       // This draft cannot be written and the reader has been told why once:
       // a second click away is not swallowed too. The text is kept for this
       // line and the click goes where it was aimed.
+      
+      
+      markPdfTextLatency("finish.kept-draft", { why: "unavailable", previewError: previewError !== null,
+        refusalKey: nativeRefusalDraftKey === previewDraftKey, applyDisabled: Boolean(applyDisabledReason),
+        wordsUnread, forced: layoutFallbackForced, paragraph: Boolean(paragraphChanges),
+        color: Boolean(unresolvedParagraphColor), layout: Boolean(initialLayout && effectiveLayoutRect),
+        busy, previewBusy, preparationPending });
       onRetainUnsavedDraft?.(replacementText);
       onCancel();
       settleNextTextTarget(true);
@@ -8914,6 +9071,7 @@ function PdfNativeListTextInlineEditor({
       ghost: () => makeFinishGhostRef.current(),
       leave: () => requestLeaveRef.current(),
       readFrame: () => shownFrameRef.current,
+      readBoxFrame: () => boxFrameRef.current,
       discard: () => requestDiscardRef.current(),
       focus: (caretOffset?: number | null, caretPoint?: PdfTextCaretPoint, mode?: "select") => {
         const input = inputRef.current;
@@ -9369,6 +9527,7 @@ function PdfNativeListTextInlineEditor({
           layoutDrag.startRect,
           (event.clientX - layoutDrag.startX) / layoutDrag.renderedPageSize.width,
           (event.clientY - layoutDrag.startY) / layoutDrag.renderedPageSize.height,
+          { angle: layoutDrag.startAngle, pageWidth: pageWidthPixels, pageHeight: pageHeightPixels },
         );
         // The first step goes through the state (the moved draft, the lift
         // and the draft's dirty flag turn on with it); the steps after it
@@ -9393,6 +9552,7 @@ function PdfNativeListTextInlineEditor({
           { x: 0, y: 0 },
           -layoutDrag.startAngle,
         );
+        const turned = { angle: layoutDrag.startAngle, pageWidth: pageWidthPixels, pageHeight: pageHeightPixels };
         // WPS resize: width per drag, text re-wrapped at its own size, the
         // frame never shorter than its content and never snapped back to it.
         const next = holdRewrapWidth(
@@ -9403,10 +9563,12 @@ function PdfNativeListTextInlineEditor({
             localDelta.x / layoutDrag.renderedPageSize.width,
             localDelta.y / layoutDrag.renderedPageSize.height,
             layoutContentHeightFor(layoutDrag.startRect),
+            turned,
           ),
           layoutDrag.mode,
           localDelta.y / layoutDrag.renderedPageSize.height,
           layoutContentHeightFor(layoutDrag.startRect),
+          turned,
         );
         setLayoutRect(next);
         if (process.env.NODE_ENV !== "production") markPdfTextLatency("resize.drag", {
@@ -9504,7 +9666,8 @@ function PdfNativeListTextInlineEditor({
     });
     if (!(size.width > 0 && size.height > 0)) return;
     const start = effectiveLayoutRect;
-    const next = moveBox(start, pendingMoveBy.dx / size.width, pendingMoveBy.dy / size.height);
+    const next = moveBox(start, pendingMoveBy.dx / size.width, pendingMoveBy.dy / size.height,
+      { angle: layoutAngle, pageWidth: pageWidthPixels, pageHeight: pageHeightPixels });
     setMoveStartFrame((current) => current ?? start);
     setLayoutRect(next);
     const moved = propertyOverride?.groupScale ? groupDraftWithScale(next) : propertyDraftWithMove(next);
@@ -9692,6 +9855,19 @@ function PdfNativeListTextInlineEditor({
   const handleLayoutControlKeyDown = useCallback(
     (mode: "rotate" | "move" | ResizeHandle, event: ReactKeyboardEvent<HTMLElement>) => {
       if (busy || submitting || !effectiveLayoutRect) return;
+      // Delete or Backspace with the keyboard on the frame (a grip, the move
+      // band) deletes the block, as with the keyboard on its words selected
+      // as a block (WPS, PowerPoint). A box of one letter or a bullet lies
+      // under its grips: the press that selected it left the keyboard on a
+      
+      // left of a block could not be deleted).
+      if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        markPdfTextLatency("delete.key-on-frame", { mode });
+        deleteSelectedBlockRef.current();
+        return;
+      }
       // (A line of words not read as drawn stays where it stands:
       // beginLayoutDrag. An arrow moves nothing and says nothing.)
       if (wordsUnread) {
@@ -9731,7 +9907,8 @@ function PdfNativeListTextInlineEditor({
       event.preventDefault();
       event.stopPropagation();
       if (mode === "move") {
-        const next = moveBox(effectiveLayoutRect, dx, dy);
+        const next = moveBox(effectiveLayoutRect, dx, dy,
+          { angle: layoutAngle, pageWidth: pageWidthPixels, pageHeight: pageHeightPixels });
         setMoveStartFrame((current) => current ?? effectiveLayoutRect);
         setLayoutRect(next);
         // A box resized as a group moves as the same map of its first frame.
@@ -9755,10 +9932,12 @@ function PdfNativeListTextInlineEditor({
           dx,
           dy,
           layoutContentHeightFor(effectiveLayoutRect),
+          { angle: layoutAngle, pageWidth: pageWidthPixels, pageHeight: pageHeightPixels },
         ),
         mode,
         dy,
         layoutContentHeightFor(effectiveLayoutRect),
+        { angle: layoutAngle, pageWidth: pageWidthPixels, pageHeight: pageHeightPixels },
       );
       // A step the content refused changes nothing (see the pointer drag).
       if (sameBoxRect(resized, effectiveLayoutRect)) return;
@@ -9773,7 +9952,7 @@ function PdfNativeListTextInlineEditor({
     },
     [busy, effectiveLayoutRect, submitting, propertyDraftWithMove, groupDraftWithScale,
       propertyOverride, layoutContentHeightFor, nativeResizeDraft, nativeTurnable, properties, propertyProof,
-      requestNativeRewrap, holdRewrapWidth, wordsUnread],
+      requestNativeRewrap, holdRewrapWidth, wordsUnread, layoutAngle, pageWidthPixels, pageHeightPixels],
   );
 
   // The side handle dragged to a width (pdf.text.rewrap_original through the
@@ -10298,6 +10477,7 @@ function PdfNativeListTextInlineEditor({
   /** Delete or cut a block selected as an object: the source text object
    * goes, by the same writer (and Undo) as the ribbon's Delete. */
   const deleteSelectedBlock = () => pressRibbonCommand({ type: "delete" });
+  deleteSelectedBlockRef.current = deleteSelectedBlock;
   /** The keys of a block selected as an object (WPS's single click): Delete
    * and Backspace remove it, the arrows move it as its frame does, Enter
    * and F2 put the caret in after its text, and a typed key does too, going
@@ -13266,7 +13446,21 @@ function PdfNativeListTextInlineEditor({
         }
         return;
       case "delete":
-        if (onDeleteTextObject) void onDeleteTextObject();
+        if (onDeleteTextObject) {
+          // The block goes from the page at the key, as WPS takes it. Its
+          // delete is staged a second or two later (its proof, its plan, the
+          // page drawn again), and until then the block stood as if the key
+          
+          // The block's words are the page's own drawing, under this editor:
+          // a patch of the page's own colour is laid over its frame, and the
+          // frame is hidden; both go when the page is drawn again (its
+          // painted source changes), or at once when the window could not
+          // make the delete (it says why).
+          const uncover = coverBlockBeingDeleted();
+          let asked: unknown;
+          try { asked = onDeleteTextObject(); } catch (error) { asked = Promise.reject(error); }
+          void Promise.resolve(asked).then((deleted) => { if (deleted === false) uncover(); }, uncover);
+        }
         return;
       case "kind":
         // 转换为公式: the window makes the formula box and deletes the line.

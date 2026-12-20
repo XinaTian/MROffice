@@ -358,6 +358,9 @@ export function savedWorkbookReadModel(
 type SpreadsheetPdfValuesResults = NonNullable<Awaited<ReturnType<typeof spreadsheetPdfExportValues>>>["results"];
 
 export interface SavedWorkbookPdfViewOptions {
+  /** The page holds reading row 1430 (`pageCountsGdiDigits`): CELL("width")
+   *  reads its columns in the digit Windows GDI measured. */
+  gdiDigits?: boolean;
   /** The reader's today (relative date filters). */
   today: FilterDateToday;
   locale?: string;
@@ -386,7 +389,7 @@ export async function spreadsheetSavedWorkbookPdfView(
   options: SavedWorkbookPdfViewOptions,
 ): Promise<SpreadsheetPdfExportView> {
   const collapsed = new Set<string>();
-  const values = await spreadsheetPdfExportValues(content, false, { labels: options.pivotLabels, collapsed },
+  const values = await spreadsheetPdfExportValues(content, false, { labels: options.pivotLabels, collapsed, gdiDigits: options.gdiDigits === true },
     { always: true, request: options.request, ...(options.ruleBounds ? { ruleBounds: options.ruleBounds } : {}) });
   if (!values) throw new SpreadsheetPdfViewError("view_unavailable");
   const savedSheets = normalizeSheets(content);

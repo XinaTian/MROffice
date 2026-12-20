@@ -23,6 +23,58 @@ interface EditorPlace {
 const PLACE_KEPT_MS = 10_000;
 /** Frames a new editor may take to hold the document (about 10 s). */
 const HYDRATION_FRAMES = 600;
+ 
+const HYDRATION_WAIT_MS = 10_000;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const AUTHOR_EVENTS = ["keydown", "beforeinput", "compositionstart", "mousedown", "pointerdown", "touchstart", "wheel", "mrai-held-keys-typing"] as const;
+function continuityYieldsToAuthorOff(): boolean {
+  return typeof window !== "undefined" &&
+    (window as Window & { __docsContinuityYieldsToAuthorOff?: boolean }).__docsContinuityYieldsToAuthorOff === true;
+}
+
+/** A place by the block it is in (the innermost one with an id) and the offset into it. */
+interface BlockPlace { readonly blockId: string; readonly offset: number }
+function blockPlaceOf(doc: ProseMirrorNode, pos: number): BlockPlace | null {
+  try {
+    const resolved = doc.resolve(Math.max(0, Math.min(pos, doc.content.size)));
+    for (let depth = resolved.depth; depth > 0; depth -= 1) {
+      const id = (resolved.node(depth).attrs as { block_id?: unknown }).block_id;
+      if (typeof id === "string" && id) return { blockId: id, offset: resolved.pos - resolved.start(depth) };
+    }
+  } catch {
+    // no place to read
+  }
+  return null;
+}
+/** Where `place` is in `doc`: null when its block is not there (never a guess). */
+function positionOfBlockPlace(doc: ProseMirrorNode, place: BlockPlace): number | null {
+  let found: number | null = null;
+  doc.descendants((node, pos) => {
+    if (found !== null) return false;
+    if ((node.attrs as { block_id?: unknown }).block_id === place.blockId) {
+      found = pos + 1 + Math.min(place.offset, node.content.size);
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
 
 const TEXT_BREAK = "\n";
 const LEAF_TEXT = "￼";
@@ -76,20 +128,77 @@ function capturePlace(editor: Editor, pageId: string): EditorPlace | null {
 
 function restorePlace(editor: Editor, place: EditorPlace): void {
   let frames = 0;
+  const began = performance.now();
+  const yields = !continuityYieldsToAuthorOff();
+  const dom = editor.view.dom as HTMLElement;
+  // The author's first doing in the new editor ends it (AUTHOR_EVENTS).
+  let authorActed = false;
+  let listening = false;
+  const stopListening = () => {
+    if (!listening) return;
+    listening = false;
+    for (const type of AUTHOR_EVENTS) dom.removeEventListener(type, onAuthor, true);
+  };
+  function onAuthor() {
+    authorActed = true;
+    stopListening();
+  }
+  if (yields) {
+    listening = true;
+    for (const type of AUTHOR_EVENTS) dom.addEventListener(type, onAuthor, { capture: true, passive: true });
+  }
+  // The place by its block (found again by the block's id, wherever the new
+  // document holds it -- a parts view holds the body alone, and a number or
+  // a count of characters into the old document names another place there).
+  // A document whose blocks carry no ids is read by its text, as before.
+  const fromBlock = yields ? blockPlaceOf(place.doc, place.from) : null;
+  const toBlock = yields ? blockPlaceOf(place.doc, place.to) : null;
   const attempt = () => {
-    if (editor.isDestroyed) return;
-    const { doc } = editor.state;
-    // Until the new binding has filled the document there is no place to
-    // give: it opens on a part of it (or none) and fills the rest in after.
-    const filled = doc.textContent.length >= place.doc.textContent.length * 0.9;
-    if (!filled && frames < HYDRATION_FRAMES) {
-      frames += 1;
-      requestAnimationFrame(attempt);
+    if (authorActed) return;
+    if (editor.isDestroyed) {
+      stopListening();
       return;
     }
+    const { doc } = editor.state;
+    const waitedOut = frames >= HYDRATION_FRAMES || (yields && performance.now() - began >= HYDRATION_WAIT_MS);
     const same = doc.eq(place.doc);
-    const from = same ? place.from : positionAtTextOffset(doc, textOffset(place.doc, place.from));
-    const to = same ? place.to : positionAtTextOffset(doc, textOffset(place.doc, place.to));
+    let from: number;
+    let to: number;
+    if (same) {
+      from = place.from;
+      to = place.to;
+    } else if (fromBlock) {
+      // Given as soon as the new editor holds the block; a block it never
+      // holds (it is in a part not read in, or gone) is no place: none given.
+      const found = positionOfBlockPlace(doc, fromBlock);
+      if (found === null) {
+        if (!waitedOut) {
+          frames += 1;
+          requestAnimationFrame(attempt);
+        } else stopListening();
+        return;
+      }
+      from = found;
+      to = (toBlock ? positionOfBlockPlace(doc, toBlock) : null) ?? found;
+    } else {
+      // Until the new binding has filled the document there is no place to
+      // give: it opens on a part of it (or none) and fills the rest in after.
+      const filled = doc.textContent.length >= place.doc.textContent.length * 0.9;
+      if (!filled && !waitedOut) {
+        frames += 1;
+        requestAnimationFrame(attempt);
+        return;
+      }
+      const fromOffset = textOffset(place.doc, place.from);
+      const toOffset = textOffset(place.doc, place.to);
+      // Past the end of what the new document holds: its end is not the place.
+      if (yields && Math.max(fromOffset, toOffset) > textOffset(doc, doc.content.size)) {
+        stopListening();
+        return;
+      }
+      from = positionAtTextOffset(doc, fromOffset);
+      to = positionAtTextOffset(doc, toOffset);
+    }
     try {
       const selection = TextSelection.between(doc.resolve(Math.min(from, doc.content.size)), doc.resolve(Math.min(to, doc.content.size)));
       editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta("addToHistory", false));
@@ -108,9 +217,10 @@ function restorePlace(editor: Editor, place: EditorPlace): void {
       scroller.scrollTop = place.scrollTop;
       // Once more after the frame the new editor lays itself out in.
       requestAnimationFrame(() => {
-        if (scroller.isConnected) scroller.scrollTop = place.scrollTop;
+        stopListening();
+        if (!authorActed && scroller.isConnected) scroller.scrollTop = place.scrollTop;
       });
-    }
+    } else stopListening();
   };
   requestAnimationFrame(attempt);
 }

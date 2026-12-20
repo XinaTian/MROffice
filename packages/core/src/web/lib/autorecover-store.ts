@@ -113,6 +113,9 @@ export type AutoRecoverReason =
   | "kept-server-version"
   | "not-applied";
 
+/** In a Docs copy's `extra`: the body its edits were made on (NoteEditor merges it against that). */
+export const AUTORECOVER_BASE_KEY = "docsBaseBody";
+
 export interface AutoRecoverPayload {
   /** The page body as the editor saves it. */
   content: Record<string, unknown>;
@@ -2256,8 +2259,14 @@ export interface AutoRecoverPreviewEdits {
   readonly initial: readonly unknown[];
   /** The author's edits (preview-edits PreviewEdit). */
   readonly edits: readonly unknown[];
+  /** Words typed that no edit carries (none known as the author's): given
+   * back to copy by the page's next opening, as refused edits' words are. */
+  readonly typed?: string | null;
   /** The words of the notice that gives them back, in the window's language. */
-  readonly labels?: { readonly lead: string; readonly copy: string } | null;
+  readonly labels?: { readonly lead: string; readonly copy: string; readonly insert?: string } | null;
+  /** The document's settings changed there, which no edit carries: the notice's
+   * line that names them and what was typed in them (preview-unkept-settings). */
+  readonly unkept?: { readonly line: string; readonly text: string } | null;
 }
 const PREVIEW_EDITS_PREFIX = "mrai-autorecover-preview-edits-v1:";
 /** A record's JSON at most this long (the first pages of one file). */
@@ -2270,8 +2279,9 @@ const previewEditsHeld = new Map<string, number>();
  * False when they could not be kept (no account, no storage, too long). */
 export function noteAutoRecoverPreviewEdits(
   entry: string,
-  record: { pageId: string | null; initial: readonly unknown[]; edits: readonly unknown[];
-    labels?: { readonly lead: string; readonly copy: string } | null },
+  record: { pageId: string | null; initial: readonly unknown[]; edits: readonly unknown[]; typed?: string | null;
+    labels?: { readonly lead: string; readonly copy: string; readonly insert?: string } | null;
+    unkept?: { readonly line: string; readonly text: string } | null },
 ): boolean {
   if (typeof window === "undefined" || !entry) return false;
   const principal = autoRecoverPrincipal();
@@ -2279,12 +2289,15 @@ export function noteAutoRecoverPreviewEdits(
   if (record.pageId) assertNoStringifiedPageKey(record.pageId, "autorecover-store noteAutoRecoverPreviewEdits");
   const key = previewEditsKey(principal, entry, TAB_ID);
   try {
-    if (!record.edits.length) {
+    const typed = record.typed?.trim() ? record.typed : null;
+    if (!record.edits.length && !typed && !record.unkept) {
       window.localStorage.removeItem(key);
       return true;
     }
     const kept: AutoRecoverPreviewEdits = { tab: TAB_ID, entry, savedAt: Date.now(), pageId: record.pageId,
-      initial: record.initial, edits: record.edits, labels: record.labels ?? null };
+      initial: typed && !record.edits.length ? [] : record.initial, edits: record.edits, ...(typed ? { typed } : {}),
+      labels: record.labels ?? null,
+      ...(record.unkept ? { unkept: record.unkept } : {}) };
     const text = JSON.stringify(kept);
     if (text.length > PREVIEW_EDITS_MAX_CHARS) return false;
     holdTabLock();
@@ -2308,6 +2321,24 @@ export function bindAutoRecoverPreviewEdits(entry: string, pageId: string): void
     const record = JSON.parse(text) as AutoRecoverPreviewEdits;
     if (record.pageId === pageId) return;
     window.localStorage.setItem(key, JSON.stringify({ ...record, pageId }));
+  } catch {
+    // no storage: nothing kept
+  }
+}
+
+/** Some of a kept record's edits are in the page now: the record (of `tab`)
+ * keeps the others, which the page would not take, until they are given back. */
+export function leaveAutoRecoverPreviewEdits(entry: string, tab: string, edits: readonly unknown[]): void {
+  if (typeof window === "undefined" || !entry) return;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return;
+  const key = previewEditsKey(principal, entry, tab);
+  try {
+    const text = window.localStorage.getItem(key);
+    if (!text) return;
+    const record = JSON.parse(text) as AutoRecoverPreviewEdits;
+    if (!edits.length && !record.typed) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify({ ...record, edits }));
   } catch {
     // no storage: nothing kept
   }
@@ -2351,7 +2382,8 @@ export async function listAutoRecoverPreviewEdits(pageId: string): Promise<AutoR
   for (const name of names) {
     let record: AutoRecoverPreviewEdits | null = null;
     try { record = JSON.parse(window.localStorage.getItem(name) ?? "null") as AutoRecoverPreviewEdits | null; } catch { record = null; }
-    if (!record || typeof record.savedAt !== "number" || !Array.isArray(record.edits) || !record.edits.length ||
+    if (!record || typeof record.savedAt !== "number" || !Array.isArray(record.edits) ||
+        (!record.edits.length && !(typeof record.typed === "string" && record.typed.trim()) && !record.unkept) ||
         !Array.isArray(record.initial) || typeof record.entry !== "string" || now - record.savedAt > CLOSING_COPY_MAX_AGE_MS) {
       try { window.localStorage.removeItem(name); } catch { /* nothing kept */ }
       continue;
@@ -2476,9 +2508,12 @@ export function clearAutoRecoverStore(): Promise<void> {
     writeStaleMarks({});
     writeHeldMarks({});
     try {
-      for (const key of Object.keys(window.localStorage)) {
+      const storage = window.localStorage;
+      const names = Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? "");
+      for (const key of names) {
         if (key.startsWith(CLOSING_COPY_PREFIX) || key.startsWith(CLOSING_DELTA_PREFIX) || key.startsWith(CLOSING_EDITS_PREFIX) ||
-            key.startsWith(HANDOVER_KEYS_PREFIX) || key.startsWith(PREVIEW_EDITS_PREFIX)) window.localStorage.removeItem(key);
+            key.startsWith(HANDOVER_KEYS_PREFIX) || key.startsWith(PREVIEW_EDITS_PREFIX) ||
+            key.startsWith(KEPT_TYPING_PREFIX)) window.localStorage.removeItem(key);
       }
     } catch {
       // no storage
@@ -2508,4 +2543,101 @@ export function resetAutoRecoverStoreForTests(): void {
   previewEditsHeld.clear();
   closingEditsSources.clear();
   clearGeneration = 0;
+}
+
+// ── what was typed for a place that did not take it ───────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+export interface AutoRecoverKeptTyping {
+  /** The record among the page's (its key's last part). */
+  readonly id: string;
+  readonly savedAt: number;
+  /** The keys (held-keys HeldKey), in the order typed. */
+  readonly keys: readonly unknown[];
+  /** The place pressed, as the hold named it (an island's kind, id and offset), or null. */
+  readonly where: unknown;
+  /** The notice's words as they stood when it was first shown, for an opening that has none set. */
+  readonly words: unknown;
+}
+const KEPT_TYPING_PREFIX = "mrai-autorecover-kept-typing-v1:";
+export const KEPT_TYPING_MAX_CHARS = 256_000;
+let keptTypingCounter = 0;
+
+/** Keeps a run of keys for the page; its id, or null when it could not be
+ * kept (no account, no storage, too long): the notice then stands as before. */
+export function keepAutoRecoverKeptTyping(
+  pageId: string,
+  entry: { keys: readonly unknown[]; where: unknown; words: unknown },
+): string | null {
+  if (typeof window === "undefined" || !pageId || !entry.keys.length) return null;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return null;
+  try {
+    keptTypingCounter += 1;
+    const id = `${TAB_ID}~${Date.now().toString(36)}~${keptTypingCounter}`;
+    const record: AutoRecoverKeptTyping = { id, savedAt: Date.now(), keys: entry.keys, where: entry.where ?? null, words: entry.words ?? null };
+    const text = JSON.stringify(record);
+    if (text.length > KEPT_TYPING_MAX_CHARS) return null;
+    window.localStorage.setItem(`${KEPT_TYPING_PREFIX}${principal}|${pageId}|${id}`, text);
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+/** The runs of keys kept for the page under this account, oldest first. */
+export function listAutoRecoverKeptTyping(pageId: string): AutoRecoverKeptTyping[] {
+  if (typeof window === "undefined" || !pageId) return [];
+  const principal = autoRecoverPrincipal();
+  if (!principal) return [];
+  const prefix = `${KEPT_TYPING_PREFIX}${principal}|${pageId}|`;
+  const found: AutoRecoverKeptTyping[] = [];
+  try {
+    const storage = window.localStorage;
+    const names: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const name = storage.key(index);
+      if (name?.startsWith(prefix)) names.push(name);
+    }
+    const now = Date.now();
+    for (const name of names) {
+      let record: AutoRecoverKeptTyping | null = null;
+      try { record = JSON.parse(storage.getItem(name) ?? "null") as AutoRecoverKeptTyping | null; } catch { record = null; }
+      if (!record || typeof record.savedAt !== "number" || !Array.isArray(record.keys) || !record.keys.length ||
+          now - record.savedAt > CLOSING_COPY_MAX_AGE_MS) {
+        try { storage.removeItem(name); } catch { /* nothing kept */ }
+        continue;
+      }
+      found.push({ ...record, id: name.slice(prefix.length) });
+    }
+  } catch {
+    // no storage: nothing kept
+  }
+  return found.sort((left, right) => left.savedAt - right.savedAt);
+}
+
+/** Whether the record is still kept (another tab may have inserted or deleted it). */
+export function autoRecoverKeptTypingStands(pageId: string, id: string): boolean {
+  if (typeof window === "undefined" || !pageId) return false;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return false;
+  try { return window.localStorage.getItem(`${KEPT_TYPING_PREFIX}${principal}|${pageId}|${id}`) !== null; } catch { return false; }
+}
+
+/** Inserted or deleted by the author: the record goes (a copy leaves it). */
+export function forgetAutoRecoverKeptTyping(pageId: string, id: string): void {
+  if (typeof window === "undefined" || !pageId) return;
+  const principal = autoRecoverPrincipal();
+  if (!principal) return;
+  try { window.localStorage.removeItem(`${KEPT_TYPING_PREFIX}${principal}|${pageId}|${id}`); } catch { /* nothing kept */ }
 }

@@ -27,6 +27,7 @@ import { PageTypeArtwork } from "../PageTypeArtwork";
 import { requestDockThumbnailTurn, usePageContentVersion } from "../../../lib/dock-thumbnails";
 import {
   PageThumbnail,
+  loadKeptPageThumbnail,
   loadPageThumbnail,
   pageThumbnailStatus,
   type PageThumbnailPage,
@@ -62,6 +63,8 @@ export function DockThumbnail({
   const status = pageThumbnailStatus(wanted);
   // the last picture made here: shown while a newer version's is made
   const [made, setMade] = useState<PageThumbnailPage | null>(null);
+  // (a kept picture read into the cache: the status above is read again)
+  const [, setKeptTick] = useState(0);
   const shown =
     status === "picture" ? wanted : status === "blank" || made?.id !== page.id ? null : made;
   const hostRef = useRef<HTMLSpanElement>(null);
@@ -72,18 +75,31 @@ export function DockThumbnail({
     if (!needed) return;
     const target = { ...wanted };
     let alive = true;
-    const cancel = requestDockThumbnailTurn((done) => {
-      if (!alive) {
-        done();
-        return;
-      }
-      void loadPageThumbnail(target)
-        .catch(() => false)
-        .then((picture) => {
-          if (alive) setMade(picture ? target : null);
-        })
-        .finally(done);
-    });
+    let cancel = () => {};
+    // kept by this browser from before (lib/page-thumbnail-store): shown at once, with no turn and no read of the
+    // page; only a picture never made, or made of an older version, waits its turn
+    void loadKeptPageThumbnail(target)
+      .catch(() => false)
+      .then((kept) => {
+        if (!alive) return;
+        if (kept) {
+          setMade(pageThumbnailStatus(target) === "picture" ? target : null);
+          setKeptTick((tick) => tick + 1);
+          return;
+        }
+        cancel = requestDockThumbnailTurn((done) => {
+          if (!alive) {
+            done();
+            return;
+          }
+          void loadPageThumbnail(target)
+            .catch(() => false)
+            .then((picture) => {
+              if (alive) setMade(picture ? target : null);
+            })
+            .finally(done);
+        });
+      });
     return () => {
       alive = false;
       cancel();

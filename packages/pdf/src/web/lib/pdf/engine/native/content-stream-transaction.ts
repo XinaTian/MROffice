@@ -22668,3 +22668,16 @@ export async function planMraiNativeContentStreamSpanRevision(input: {
     candidateSha256: await sha256PdfBytes(incremental.candidateBytes),
   });
 }
+
+// The names newer editors read from this module, which the frozen engine
+// predates: inert, as the frozen engine behaves. An edit queued behind a save
+// the server rewrote is planned again on the rewritten file (null).
+
+/** The revisions appended to `candidate` written on `saved` as one: not by the frozen engine. */
+export function rebaseMraiNativeRevision(
+  _baseLength: number,
+  _candidate: Uint8Array,
+  _saved: Uint8Array,
+): Uint8Array | null {
+  return null;
+}

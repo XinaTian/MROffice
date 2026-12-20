@@ -165,6 +165,48 @@
   padding-inline: 4px;
 }
 
+/* A choice with a picture (a dash, an arrow head) before its name. */
+.styleSelectPictured {
+  max-width: 156px;
+}
+
+.choicePreview {
+  display: inline-flex;
+  flex: none;
+  inline-size: 40px;
+  margin-inline-end: 8px;
+}
+
+/* A menu holding the shared colour palette: as wide as the palette, its
+   weight rows under it. */
+.paletteMenuContent {
+  min-inline-size: 238px;
+}
+
+.paletteMenuContent [role="menuitem"] svg {
+  flex: 0 0 16px;
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+/* An area highlight's strength: the colour at that opacity on white. */
+.opacityChip {
+  background: #fff;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 3px;
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  block-size: 14px;
+  inline-size: 28px;
+  margin-inline-end: 8px;
+  overflow: hidden;
+}
+
+.opacityChip > span {
+  flex: 1;
+}
+
 /* The font family select shows full font names. */
 .wideSelect {
   max-width: 184px;

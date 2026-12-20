@@ -8,6 +8,7 @@
  * asks the browser to match existing CSS font rules; it never creates a URL,
  * changes a family, or establishes a font's native identity. */
 import { createBackgroundLane } from "../../../../lib/background-work";
+import { fontFamilyNames, loadedFaceRanges, textDrawsCodePointIn } from "./paged/ledger/ledgerFontRanges";
 
 export interface DocumentFontCharacters { font: string; characters: string }
 const stretchKeywords: Record<string, string> = {
@@ -105,6 +106,88 @@ export function fontCharactersLoaded(fonts: FontFaceSet, font: string, character
     for(const character of run) known.add(character);
   }
   return loaded;
+}
+
+/** A face of signs at the places of letters: what it draws of ASCII is no text. */
+const SIGN_FACES=/symbol|wingdings|webdings|dingbats|mt extra|marlett|bookshelf|ocr/i;
+/** The stacks whose own face did not load for plain Latin text: asked whole from then on. */
+const ownFaceFailed=new WeakMap<FontFaceSet,Set<string>>();
+/** Each set's declared faces by family, while the set holds as many. */
+const declaredFaces=new WeakMap<FontFaceSet,{size:number;byFamily:Map<string,FontFace[]>}>();
+
+function declaredFacesOf(fonts: FontFaceSet, family: string): readonly FontFace[] {
+  let kept=declaredFaces.get(fonts);
+  if(!kept || kept.size!==fonts.size) {
+    const byFamily=new Map<string,FontFace[]>();
+    fonts.forEach((face)=>{
+      for(const name of fontFamilyNames(face.family)) {
+        const faces=byFamily.get(name);
+        if(faces) faces.push(face); else byFamily.set(name,[face]);
+      }
+    });
+    kept={size:fonts.size,byFamily};
+    declaredFaces.set(fonts,kept);
+  }
+  return kept.byFamily.get(family) ?? [];
+}
+
+/** `font` cut after the first family of its stack that a declared face draws
+ * letters of, or null: the whole stack is asked. */
+function ownLatinFont(fonts: FontFaceSet, font: string): string | null {
+  if(ownFaceFailed.get(fonts)?.has(font)) return null;
+  const parts=/^(.*?[\d.]+px) (.+)$/.exec(font);
+  if(!parts) return null;
+  const stack=parts[2]!.match(/"[^"]*"|'[^']*'|[^,"']+/g)?.map((name)=>name.trim()).filter(Boolean) ?? [];
+  for(let index=0;index<stack.length;index+=1) {
+    const [name]=fontFamilyNames(stack[index]!);
+    if(!name || SIGN_FACES.test(name)) return null;
+    // (None declared: the machine's own, or none; nothing to load either way.)
+    const drawsLetters=declaredFacesOf(fonts,name).some((face)=>{
+      if(face.status==="error") return false;
+      const ranges=loadedFaceRanges([face]);
+      return ranges===null || (textDrawsCodePointIn("A",ranges) && textDrawsCodePointIn("z",ranges));
+    });
+    if(drawsLetters) return index===stack.length-1 ? null : `${parts[1]} ${stack.slice(0,index+1).join(", ")}`;
+  }
+  return null;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export function facesToAsk(fonts: FontFaceSet, font: string, characters: string): DocumentFontCharacters[] {
+  const win=typeof window==="undefined" ? null : window as Window & {__docsFacesWholeStackAsked?: boolean};
+  if(win?.__docsFacesWholeStackAsked===true || typeof fonts.size!=="number" || typeof fonts.forEach!=="function") return [{font,characters}];
+  const plain: string[]=[], others: string[]=[];
+  for(const character of characters) (character>=" " && character<="~" ? plain : others).push(character);
+  if(!plain.length) return [{font,characters}];
+  const own=ownLatinFont(fonts,font);
+  if(own===null) return [{font,characters}];
+  const asked=[{font:own,characters:plain.join("")}];
+  if(others.length) asked.push({font,characters:others.join("")});
+  return asked;
+}
+
+/** A load asked by facesToAsk failed: that stack is asked whole from now on.
+ * `whole`: the font it was asked for. */
+export function ownFaceDidNotLoad(fonts: FontFaceSet, whole: string): void {
+  let failed=ownFaceFailed.get(fonts);
+  if(!failed) ownFaceFailed.set(fonts,(failed=new Set()));
+  failed.add(whole);
 }
 
 /**
