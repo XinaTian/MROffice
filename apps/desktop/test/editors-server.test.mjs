@@ -48,3 +48,24 @@ test("the server answers its own host, and keeps its port from one start to the 
     fs.rmSync(data, { recursive: true, force: true });
   }
 });
+
+
+test("ignores corrupt remembered port state", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mroffice-editors-root-"));
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "mroffice-editors-data-"));
+  try {
+    fs.writeFileSync(path.join(root, "index.html"), "<!doctype html><title>t</title>");
+    for (const corrupt of ['{"port": 51', "null", "[]"]) {
+      fs.writeFileSync(path.join(data, "editors-port.json"), corrupt);
+      const server = await startEditorsServer(root, data);
+      try {
+        assert.ok(server.port > 1024 && server.port < 65536);
+      } finally {
+        await server.close();
+      }
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
