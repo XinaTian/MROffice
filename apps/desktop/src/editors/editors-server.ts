@@ -119,6 +119,16 @@ async function readJson(file: string): Promise<string> {
   return fs.readFile(file, "utf8").catch(() => "");
 }
 
+function parseRememberedPort(text: string): number {
+  try {
+    const value = JSON.parse(text || "{}") as unknown;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return NaN;
+    return Number((value as { port?: unknown }).port);
+  } catch {
+    return NaN;
+  }
+}
+
 /**
  * Serve `root` on the loopback address, on the port remembered in
  * `dataFolder` (the first launch's, kept from then on).
@@ -127,7 +137,7 @@ export async function startEditorsServer(root: string, dataFolder: string): Prom
   await fs.access(path.join(root, "index.html"));
   const portFile = path.join(dataFolder, "editors-port.json");
   const serverFile = path.join(dataFolder, "editors-server.json");
-  const remembered = Number((JSON.parse((await readJson(portFile)) || "{}") as { port?: unknown }).port);
+  const remembered = parseRememberedPort(await readJson(portFile));
   const last = parseLastWebServer(await readJson(serverFile));
   const choice = await chooseWebPort({
     remembered: usablePort(remembered) ? remembered : 0,
